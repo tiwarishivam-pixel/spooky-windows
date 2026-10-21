@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -224,11 +224,25 @@ def _plan_one_drawing(
     return None
 
 
+def move_planned_drawing(planned_drawing: PlannedDrawing, moved_x: float, moved_y: float) -> None:
+    planned_drawing.strokes = [
+        [(point_x + moved_x, point_y + moved_y) for point_x, point_y in stroke] for stroke in planned_drawing.strokes
+    ]
+    if planned_drawing.highlight_box is not None:
+        left, top, right, bottom = planned_drawing.highlight_box
+        planned_drawing.highlight_box = (left + moved_x, top + moved_y, right + moved_x, bottom + moved_y)
+    if planned_drawing.text_anchor is not None:
+        planned_drawing.text_anchor = (planned_drawing.text_anchor[0] + moved_x, planned_drawing.text_anchor[1] + moved_y)
+
+
 # MARK: - Board
 
 
 class DrawingBoard(QObject):
     """Owns the canvases and the drawings on them. Main thread only."""
+
+    # Emitted when the last drawing is gone (faded out or wiped).
+    became_empty = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -259,11 +273,26 @@ class DrawingBoard(QObject):
         )
 
     def clear_now(self) -> None:
+        had_drawings = bool(self.planned_drawings)
         self.planned_drawings = []
         self.fade_out_start_time = None
         self.frame_timer.stop()
         for canvas_window in self.canvas_windows_by_screen.values():
             canvas_window.hide()
+        if had_drawings:
+            self.became_empty.emit()
+
+    @property
+    def has_drawings(self) -> bool:
+        return bool(self.planned_drawings)
+
+    def move_drawings(self, moved_x: float, moved_y: float) -> None:
+        """Shifts every drawing, so marks stay on their content when the page scrolls or the window is dragged."""
+        for planned_drawing in self.planned_drawings:
+            move_planned_drawing(planned_drawing, moved_x, moved_y)
+        for canvas_window in self.canvas_windows_by_screen.values():
+            if canvas_window.isVisible():
+                canvas_window.update()
 
     @property
     def board_opacity(self) -> float:

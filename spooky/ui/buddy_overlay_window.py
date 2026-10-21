@@ -141,6 +141,11 @@ class BuddyOverlayWindow(QWidget):
         if self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
             self._show_bubble_sequence(prompt_text, hold_seconds=10.0, on_finished=None)
 
+    def show_short_message(self, message_text: str, hold_seconds: float = 3.0) -> None:
+        """Types a brief note in the bubble next to the buddy, such as why it stopped."""
+        if self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
+            self._show_bubble_sequence(message_text, hold_seconds=hold_seconds, on_finished=None)
+
     def dismiss_bubble(self) -> None:
         if self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
             self._clear_bubble()

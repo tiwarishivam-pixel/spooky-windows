@@ -43,7 +43,8 @@ from spooky.core.main_thread_invoker import MainThreadInvoker
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
-from spooky.ui.drawing_board import DrawingBoard, PlannedDrawing, plan_drawings
+from spooky.screen.screen_change_watcher import ScreenChangeWatcher
+from spooky.ui.drawing_board import DrawingBoard, PlannedDrawing, move_planned_drawing, plan_drawings
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError, SpeechTiming
 from spooky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
@@ -60,6 +61,9 @@ MAXIMUM_CONVERSATION_HISTORY_EXCHANGES = 10
 ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the spooky log for what went wrong."
 # Roughly how fast the voice speaks, for timing drawings when there is no audio to time them by.
 ESTIMATED_SECONDS_PER_SPOKEN_CHARACTER = 0.065
+# Said when the user moves to another page while Spooky explains the old one.
+SCREEN_CHANGED_UTTERANCE = "looks like the screen changed, so i stopped. ask me again about what's there now."
+SCREEN_CHANGED_BUBBLE_TEXT = "screen changed, ask me again"
 
 
 class CompanionManager(QObject):
@@ -83,6 +87,14 @@ class CompanionManager(QObject):
         self.buddy_overlay_window.navigation_finished.connect(self._schedule_transient_hide_if_needed)
         # Claude's on-screen explanations: arrows, loops, notes drawn as it talks.
         self.drawing_board = DrawingBoard()
+        # Watches the window an answer is about: drawings follow scrolling, and
+        # switching to another page stops an explanation that no longer fits.
+        self.screen_change_watcher = ScreenChangeWatcher()
+        self.screen_change_watcher.content_moved.connect(self.drawing_board.move_drawings)
+        self.screen_change_watcher.page_changed.connect(self._handle_page_changed)
+        self.drawing_board.became_empty.connect(self._stop_watching_if_answer_finished)
+        # True once the current answer turned out to draw or point (main thread only).
+        self.is_current_answer_about_screen = False
 
         self.claude_vision_client = ClaudeVisionClient(
             app_configuration, model=user_preferences.selected_claude_model
@@ -339,6 +351,8 @@ class CompanionManager(QObject):
         self.buddy_overlay_window.cancel_navigation()
         # A new question gets a clean board (and a clean screenshot to look at).
         self.drawing_board.clear_now()
+        self.screen_change_watcher.stop_watching()
+        self.is_current_answer_about_screen = False
 
         if self.is_onboarding_prompt_showing:
             self.is_onboarding_prompt_showing = False
@@ -470,7 +484,9 @@ class CompanionManager(QObject):
     ) -> None:
         """Runs on a background thread. Every UI change goes through the main-thread invoker."""
         try:
-            screen_captures: list[ScreenCapture] = self.main_thread_invoker.run_and_wait(capture_all_screens_as_jpeg)
+            screen_captures: list[ScreenCapture] = self.main_thread_invoker.run_and_wait(
+                self._capture_screens_and_start_watching
+            )
             if cancellation_event.is_set():
                 return
 
@@ -494,6 +510,27 @@ class CompanionManager(QObject):
             logger.info("Claude reply: %s", full_response_text)
             if drawing_script.drawing_commands:
                 logger.info("Drawing on screen: %d shape(s)", len(drawing_script.drawing_commands))
+
+            is_answer_about_screen = (
+                bool(drawing_script.drawing_commands) or parse_result.coordinate_in_screenshot_pixels is not None
+            )
+            if not is_answer_about_screen:
+                # A plain spoken answer still fits if the user moves on, so nothing to watch.
+                self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
+            elif self.screen_change_watcher.has_page_changed:
+                # The user moved to another page while Claude was looking at the old one:
+                # its drawings and pointing would land on the wrong things.
+                logger.info("Screen changed while thinking; not giving the answer about the old screen")
+                self.main_thread_invoker.run_later(
+                    lambda: self.buddy_overlay_window.show_short_message(SCREEN_CHANGED_BUBBLE_TEXT)
+                )
+                try:
+                    self.elevenlabs_tts_client.speak_text(SCREEN_CHANGED_UTTERANCE)
+                except Exception as error:
+                    logger.error("ElevenLabs TTS error: %s", error)
+                return
+            else:
+                self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
 
             if parse_result.coordinate_in_screenshot_pixels is not None:
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, parse_result.screen_number)
@@ -581,11 +618,57 @@ class CompanionManager(QObject):
             lambda: self._show_drawings(cancellation_event, planned_drawings, speech_end_time)
         )
 
+    # MARK: - Keeping the answer matched to the screen
+
+    def _capture_screens_and_start_watching(self) -> list[ScreenCapture]:
+        """Main thread: the screenshot for the question, and the watch on what it shows."""
+        screen_captures = capture_all_screens_as_jpeg()
+        self.screen_change_watcher.start_watching(screen_captures)
+        return screen_captures
+
+    def _mark_answer_about_screen(self, cancellation_event: threading.Event) -> None:
+        if cancellation_event is self.current_response_cancellation_event:
+            self.is_current_answer_about_screen = True
+
+    def _handle_page_changed(self, reason: str) -> None:
+        """
+        The user switched to another window or page while Spooky was explaining
+        the old one. Its words and marks no longer match what they see, so stop
+        and say so. (While Claude is still thinking this only sets the watcher's
+        flag; the response pipeline checks it before answering.)
+        """
+        if not self.is_current_answer_about_screen:
+            return
+        self.is_current_answer_about_screen = False
+        self._cancel_current_response()
+        self.elevenlabs_tts_client.stop_playback()
+        self.drawing_board.clear_now()
+        self.buddy_overlay_window.cancel_navigation()
+        self._set_voice_state(CompanionVoiceState.IDLE)
+        self.buddy_overlay_window.show_short_message(SCREEN_CHANGED_BUBBLE_TEXT)
+        self._schedule_transient_hide_if_needed()
+
+    def _stop_watching_if_answer_finished(self) -> None:
+        answer_still_showing = (
+            self.elevenlabs_tts_client.is_playing
+            or self.drawing_board.has_drawings
+            or self.buddy_overlay_window.is_busy_navigating
+            or self.pending_pointing_refinement_count > 0
+            or self.current_response_cancellation_event is not None
+        )
+        if not answer_still_showing:
+            self.screen_change_watcher.stop_watching()
+            self.is_current_answer_about_screen = False
+
     def _show_drawings(
         self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing], speech_end_time: float
     ) -> None:
-        if cancellation_event.is_set():
+        if cancellation_event.is_set() or self.screen_change_watcher.has_page_changed:
             return
+        # The drawings were placed on the screenshot; if the page scrolled since, move them with it.
+        content_offset = self.screen_change_watcher.total_content_offset
+        for planned_drawing in planned_drawings:
+            move_planned_drawing(planned_drawing, content_offset.x(), content_offset.y())
         self.drawing_board.play(planned_drawings, speech_end_time)
         # The canvases are also always on top; keep the buddy above them.
         self.buddy_overlay_window.raise_()
@@ -632,8 +715,10 @@ class CompanionManager(QObject):
         self.pending_pointing_refinement_count -= 1
 
     def _point_at_screen_location(self, cancellation_event: threading.Event, target_position: QPointF) -> None:
-        if cancellation_event.is_set():
+        if cancellation_event.is_set() or self.screen_change_watcher.has_page_changed:
             return
+        # Follow the content if it scrolled since the screenshot.
+        target_position = target_position + self.screen_change_watcher.total_content_offset
         # Leave "thinking" so the spinner doesn't come back after the flight.
         # While the answer is being spoken the state stays as it is.
         if self.voice_state == CompanionVoiceState.PROCESSING:
@@ -666,6 +751,7 @@ class CompanionManager(QObject):
             return
         self._set_voice_state(CompanionVoiceState.IDLE)
         self._schedule_transient_hide_if_needed()
+        self._stop_watching_if_answer_finished()
 
     # MARK: - Transient cursor mode
 

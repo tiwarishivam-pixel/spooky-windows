@@ -21,6 +21,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
 - **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. `ai/pointing_refiner.py` then sharpens that guess while the reply is spoken: it snaps to the real control found by Windows UI Automation (`screen/ui_automation_lookup.py`) when its name matches the label, or to the nearby control with that name when the guess landed on a neighbour, otherwise asks Claude again on a zoomed-in full-resolution crop. The buddy flies a quadratic bezier arc there and lands with its tip on the spot
 - **Drawing on screen**: Claude puts `<draw>{...}</draw>` tags (lines, curves, arrows, loops, boxes, highlights, handwritten text, clear) right before the words they illustrate. `ai/drawing_script_parser.py` removes them from the spoken text and records where each sat; `ui/drawing_board.py` maps them onto the screens and starts each one when the speech reaches its words, on one click-through canvas per monitor (excluded from screenshots). `ui/hand_drawn_strokes.py` makes them look hand drawn. Drawings stay 15 s after the speech, then fade; the next push-to-talk wipes them
+- **Keeping answers matched to the screen**: `screen/screen_change_watcher.py` watches the window in front from the moment of the screenshot, on a background thread. Scrolling (measured by phase correlation of small GDI snapshots) or dragging the window moves the drawings and pointer with the content; switching window or page stops an answer that draws or points, wipes its marks and says the screen changed
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy
@@ -83,7 +84,8 @@ spooky-windows/
 │   │       └── windows_speech_provider.py
 │   ├── screen/
 │   │   ├── screen_capture.py       Multi-monitor JPEG screenshots (+ full-resolution copy for zoomed crops)
-│   │   └── ui_automation_lookup.py Real control under a point (name, type, exact edges) via UI Automation
+│   │   ├── ui_automation_lookup.py Real control under a point (name, type, exact edges) via UI Automation
+│   │   └── screen_change_watcher.py  Scroll / window move / page change while an answer is shown
 │   ├── ui/                         Everything you see
 │   │   ├── buddy_overlay_window.py The blue buddy: follow, waveform, spinner, flight, bubbles
 │   │   ├── drawing_board.py        Whiteboard canvases per monitor, drawings timed to speech
