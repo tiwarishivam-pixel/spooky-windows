@@ -1,0 +1,87 @@
+"""
+System tray icon and menu. Windows stand-in for MenuBarPanelManager.swift and
+CompanionPanelView.swift (the macOS menu bar panel).
+"""
+
+import os
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from clicky.core.app_configuration import APP_DATA_DIRECTORY
+from clicky.ui.buddy_overlay_window import CompanionVoiceState
+from clicky.core.companion_manager import CompanionManager
+from clicky.ui.companion_panel_window import CompanionPanelWindow
+from clicky.ui.design_system import OVERLAY_CURSOR_BLUE
+
+STATUS_TEXT_BY_VOICE_STATE = {
+    CompanionVoiceState.IDLE: "Ready",
+    CompanionVoiceState.LISTENING: "Listening",
+    CompanionVoiceState.PROCESSING: "Thinking",
+    CompanionVoiceState.RESPONDING: "Talking",
+}
+
+
+def build_clicky_tray_icon() -> QIcon:
+    icon_size = 64
+    icon_pixmap = QPixmap(icon_size, icon_size)
+    icon_pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(icon_pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(icon_size / 2, icon_size / 2)
+    painter.rotate(-35)
+    triangle_path = QPainterPath(QPointF(0, -26))
+    triangle_path.lineTo(22, 18)
+    triangle_path.lineTo(-22, 18)
+    triangle_path.closeSubpath()
+    painter.fillPath(triangle_path, OVERLAY_CURSOR_BLUE)
+    painter.end()
+    return QIcon(icon_pixmap)
+
+
+class ClickyTrayIcon(QSystemTrayIcon):
+    """Left click opens the Clicky panel (like clicking the macOS menu bar icon); right click shows a small menu."""
+
+    def __init__(self, companion_manager: CompanionManager, push_to_talk_shortcut_text: str) -> None:
+        super().__init__(build_clicky_tray_icon())
+        self.companion_manager = companion_manager
+        self.push_to_talk_shortcut_text = push_to_talk_shortcut_text
+        self.companion_panel_window = CompanionPanelWindow(companion_manager, push_to_talk_shortcut_text)
+
+        tray_menu = QMenu()
+        open_panel_action = QAction("Open Clicky", tray_menu)
+        open_panel_action.triggered.connect(self.show_panel)
+        tray_menu.addAction(open_panel_action)
+
+        open_logs_action = QAction("Open log folder", tray_menu)
+        open_logs_action.triggered.connect(lambda: os.startfile(APP_DATA_DIRECTORY))
+        tray_menu.addAction(open_logs_action)
+
+        tray_menu.addSeparator()
+        quit_action = QAction("Quit Clicky", tray_menu)
+        quit_action.triggered.connect(QApplication.quit)
+        tray_menu.addAction(quit_action)
+
+        self.tray_menu = tray_menu
+        self.setContextMenu(tray_menu)
+        self._handle_voice_state_changed(CompanionVoiceState.IDLE)
+
+        self.activated.connect(self._handle_tray_activated)
+        companion_manager.voice_state_changed.connect(self._handle_voice_state_changed)
+        companion_manager.user_facing_error.connect(self._show_error_balloon)
+
+    def show_panel(self) -> None:
+        self.companion_panel_window.show_near(self.geometry())
+
+    def _handle_tray_activated(self, activation_reason) -> None:
+        if activation_reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.companion_panel_window.toggle_near(self.geometry())
+
+    def _handle_voice_state_changed(self, voice_state: CompanionVoiceState) -> None:
+        self.setToolTip(
+            f"Clicky — {STATUS_TEXT_BY_VOICE_STATE[voice_state]}. Hold {self.push_to_talk_shortcut_text} and talk."
+        )
+
+    def _show_error_balloon(self, message: str) -> None:
+        self.showMessage("Clicky", message, QSystemTrayIcon.MessageIcon.Warning, 8000)
