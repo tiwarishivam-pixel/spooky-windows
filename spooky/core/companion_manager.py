@@ -530,7 +530,7 @@ class CompanionManager(QObject):
     def _point_at_screen_location(self, cancellation_event: threading.Event, target_position: QPointF) -> None:
         if cancellation_event.is_set():
             return
-        # Switch to idle first so the triangle (not the spinner) is what flies.
+        # Switch to idle first so the cat (not the spinner) is what flies.
         self._set_voice_state(CompanionVoiceState.IDLE)
         self.buddy_overlay_window.navigate_to_screen_point(target_position, bubble_text=None)
 
