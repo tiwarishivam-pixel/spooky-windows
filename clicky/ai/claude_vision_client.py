@@ -1,0 +1,171 @@
+"""
+Claude vision client with streaming. Port of ClaudeAPI.swift, using the
+official Anthropic Python SDK instead of hand-written HTTP + SSE parsing.
+
+In proxy mode the SDK's base_url points at the Cloudflare Worker, which
+swaps in the real API key before forwarding to api.anthropic.com.
+"""
+
+import base64
+import logging
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+import anthropic
+
+from clicky.core.app_configuration import AppConfiguration
+
+logger = logging.getLogger(__name__)
+
+# Spoken replies are short, but adaptive thinking tokens also count toward
+# max_tokens, so leave headroom so a reply is never cut off mid-sentence.
+RESPONSE_MAX_TOKENS = 4096
+
+# Models that support the server-side refusal fallback ("default" mode).
+MODELS_WITH_SERVER_SIDE_FALLBACK = {"claude-sonnet-5-5"}
+SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+@dataclass(frozen=True)
+class LabeledImage:
+    image_bytes: bytes
+    label: str
+
+
+@dataclass(frozen=True)
+class ConversationExchange:
+    user_transcript: str
+    assistant_response: str
+
+
+class ClaudeResponseCancelled(Exception):
+    pass
+
+
+class ClaudeRefusedError(Exception):
+    pass
+
+
+def detect_image_media_type(image_bytes: bytes) -> str:
+    # PNG files start with 89 50 4E 47. Screenshots are JPEG, but pasted images may be PNG.
+    if image_bytes[:4] == b"\x89PNG":
+        return "image/png"
+    return "image/jpeg"
+
+
+class ClaudeVisionClient:
+    def __init__(self, app_configuration: AppConfiguration, model: str) -> None:
+        self.model = model
+        self.claude_effort = app_configuration.claude_effort
+
+        if app_configuration.is_using_worker_proxy:
+            extra_headers = {}
+            if app_configuration.worker_app_secret:
+                extra_headers["x-clicky-app-secret"] = app_configuration.worker_app_secret
+            # The worker overwrites x-api-key with the real secret, so this value is a placeholder.
+            self.anthropic_client = anthropic.Anthropic(
+                api_key="key-lives-on-the-worker",
+                base_url=app_configuration.worker_base_url,
+                default_headers=extra_headers,
+                timeout=120.0,
+            )
+        else:
+            self.anthropic_client = anthropic.Anthropic(
+                api_key=app_configuration.anthropic_api_key,
+                timeout=120.0,
+            )
+
+    def warm_up_connection_in_background(self) -> None:
+        """
+        Opens the HTTPS connection early (the original's TLS warmup), so the first
+        real request, which carries megabytes of screenshots, skips the cold handshake.
+        """
+
+        def send_warmup_request() -> None:
+            try:
+                self.anthropic_client.models.list(limit=1)
+            except Exception as error:
+                # Expected through the worker (it has no /v1/models route); the handshake is what matters.
+                logger.debug("Claude connection warmup: %s", error)
+
+        threading.Thread(target=send_warmup_request, name="claude-warmup", daemon=True).start()
+
+    def analyze_images_streaming(
+        self,
+        labeled_images: list[LabeledImage],
+        system_prompt: str,
+        conversation_history: list[ConversationExchange],
+        user_prompt: str,
+        on_text_chunk: Callable[[str], None],
+        cancellation_event: threading.Event,
+    ) -> str:
+        """
+        Sends the screenshots + transcript to Claude and streams the reply.
+        Calls on_text_chunk with the accumulated text so far after every chunk.
+        Returns the full reply text.
+        """
+        request_start_time = time.monotonic()
+
+        messages: list[dict] = []
+        for exchange in conversation_history:
+            messages.append({"role": "user", "content": exchange.user_transcript})
+            messages.append({"role": "assistant", "content": exchange.assistant_response})
+
+        current_message_content_blocks: list[dict] = []
+        for labeled_image in labeled_images:
+            current_message_content_blocks.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": detect_image_media_type(labeled_image.image_bytes),
+                        "data": base64.standard_b64encode(labeled_image.image_bytes).decode("ascii"),
+                    },
+                }
+            )
+            current_message_content_blocks.append({"type": "text", "text": labeled_image.label})
+        current_message_content_blocks.append({"type": "text", "text": user_prompt})
+        messages.append({"role": "user", "content": current_message_content_blocks})
+
+        payload_megabytes = sum(len(image.image_bytes) for image in labeled_images) / 1_048_576
+        logger.info(
+            "Claude streaming request: model=%s, %.1fMB, %d image(s)",
+            self.model,
+            payload_megabytes,
+            len(labeled_images),
+        )
+
+        stream_arguments: dict = {
+            "model": self.model,
+            "max_tokens": RESPONSE_MAX_TOKENS,
+            "system": system_prompt,
+            "messages": messages,
+            # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
+            "output_config": {"effort": self.claude_effort},
+        }
+        if self.model in MODELS_WITH_SERVER_SIDE_FALLBACK:
+            # If a safety classifier declines, the API retries on a fallback model in the same call.
+            stream_arguments["betas"] = [SERVER_SIDE_FALLBACK_BETA]
+            stream_arguments["fallbacks"] = "default"
+
+        accumulated_response_text = ""
+        with self.anthropic_client.beta.messages.stream(**stream_arguments) as response_stream:
+            for text_chunk in response_stream.text_stream:
+                if cancellation_event.is_set():
+                    raise ClaudeResponseCancelled()
+                accumulated_response_text += text_chunk
+                on_text_chunk(accumulated_response_text)
+            final_message = response_stream.get_final_message()
+
+        if final_message.stop_reason == "refusal":
+            raise ClaudeRefusedError(f"Claude declined the request: {final_message.stop_details}")
+
+        logger.info(
+            "Claude reply in %.1fs (%d input / %d output tokens)",
+            time.monotonic() - request_start_time,
+            final_message.usage.input_tokens,
+            final_message.usage.output_tokens,
+        )
+        return accumulated_response_text
