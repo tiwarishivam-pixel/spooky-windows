@@ -17,7 +17,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-PROJECT_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent
+# This file is clicky/core/app_configuration.py, so the project root (where .env
+# lives) is three levels up.
+PROJECT_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent.parent
 
 # Per-user app data lives under %LOCALAPPDATA%\ClickyWindows (logs, preferences).
 APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ClickyWindows"
