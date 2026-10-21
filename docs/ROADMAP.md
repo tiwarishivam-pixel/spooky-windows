@@ -1,16 +1,47 @@
-# Roadmap: from "sees and points" to "does it for you"
+# Roadmap: everything HeyClicky does on the Mac, built for Windows
 
-Phase 1, the Windows port of open-source Clicky, is done: Spooky hears you, sees every screen, answers out loud and points at things.
+Phase 1, the Windows port of open-source Clicky, is done: Spooky hears you, sees every screen, answers out loud and points at one thing.
 
-Phase 2 is the `spooky/actions/` package: Spooky acts on the PC instead of only pointing.
+The open-source Clicky is only a small part of today's HeyClicky. Everything below comes from the six feature videos on heyclicky.com and its public changelog (v1.0.40 to v1.0.53), checked on 2026-10-22. HeyClicky is Mac-only and closed-source, so each feature is rebuilt here from what it visibly does, not from their code.
 
-## Phase 2 sketch
+## Feature gap
 
-1. **Action tools for Claude.** Define tools such as `click(x, y)`, `type_text(text)`, `press_keys(keys)`, `scroll`, `open_app(name)` and `wait`. Run them with pyautogui / Win32 `SendInput`. The `[POINT]` coordinate mapping in `ai/point_tag_parser.py` already turns screenshot pixels into real screen positions, which is the same problem a `click` tool has.
-2. **Agent loop.** Screenshot → Claude picks a tool → run it → new screenshot → repeat until done. Use the Anthropic SDK's tool runner, or Claude's computer-use toolset, rather than parsing tags.
-3. **UI Automation for precision.** Read the accessibility tree (`pywinauto` / `uiautomation`) so Claude can target buttons by name instead of guessing pixels.
-4. **Safety first.** Confirm out loud before anything irreversible (sending, deleting, buying, submitting). Add a global "stop" hotkey, and show every action in the buddy's bubble before it runs.
-5. **"heyclicky agent" style background tasks.** Long research or build jobs run in the background and report back.
+| # | Feature | What it does in HeyClicky | Spooky today |
+|---|---------|---------------------------|--------------|
+| 1 | Draw on screen | Draws arrows, polygons, curved lines, boxes and labels over any app, in a hand-drawn style, one shape at a time in step with the spoken explanation (Pythagoras over a Khan Academy video, a walking route on a map, a measure in sheet music) | Points at one spot with one label |
+| 2 | Step-by-step walkthroughs | Guides you through a task in any app (first beat in FL Studio), up to 15 steps. Watches for your click, waits for the page to load, keeps a log of finished steps so it never loops or forgets the goal across a pause | One answer per question |
+| 3 | You draw to show it | Hold a shortcut and glide the cursor to draw on the screen yourself ("what is this?"); the drawing goes into the screenshot as context | No |
+| 4 | Hands-free mode | Triple-tap ctrl to turn on always-listening conversation, no key to hold. Status shows Listening / Thinking / Speaking | Push-to-talk only |
+| 5 | Do things on the PC (computer use) | Opens apps and sites, plays a song in Spotify, changes volume, switches light mode, sets a reminder, opens sites on a chosen monitor. Asks first: Allow once / Always allow / Not now, by voice or click. Never moves your real cursor for background clicks | No (`spooky/actions/` is empty) |
+| 6 | Background agents | "Start an agent and go work on it in the background": long tasks run while you keep working, shown as cards in a corner with live progress, stop, retry and voice follow-ups. Says out loud when done | No |
+| 7 | Connected apps | Gmail, Calendar, Stripe, Google Ads and more, several accounts per app, plus your own MCP servers by URL or local command | No |
+| 8 | Dictation | Hold a shortcut, speak, and clean text is typed into whatever text box you're in (including Electron apps like Slack and VS Code). Double-tap for hands-free dictation. Long recordings are backed up locally | No |
+| 9 | Memory | Remembers you across days: how you like it to talk, your work, earlier tasks. Kept as text summaries, deletable | Remembers only the current session |
+| 10 | Whole-document reading | Reads the entire PDF, file or web page you ask about, not just what's on screen | Screenshot only |
+| 11 | Faster, more natural voice | Real-time voice, warmed-up connection for a fast first reply, fewer filler words, voice speed 0.5x to 1.5x | Speech to text → Claude → ElevenLabs; fixed speed |
+| 12 | Model routing | Detailed or screen-heavy questions go to a deeper model automatically | Manual Sonnet / Haiku choice |
+| 13 | Several named helpers ("Clickys") | A small team of assistants, each with a name, face, memory, chat history and file folder; made by just describing the job. A Home window to chat, see files and preview documents | One assistant, no chat window |
+| 14 | Routines | "Give me a daily briefing", "check this every few hours": scheduled tasks that run while the app is open and catch up once after sleep | No |
+| 15 | Suggestions | Proposes concrete tasks from your connected apps and web research; a morning hello with ideas | No |
+| 16 | Quiet when busy | Stays silent during calls, screen sharing and Focus / Do Not Disturb | No |
+| 17 | Settings by voice | "Talk slower", "stop announcing yourself" walks you to the right setting or remembers it | No |
+| 18 | Hands-on onboarding | A two-minute tutorial: say hello, watch it draw, circle something and ask, draft an email reply by voice, try dictation. Plus a short interview so it knows you | Intro video and one prompt |
+| 19 | Shortcut choice | Any held combination or a double-tap for each shortcut | Modifier keys only, set in `.env` |
+| 20 | Skills | App-specific know-how (Blender, After Effects); currently paused in HeyClicky | No |
+
+Not planned: the Mac notch, the paid plans and usage limits, teams billing, referrals. Their "proactive agents" (watching your activity unprompted) were removed after privacy complaints, so Spooky won't copy that either.
+
+## Build order
+
+Each phase stands on the one before it.
+
+**Phase 2: teach anything (the core demo).** Features 1, 2, 3, 4, then 11 and 19. Claude returns a list of drawing commands instead of a single `[POINT]` tag, painted on one click-through full-screen layer per monitor and timed against the speech. Walkthroughs reuse that layer with a step log and a fresh screenshot after each of your clicks.
+
+**Phase 3: do it for me.** Features 5, 8, 6 and 16. Claude's computer-use tool plus Windows UI Automation (`uiautomation` / `pywinauto`) to target controls by name, `SendInput` for typing, and a permission prompt before every action. Background agents run that loop on a worker thread and report through cards next to the tray.
+
+**Phase 4: knows you and your apps.** Features 9, 10, 7, 12 and 17. Local memory file under `%LOCALAPPDATA%\SpookyWindows`, document and web-page reading, MCP connectors (Claude's MCP connector support) with per-app accounts.
+
+**Phase 5: a team that works while you're away.** Features 13, 14, 15, 18 and 20. A Home window (Qt) with named helpers, chats and files, routines on a scheduler, suggestions, the hands-on tutorial.
 
 ## Other open items
 
