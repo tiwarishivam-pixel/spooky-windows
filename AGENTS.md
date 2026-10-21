@@ -4,7 +4,7 @@
 
 ## Overview
 
-Windows system-tray companion app, ported to Python from the macOS Swift app [farzaa/clicky](https://github.com/farzaa/clicky) (MIT). It lives in the system tray (no taskbar button, no main window). Left-clicking the tray icon opens a floating panel with the companion controls. Holding the push-to-talk shortcut (ctrl + alt) records your voice and transcribes it live with AssemblyAI. The transcript and a screenshot of every monitor go to Claude. Claude's reply streams back, is spoken with ElevenLabs, and can carry a `[POINT:x,y:label:screenN]` tag that makes the cat buddy fly over and point at a UI element.
+Windows system-tray companion app, ported to Python from the macOS Swift app [farzaa/clicky](https://github.com/farzaa/clicky) (MIT). It lives in the system tray (no taskbar button, no main window). Left-clicking the tray icon opens a floating panel with the companion controls. Holding the push-to-talk shortcut (ctrl + alt) records your voice and transcribes it live with AssemblyAI. The transcript and a screenshot of every monitor go to Claude. Claude's reply streams back, is spoken with ElevenLabs, and can carry a `[POINT:x,y:label:screenN]` tag that makes the blue buddy fly over and point at a UI element.
 
 To compare with the original, clone it anywhere outside this repo (`git clone https://github.com/farzaa/clicky.git`). `docs/PORTING_NOTES.md` maps every Swift file to its Python counterpart and records each Windows-specific decision.
 
@@ -80,8 +80,7 @@ spooky-windows/
 │   ├── screen/
 │   │   └── screen_capture.py       Multi-monitor JPEG screenshots
 │   ├── ui/                         Everything you see
-│   │   ├── buddy_overlay_window.py The cat buddy: follow, blink, waveform, spinner, flight, bubbles
-│   │   ├── cat_face.py             Spooky the cat, drawn with QPainter (buddy + tray icon)
+│   │   ├── buddy_overlay_window.py The blue buddy: follow, waveform, spinner, flight, bubbles
 │   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)
 │   │   ├── onboarding_media.py     Intro video window + onboarding music
 │   │   ├── tray_icon.py            System tray icon and menu

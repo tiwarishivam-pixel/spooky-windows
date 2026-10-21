@@ -6,14 +6,14 @@ CompanionPanelView.swift (the macOS menu bar panel).
 import os
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QAction, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from spooky.core.app_configuration import APP_DATA_DIRECTORY
 from spooky.ui.buddy_overlay_window import CompanionVoiceState
 from spooky.core.companion_manager import CompanionManager
-from spooky.ui.cat_face import CAT_FACE_BOTTOM_EXTENT, CAT_FACE_TOP_EXTENT, paint_cat_face
 from spooky.ui.companion_panel_window import CompanionPanelWindow
+from spooky.ui.design_system import OVERLAY_CURSOR_BLUE
 
 STATUS_TEXT_BY_VOICE_STATE = {
     CompanionVoiceState.IDLE: "Ready",
@@ -28,11 +28,14 @@ def build_spooky_tray_icon() -> QIcon:
     icon_pixmap = QPixmap(icon_size, icon_size)
     icon_pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(icon_pixmap)
-    # Whiskers would turn to noise at 16 px, so the tray cat goes without them.
-    # The face is sized so ears to chin fill the icon, then centered on that height.
-    face_size = icon_size * 0.92 / (CAT_FACE_TOP_EXTENT + CAT_FACE_BOTTOM_EXTENT)
-    face_center_y = icon_size / 2 + (CAT_FACE_TOP_EXTENT - CAT_FACE_BOTTOM_EXTENT) / 2 * face_size
-    paint_cat_face(painter, QPointF(icon_size / 2, face_center_y), face_size, draw_whiskers=False)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(icon_size / 2, icon_size / 2)
+    painter.rotate(-35)
+    triangle_path = QPainterPath(QPointF(0, -26))
+    triangle_path.lineTo(22, 18)
+    triangle_path.lineTo(-22, 18)
+    triangle_path.closeSubpath()
+    painter.fillPath(triangle_path, OVERLAY_CURSOR_BLUE)
     painter.end()
     return QIcon(icon_pixmap)
 

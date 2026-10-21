@@ -1,8 +1,7 @@
 """
-Spooky the cat: the buddy that follows the mouse, blinks, shows a waveform
-while you talk, a spinner while Claude thinks, and flies over to point at things.
-Port of OverlayWindow.swift (BlueCursorView + OverlayWindowManager); the
-original's blue triangle is replaced by the cat face in cat_face.py.
+The blue buddy that follows the mouse, shows a waveform while you talk, a
+spinner while Claude thinks, and flies over to point at things.
+Port of OverlayWindow.swift (BlueCursorView + OverlayWindowManager).
 
 Design difference from macOS: instead of one full-screen transparent window
 per monitor, this is one small click-through window that moves with the
@@ -19,17 +18,15 @@ import sys
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from spooky.ui.cat_face import paint_cat_face
 from spooky.ui.design_system import (
     BUBBLE_TEXT_COLOR,
-    BUDDY_CAT_FACE_SIZE,
-    BUDDY_MAXIMUM_FLIGHT_LEAN_DEGREES,
     BUDDY_OFFSET_FROM_MOUSE_X,
     BUDDY_OFFSET_FROM_MOUSE_Y,
-    BUDDY_POINTING_TILT_DEGREES,
+    BUDDY_RESTING_ROTATION_DEGREES,
+    BUDDY_TRIANGLE_SIZE,
     OVERLAY_CURSOR_BLUE,
 )
 
@@ -52,13 +49,6 @@ NAVIGATION_POINTER_PHRASES = [
 WELCOME_MESSAGE = "hey! i'm spooky"
 WELCOME_MESSAGE_DELAY_MILLISECONDS = 2000
 LISTENING_BAR_PROFILE = [0.4, 0.7, 1.0, 0.7, 0.4]
-
-# One blink closes and reopens the eyes in this long. Blinks come at a random
-# gap so they feel alive rather than mechanical, sometimes as a quick double blink.
-BLINK_DURATION_SECONDS = 0.18
-SHORTEST_GAP_BETWEEN_BLINKS_SECONDS = 2.5
-LONGEST_GAP_BETWEEN_BLINKS_SECONDS = 5.5
-DOUBLE_BLINK_CHANCE = 0.2
 
 # SetWindowDisplayAffinity flag that hides a window from screenshots and screen
 # recording (Windows 10 2004+). Keeps the buddy out of what Claude sees.
@@ -104,11 +94,8 @@ class BuddyOverlayWindow(QWidget):
         self.navigation_mode = BuddyNavigationMode.FOLLOWING_CURSOR
         self.is_returning_to_cursor = False
         self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
-        self.cat_tilt_degrees = 0.0
+        self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
         self.buddy_flight_scale = 1.0
-
-        self.current_blink_start_time = -1.0
-        self.next_blink_start_time = time.monotonic() + SHORTEST_GAP_BETWEEN_BLINKS_SECONDS
 
         self.bubble_text = ""
         self.bubble_opacity = 0.0
@@ -221,7 +208,6 @@ class BuddyOverlayWindow(QWidget):
         elif self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
             self.buddy_position = self._mouse_following_position()
 
-        self._schedule_blinks()
         self._move_window_to_buddy()
         self.update()
 
@@ -251,27 +237,6 @@ class BuddyOverlayWindow(QWidget):
         window_top = round(self.buddy_position.y() - BUDDY_ANCHOR_IN_WINDOW.y())
         if self.x() != window_left or self.y() != window_top:
             self.move(window_left, window_top)
-
-    # MARK: - Blinking
-
-    def _schedule_blinks(self) -> None:
-        current_time = time.monotonic()
-        if current_time < self.next_blink_start_time:
-            return
-        self.current_blink_start_time = current_time
-        if random.random() < DOUBLE_BLINK_CHANCE:
-            self.next_blink_start_time = current_time + BLINK_DURATION_SECONDS + 0.1
-        else:
-            self.next_blink_start_time = current_time + random.uniform(
-                SHORTEST_GAP_BETWEEN_BLINKS_SECONDS, LONGEST_GAP_BETWEEN_BLINKS_SECONDS
-            )
-
-    def _current_eye_openness(self) -> float:
-        seconds_into_blink = time.monotonic() - self.current_blink_start_time
-        if 0.0 <= seconds_into_blink < BLINK_DURATION_SECONDS:
-            # Goes 1 -> 0 -> 1 over the blink: the eyes close, then open again.
-            return abs(math.cos(math.pi * seconds_into_blink / BLINK_DURATION_SECONDS))
-        return 1.0
 
     # MARK: - Flight animation
 
@@ -314,21 +279,18 @@ class BuddyOverlayWindow(QWidget):
             one_minus_t * one_minus_t * start.y() + 2 * one_minus_t * eased_progress * control.y() + eased_progress * eased_progress * end.y(),
         )
 
-        # Lean into the direction of travel: tangent B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1).
-        # A face turned all the way round would end up upside down, so the cat
-        # only leans by the horizontal share of the movement.
+        # Face the direction of travel: tangent B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1).
+        # +90 degrees because the triangle's tip points up at 0 degrees.
         tangent_x = 2 * one_minus_t * (control.x() - start.x()) + 2 * eased_progress * (end.x() - control.x())
         tangent_y = 2 * one_minus_t * (control.y() - start.y()) + 2 * eased_progress * (end.y() - control.y())
-        tangent_length = math.hypot(tangent_x, tangent_y)
-        if tangent_length > 0:
-            self.cat_tilt_degrees = BUDDY_MAXIMUM_FLIGHT_LEAN_DEGREES * tangent_x / tangent_length
+        self.triangle_rotation_degrees = math.degrees(math.atan2(tangent_y, tangent_x)) + 90.0
 
         # Grow to about 1.3x at the top of the arc, back to 1x on landing.
         self.buddy_flight_scale = 1.0 + math.sin(linear_progress * math.pi) * 0.3
 
     def _start_pointing_at_element(self, phrase_to_show: str) -> None:
         self.navigation_mode = BuddyNavigationMode.POINTING_AT_TARGET
-        self.cat_tilt_degrees = BUDDY_POINTING_TILT_DEGREES
+        self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
         self._show_bubble_sequence(phrase_to_show, hold_seconds=3.0, on_finished=self._start_flying_back_to_cursor)
 
     def _start_flying_back_to_cursor(self) -> None:
@@ -345,7 +307,7 @@ class BuddyOverlayWindow(QWidget):
         self.navigation_mode = BuddyNavigationMode.FOLLOWING_CURSOR
         self.is_returning_to_cursor = False
         self.flight_completion_callback = None
-        self.cat_tilt_degrees = 0.0
+        self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
         self.buddy_flight_scale = 1.0
         self._clear_bubble()
         self.navigation_finished.emit()
@@ -398,19 +360,37 @@ class BuddyOverlayWindow(QWidget):
         elif self.voice_state == CompanionVoiceState.PROCESSING and not self.is_busy_navigating:
             self._paint_processing_spinner(painter)
         else:
-            self._paint_cat(painter)
+            self._paint_triangle(painter)
 
         if self.bubble_text and self.bubble_opacity > 0:
             self._paint_speech_bubble(painter)
 
         painter.end()
 
-    def _paint_cat(self, painter: QPainter) -> None:
+    def _triangle_path(self) -> QPainterPath:
+        half_width = BUDDY_TRIANGLE_SIZE * 0.55
+        triangle_path = QPainterPath()
+        triangle_path.moveTo(0, -BUDDY_TRIANGLE_SIZE * 0.6)
+        triangle_path.lineTo(half_width, BUDDY_TRIANGLE_SIZE * 0.4)
+        triangle_path.lineTo(-half_width, BUDDY_TRIANGLE_SIZE * 0.4)
+        triangle_path.closeSubpath()
+        return triangle_path
+
+    def _paint_triangle(self, painter: QPainter) -> None:
         painter.save()
         painter.translate(BUDDY_ANCHOR_IN_WINDOW)
-        painter.rotate(self.cat_tilt_degrees)
+        painter.rotate(self.triangle_rotation_degrees)
         painter.scale(self.buddy_flight_scale, self.buddy_flight_scale)
-        paint_cat_face(painter, QPointF(0, 0), BUDDY_CAT_FACE_SIZE, eye_openness=self._current_eye_openness())
+
+        triangle_path = self._triangle_path()
+        # Soft glow: a few wide translucent strokes under the solid triangle.
+        for glow_width, glow_alpha in ((10, 30), (6, 55), (3, 90)):
+            glow_color = QColor(OVERLAY_CURSOR_BLUE)
+            glow_color.setAlpha(glow_alpha)
+            glow_pen = QPen(glow_color, glow_width)
+            glow_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.strokePath(triangle_path, glow_pen)
+        painter.fillPath(triangle_path, OVERLAY_CURSOR_BLUE)
         painter.restore()
 
     def _paint_listening_waveform(self, painter: QPainter) -> None:
@@ -465,9 +445,8 @@ class BuddyOverlayWindow(QWidget):
         bubble_width = text_width + horizontal_padding * 2
         bubble_height = font_metrics.height() + vertical_padding * 2
 
-        # Starts just past the cat's right ear so the bubble never covers its face.
-        bubble_left = BUDDY_ANCHOR_IN_WINDOW.x() + BUDDY_CAT_FACE_SIZE * 0.6
-        bubble_top = BUDDY_ANCHOR_IN_WINDOW.y() - bubble_height - 6
+        bubble_left = BUDDY_ANCHOR_IN_WINDOW.x() + 16
+        bubble_top = BUDDY_ANCHOR_IN_WINDOW.y() - bubble_height - 2
 
         painter.save()
         painter.setOpacity(self.bubble_opacity)
