@@ -1,0 +1,109 @@
+import dataclasses
+import io
+import json
+import wave
+
+from pynput import keyboard
+
+from clicky.core.app_configuration import AppConfiguration, ConfigurationError, parse_push_to_talk_modifier_keys
+from clicky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
+from clicky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionSession
+from clicky.voice.transcription.openai_upload_provider import build_wav_file_bytes
+from clicky.voice.transcription.transcription_provider import create_transcription_provider
+
+BASE_CONFIGURATION = AppConfiguration(
+    worker_base_url=None,
+    anthropic_api_key="test",
+    assemblyai_api_key=None,
+    elevenlabs_api_key="test",
+    elevenlabs_voice_id="voice",
+    worker_app_secret=None,
+    claude_effort="low",
+    push_to_talk_modifier_keys=("ctrl", "alt"),
+    preferred_transcription_provider="assemblyai",
+    openai_api_key=None,
+    openai_transcription_model="gpt-4o-transcribe",
+    onboarding_video_url=None,
+    onboarding_music_file_path=None,
+    email_signup_url=None,
+    feedback_url=None,
+    posthog_api_key=None,
+    posthog_host="https://us.i.posthog.com",
+)
+
+
+# MARK: - Push-to-talk shortcut
+
+
+def make_shortcut_monitor():
+    recorded_transitions = []
+    monitor = PushToTalkShortcutMonitor(("ctrl", "alt"), recorded_transitions.append)
+    return monitor, recorded_transitions
+
+
+def test_holding_both_keys_presses_and_letting_go_releases():
+    monitor, recorded_transitions = make_shortcut_monitor()
+    monitor._handle_key_press(keyboard.Key.ctrl_l)
+    assert recorded_transitions == []
+    monitor._handle_key_press(keyboard.Key.alt_l)
+    # Key repeat while held must not fire a second press.
+    monitor._handle_key_press(keyboard.Key.alt_l)
+    monitor._handle_key_release(keyboard.Key.alt_l)
+    assert recorded_transitions == [ShortcutTransition.PRESSED, ShortcutTransition.RELEASED]
+
+
+def test_another_key_while_holding_cancels():
+    monitor, recorded_transitions = make_shortcut_monitor()
+    monitor._handle_key_press(keyboard.Key.ctrl_r)
+    monitor._handle_key_press(keyboard.Key.alt_r)
+    monitor._handle_key_press(keyboard.KeyCode.from_char("t"))
+    monitor._handle_key_release(keyboard.Key.alt_r)
+    assert recorded_transitions == [ShortcutTransition.PRESSED, ShortcutTransition.CANCELLED]
+
+
+def test_shortcut_setting_is_validated():
+    assert parse_push_to_talk_modifier_keys("Ctrl + Shift") == ("ctrl", "shift")
+    for invalid_shortcut in ("ctrl", "ctrl+a", ""):
+        try:
+            parse_push_to_talk_modifier_keys(invalid_shortcut)
+        except ConfigurationError:
+            continue
+        raise AssertionError(f"{invalid_shortcut!r} should be rejected")
+
+
+# MARK: - Transcription
+
+
+def test_assemblyai_turns_are_merged_and_formatted_turns_win():
+    final_transcripts = []
+    session = AssemblyAIStreamingTranscriptionSession(
+        BASE_CONFIGURATION, [], lambda text: None, final_transcripts.append, lambda error: None
+    )
+    for turn_message in [
+        {"type": "Turn", "turn_order": 0, "transcript": "how do i", "end_of_turn": False},
+        {"type": "Turn", "turn_order": 0, "transcript": "How do I commit?", "end_of_turn": True, "turn_is_formatted": True},
+        {"type": "Turn", "turn_order": 0, "transcript": "how do i commit", "end_of_turn": True, "turn_is_formatted": False},
+        {"type": "Turn", "turn_order": 1, "transcript": "in vs code", "end_of_turn": False},
+    ]:
+        session._handle_incoming_text_message(json.dumps(turn_message))
+    assert session._best_available_transcript_text() == "How do I commit? in vs code"
+
+
+def test_wav_file_has_16khz_mono_pcm16_header():
+    one_second_of_silence = b"\x00\x00" * 16_000
+    with wave.open(io.BytesIO(build_wav_file_bytes(one_second_of_silence))) as wav_reader:
+        assert (wav_reader.getnchannels(), wav_reader.getsampwidth(), wav_reader.getframerate()) == (1, 2, 16_000)
+        assert wav_reader.getnframes() == 16_000
+
+
+def test_provider_factory_falls_back_in_the_original_order():
+    assert create_transcription_provider(
+        dataclasses.replace(BASE_CONFIGURATION, assemblyai_api_key="key")
+    ).display_name == "AssemblyAI"
+    assert create_transcription_provider(
+        dataclasses.replace(BASE_CONFIGURATION, openai_api_key="key")
+    ).display_name == "OpenAI"
+    assert create_transcription_provider(
+        dataclasses.replace(BASE_CONFIGURATION, worker_base_url="https://worker.example")
+    ).display_name == "AssemblyAI"
+    assert create_transcription_provider(BASE_CONFIGURATION).display_name == "Windows Speech"
