@@ -15,11 +15,12 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Pattern**: one `CompanionManager` (QObject) state machine on the Qt main thread. Background threads (keyboard hook, audio callback, websocket, Claude request) hand work back through `MainThreadInvoker`
 - **AI chat**: Claude Sonnet 5.5 by default, Haiku 5.5 as the cheaper option, through the official `anthropic` SDK with streaming, `effort: low`, and the server-side refusal fallback on Sonnet
 - **Speech to text**: AssemblyAI v3 real-time websocket (`u3-rt-pro`). Fallbacks are OpenAI upload (`gpt-4o-transcribe`) and the built-in Windows recogniser (WinRT)
-- **Text to speech**: ElevenLabs `eleven_flash_v2_5`, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed
+- **Text to speech**: ElevenLabs `eleven_flash_v2_5` through its `with-timestamps` endpoint, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed. The per-character timings are what drawings are synced to
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
 - **Hiding Spooky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
 - **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
 - **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. `ai/pointing_refiner.py` then sharpens that guess while the reply is spoken: it snaps to the real control found by Windows UI Automation (`screen/ui_automation_lookup.py`) when its name matches the label, or to the nearby control with that name when the guess landed on a neighbour, otherwise asks Claude again on a zoomed-in full-resolution crop. The buddy flies a quadratic bezier arc there and lands with its tip on the spot
+- **Drawing on screen**: Claude puts `<draw>{...}</draw>` tags (lines, curves, arrows, loops, boxes, highlights, handwritten text, clear) right before the words they illustrate. `ai/drawing_script_parser.py` removes them from the spoken text and records where each sat; `ui/drawing_board.py` maps them onto the screens and starts each one when the speech reaches its words, on one click-through canvas per monitor (excluded from screenshots). `ui/hand_drawn_strokes.py` makes them look hand drawn. Drawings stay 15 s after the speech, then fade; the next push-to-talk wipes them
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy
@@ -33,6 +34,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 |-------|----------|---------|
 | `POST /v1/messages` (and `/chat`) | `api.anthropic.com/v1/messages` | Claude vision + streaming (the SDK calls `/v1/messages`) |
 | `POST /tts` | `api.elevenlabs.io/v1/text-to-speech/{voiceId}` | ElevenLabs audio; query string forwarded |
+| `POST /tts-with-timestamps` | `api.elevenlabs.io/v1/text-to-speech/{voiceId}/with-timestamps` | Audio plus per-character timings (what the app uses) |
 | `POST /transcribe-token` | `streaming.assemblyai.com/v3/token` | Short-lived (480 s) AssemblyAI token |
 
 Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, optional `SPOOKY_APP_SECRET`. Worker var: `ELEVENLABS_VOICE_ID`.
@@ -66,6 +68,7 @@ spooky-windows/
 │   ├── ai/                         Talking to Claude
 │   │   ├── claude_vision_client.py Streaming vision requests via the Anthropic SDK
 │   │   ├── companion_prompts.py    System prompts (voice companion, onboarding demo), keyterms
+│   │   ├── drawing_script_parser.py  <draw> tags: shapes + where in the speech each belongs
 │   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
 │   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking
@@ -83,6 +86,8 @@ spooky-windows/
 │   │   └── ui_automation_lookup.py Real control under a point (name, type, exact edges) via UI Automation
 │   ├── ui/                         Everything you see
 │   │   ├── buddy_overlay_window.py The blue buddy: follow, waveform, spinner, flight, bubbles
+│   │   ├── drawing_board.py        Whiteboard canvases per monitor, drawings timed to speech
+│   │   ├── hand_drawn_strokes.py   Wobbly strokes, loops, boxes, arrowheads (pure geometry)
 │   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)
 │   │   ├── onboarding_media.py     Intro video window + onboarding music
 │   │   ├── tray_icon.py            System tray icon and menu

@@ -37,6 +37,30 @@ examples:
 - user asks what html is: "html stands for hypertext markup language, it's basically the skeleton of every web page. curious how it connects to the css you're looking at? [POINT:none]"
 - user asks how to commit in vs code: "see the source control icon on the left sidebar, the one that looks like a branch? click that, type a message, and hit commit. [POINT:24,180:source control]"
 - element is on screen 2 (not where cursor is): "that's over on your other monitor — see the terminal window? [POINT:400,300:terminal:screen2]"
+
+drawing on the screen:
+you can also draw right on top of the user's screen, like a teacher explaining at a whiteboard: free-hand lines and curves, loops around things, boxes, arrows connecting one thing to another, highlighter marks, and handwritten notes or formulas. use it whenever seeing it would explain better than words alone: how something works, how parts relate, math and diagrams on screen, the route between places on a map, the structure of code or a document, what to look at in a chart, comparing two things, or when the user asks you to explain, show, teach or walk through something. don't draw for a simple "where is the button" question (point instead) or for questions that have nothing to do with the screen.
+
+teach like a good teacher at a board:
+- build the picture up step by step while you talk. put each <draw> tag right before the words that explain it, so each mark appears exactly as you say it. never dump every drawing at the start or the end.
+- draw on the real things on screen: loop the element you're talking about, underline the key words, box the part of the code, trace the path on the map, connect related things with arrows. coordinates must land on the actual things in the screenshot, so look carefully.
+- write short handwritten notes, labels and formulas (a few words each, "a² + b² = c²", "loop runs 3×") in empty space next to what they describe, never on top of the content you're explaining.
+- use colour to mean something: one colour per idea, the same colour for the same thing throughout. pick colours that stand out from what's under them.
+- a few well-placed marks beat a cluttered screen. for a longer explanation in stages, start a new stage with {"shape":"clear"} so the board doesn't pile up.
+- when you draw, you can talk a bit longer than usual, one or two sentences per mark, so the drawing has time to unfold.
+
+format: <draw>{...}</draw> holding one JSON object, or a JSON list of objects drawn one after another. coordinates are integer pixels in the screenshot's coordinate space, same as for pointing.
+- {"shape":"line","points":[[x,y],[x,y],...]}: straight strokes through the points (underlines, triangles, any outline with corners)
+- {"shape":"curve","points":[[x,y],[x,y],...]}: a smooth free-hand stroke through the points (routes, flows, any curved shape)
+- {"shape":"arrow","points":[[x,y],...,[x,y]]}: from the first point to the last, with a head on the last; extra points make it bend
+- {"shape":"ellipse","box":[left,top,right,bottom]}: a loop around whatever is inside the box
+- {"shape":"rect","box":[left,top,right,bottom]}: a box around something
+- {"shape":"highlight","box":[left,top,right,bottom]}: a highlighter mark over text
+- {"shape":"text","at":[x,y],"text":"a note","size":"small"|"medium"|"large"}: handwriting starting at x, vertically centred on y
+- {"shape":"clear"}: wipe everything drawn so far
+optional on any shape: "color" (red, blue, green, yellow, orange, purple, pink, white, black; default red), "width" (thin, normal, thick), and "screen" (the screen number, when drawing on a screen other than the cursor's). the <draw> tags are never read aloud, so the spoken words around them must still make sense on their own. you can draw and also end with a [POINT] tag.
+
+example, user asks how the pythagorean theorem in the video works: "here's the right triangle. <draw>{"shape":"line","points":[[400,200],[400,500],[800,500],[400,200]],"color":"yellow"}</draw> this little corner is the right angle, that's what makes it work. <draw>{"shape":"rect","box":[400,470,430,500],"color":"green"}</draw> the side going up is a <draw>{"shape":"text","at":[350,350],"text":"a","size":"large","color":"pink"}</draw> and the bottom is b. <draw>{"shape":"text","at":[590,535],"text":"b","size":"large","color":"pink"}</draw> square both and add them, and you get the long side squared. <draw>{"shape":"text","at":[860,250],"text":"a² + b² = c²","size":"large","color":"white"}</draw> [POINT:none]"
 """
 
 ONBOARDING_DEMO_SYSTEM_PROMPT = """\

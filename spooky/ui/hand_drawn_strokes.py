@@ -1,0 +1,184 @@
+"""
+Geometry that makes Spooky's drawings look drawn by hand rather than by a
+ruler: strokes wobble a little, loops overshoot where they close, box corners
+cross, and curves flow smoothly through the points Claude gave.
+
+Everything here is plain math on (x, y) tuples in logical pixels, with no Qt,
+so it can be unit-tested. A "stroke" is a list of points drawn as one pen
+movement; a drawing is a list of strokes drawn one after another.
+
+The randomness is seeded per drawing, so a stroke keeps the same wobble every
+frame instead of shimmering while it animates.
+"""
+
+import math
+import random
+
+Point = tuple[float, float]
+Stroke = list[Point]
+
+# Points are spaced this far apart along a stroke, so the wobble and the
+# draw-on animation are smooth.
+POINT_SPACING_IN_PIXELS = 4.0
+# How far a stroke drifts sideways from its ideal path.
+WOBBLE_AMPLITUDE_IN_PIXELS = 1.3
+# A loop is drawn a bit past a full turn, the way a pen closes a circle.
+LOOP_OVERSHOOT_FRACTION = 0.08
+# Loops sit a little outside the thing they circle, so they don't cover it.
+LOOP_PADDING_IN_PIXELS = 6.0
+BOX_CORNER_OVERSHOOT_IN_PIXELS = 4.0
+ARROWHEAD_LENGTH_IN_PIXELS = 16.0
+ARROWHEAD_SPREAD_DEGREES = 28.0
+
+
+def distance_between(first_point: Point, second_point: Point) -> float:
+    return math.hypot(second_point[0] - first_point[0], second_point[1] - first_point[1])
+
+
+def stroke_length(stroke: Stroke) -> float:
+    return sum(distance_between(stroke[index], stroke[index + 1]) for index in range(len(stroke) - 1))
+
+
+def resample_polyline(points: list[Point], spacing: float = POINT_SPACING_IN_PIXELS) -> Stroke:
+    """The same straight-segment path, with a point every `spacing` pixels."""
+    if len(points) < 2:
+        return list(points)
+    resampled_points: Stroke = [points[0]]
+    for segment_start, segment_end in zip(points, points[1:]):
+        segment_length = distance_between(segment_start, segment_end)
+        step_count = max(1, math.ceil(segment_length / spacing))
+        for step_index in range(1, step_count + 1):
+            progress = step_index / step_count
+            resampled_points.append(
+                (
+                    segment_start[0] + (segment_end[0] - segment_start[0]) * progress,
+                    segment_start[1] + (segment_end[1] - segment_start[1]) * progress,
+                )
+            )
+    return resampled_points
+
+
+def smooth_curve_through(points: list[Point], spacing: float = POINT_SPACING_IN_PIXELS) -> Stroke:
+    """
+    A Catmull-Rom curve that passes through every point in order: Claude gives
+    a few waypoints (a route on a map, the outline of a shape) and the pen
+    flows through them instead of turning sharp corners.
+    """
+    if len(points) < 3:
+        return resample_polyline(points, spacing)
+    padded_points = [points[0], *points, points[-1]]
+    curve_points: Stroke = [points[0]]
+    for segment_index in range(1, len(padded_points) - 2):
+        before_point, start_point, end_point, after_point = padded_points[segment_index - 1 : segment_index + 3]
+        step_count = max(2, math.ceil(distance_between(start_point, end_point) / spacing))
+        for step_index in range(1, step_count + 1):
+            progress = step_index / step_count
+            progress_squared = progress * progress
+            progress_cubed = progress_squared * progress
+            curve_points.append(
+                tuple(
+                    0.5
+                    * (
+                        2 * start_point[axis]
+                        + (end_point[axis] - before_point[axis]) * progress
+                        + (2 * before_point[axis] - 5 * start_point[axis] + 4 * end_point[axis] - after_point[axis])
+                        * progress_squared
+                        + (3 * start_point[axis] - before_point[axis] - 3 * end_point[axis] + after_point[axis])
+                        * progress_cubed
+                    )
+                    for axis in (0, 1)
+                )
+            )
+    return curve_points
+
+
+def add_hand_wobble(stroke: Stroke, random_generator: random.Random, amplitude: float = WOBBLE_AMPLITUDE_IN_PIXELS) -> Stroke:
+    """Nudges each point sideways along a slow, smooth wave, like an unsteady hand."""
+    if len(stroke) < 3:
+        return list(stroke)
+    first_wave_phase = random_generator.uniform(0, math.tau)
+    second_wave_phase = random_generator.uniform(0, math.tau)
+    first_wave_length = random_generator.uniform(60, 140)
+    second_wave_length = random_generator.uniform(25, 50)
+
+    wobbly_stroke: Stroke = []
+    distance_along_stroke = 0.0
+    for point_index, point in enumerate(stroke):
+        if point_index > 0:
+            distance_along_stroke += distance_between(stroke[point_index - 1], point)
+        previous_point = stroke[max(0, point_index - 1)]
+        next_point = stroke[min(len(stroke) - 1, point_index + 1)]
+        direction_x, direction_y = next_point[0] - previous_point[0], next_point[1] - previous_point[1]
+        direction_length = math.hypot(direction_x, direction_y) or 1.0
+        # Perpendicular to the direction of travel.
+        normal_x, normal_y = -direction_y / direction_length, direction_x / direction_length
+        sideways_offset = amplitude * (
+            0.7 * math.sin(first_wave_phase + math.tau * distance_along_stroke / first_wave_length)
+            + 0.3 * math.sin(second_wave_phase + math.tau * distance_along_stroke / second_wave_length)
+        )
+        wobbly_stroke.append((point[0] + normal_x * sideways_offset, point[1] + normal_y * sideways_offset))
+    return wobbly_stroke
+
+
+def hand_drawn_path(points: list[Point], is_curved: bool, random_generator: random.Random) -> Stroke:
+    path_through_points = smooth_curve_through(points) if is_curved else resample_polyline(points)
+    return add_hand_wobble(path_through_points, random_generator)
+
+
+def hand_drawn_loop(box: tuple[float, float, float, float], random_generator: random.Random) -> Stroke:
+    """An ellipse around the box, a little loose, starting top-left and closing past its start."""
+    left, top, right, bottom = box
+    center_x, center_y = (left + right) / 2, (top + bottom) / 2
+    # An ellipse through the box corners is sqrt(2) times the half-sizes. A bit
+    # less plus the padding still keeps the corners inside, even after the pen
+    # drifts inward by up to 3%, without looping far out around the content.
+    radius_x = (right - left) / 2 * 1.35 + LOOP_PADDING_IN_PIXELS
+    radius_y = (bottom - top) / 2 * 1.35 + LOOP_PADDING_IN_PIXELS
+    start_angle = math.radians(random_generator.uniform(200, 240))
+    sweep_angle = math.tau * (1 + LOOP_OVERSHOOT_FRACTION)
+    circumference = math.pi * (3 * (radius_x + radius_y) - math.sqrt((3 * radius_x + radius_y) * (radius_x + 3 * radius_y)))
+    point_count = max(24, math.ceil(circumference * (1 + LOOP_OVERSHOOT_FRACTION) / POINT_SPACING_IN_PIXELS))
+    # The pen drifts in or out slightly as it goes round, so the overlap doesn't sit exactly on the start.
+    radius_drift = random_generator.uniform(-0.03, 0.03)
+    loop_points: Stroke = []
+    for point_index in range(point_count + 1):
+        progress = point_index / point_count
+        angle = start_angle + sweep_angle * progress
+        radius_scale = 1 + radius_drift * progress
+        loop_points.append(
+            (center_x + radius_x * radius_scale * math.cos(angle), center_y + radius_y * radius_scale * math.sin(angle))
+        )
+    return add_hand_wobble(loop_points, random_generator)
+
+
+def hand_drawn_box(box: tuple[float, float, float, float], random_generator: random.Random) -> list[Stroke]:
+    """Four separate sides whose ends run a little past each corner, as when boxing something in with a pen."""
+    left, top, right, bottom = box
+    overshoot = BOX_CORNER_OVERSHOOT_IN_PIXELS
+    sides = [
+        [(left - overshoot, top), (right + overshoot, top)],
+        [(right, top - overshoot), (right, bottom + overshoot)],
+        [(right + overshoot, bottom), (left - overshoot, bottom)],
+        [(left, bottom + overshoot), (left, top - overshoot)],
+    ]
+    return [add_hand_wobble(resample_polyline(side), random_generator) for side in sides]
+
+
+def arrowhead_strokes(stroke: Stroke, head_length: float = ARROWHEAD_LENGTH_IN_PIXELS) -> list[Stroke]:
+    """Two short lines back from the stroke's end, along the direction it was travelling."""
+    tip = stroke[-1]
+    # Look back a little way so a tiny wobble at the very end doesn't skew the head.
+    reference_point = stroke[0]
+    distance_walked = 0.0
+    for point_index in range(len(stroke) - 1, 0, -1):
+        distance_walked += distance_between(stroke[point_index], stroke[point_index - 1])
+        if distance_walked >= head_length:
+            reference_point = stroke[point_index - 1]
+            break
+    direction_angle = math.atan2(tip[1] - reference_point[1], tip[0] - reference_point[0])
+    head_strokes: list[Stroke] = []
+    for side in (-1, 1):
+        barb_angle = direction_angle + math.pi + side * math.radians(ARROWHEAD_SPREAD_DEGREES)
+        barb_end = (tip[0] + head_length * math.cos(barb_angle), tip[1] + head_length * math.sin(barb_angle))
+        head_strokes.append(resample_polyline([tip, barb_end]))
+    return head_strokes

@@ -17,6 +17,7 @@ are marshalled back here with MainThreadInvoker before touching any UI.
 
 import logging
 import threading
+import time
 
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
@@ -33,6 +34,7 @@ from spooky.ai.companion_prompts import (
     ONBOARDING_DEMO_USER_PROMPT,
     TRANSCRIPTION_KEYTERMS,
 )
+from spooky.ai.drawing_script_parser import DrawingCommand, parse_drawing_script
 from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.core.analytics import SpookyAnalytics
@@ -41,8 +43,9 @@ from spooky.core.main_thread_invoker import MainThreadInvoker
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
+from spooky.ui.drawing_board import DrawingBoard, PlannedDrawing, plan_drawings
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
-from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError
+from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError, SpeechTiming
 from spooky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
 from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
@@ -55,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 MAXIMUM_CONVERSATION_HISTORY_EXCHANGES = 10
 ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the spooky log for what went wrong."
+# Roughly how fast the voice speaks, for timing drawings when there is no audio to time them by.
+ESTIMATED_SECONDS_PER_SPOKEN_CHARACTER = 0.065
 
 
 class CompanionManager(QObject):
@@ -76,6 +81,8 @@ class CompanionManager(QObject):
 
         self.buddy_overlay_window = BuddyOverlayWindow()
         self.buddy_overlay_window.navigation_finished.connect(self._schedule_transient_hide_if_needed)
+        # Claude's on-screen explanations: arrows, loops, notes drawn as it talks.
+        self.drawing_board = DrawingBoard()
 
         self.claude_vision_client = ClaudeVisionClient(
             app_configuration, model=user_preferences.selected_claude_model
@@ -330,6 +337,8 @@ class CompanionManager(QObject):
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
         self.buddy_overlay_window.cancel_navigation()
+        # A new question gets a clean board (and a clean screenshot to look at).
+        self.drawing_board.clear_now()
 
         if self.is_onboarding_prompt_showing:
             self.is_onboarding_prompt_showing = False
@@ -476,9 +485,15 @@ class CompanionManager(QObject):
             if cancellation_event.is_set():
                 return
 
-            parse_result = parse_pointing_tag(full_response_text)
+            # Drawings come out first; their positions in the remaining text are
+            # where speech reaches them. The [POINT] tag sits at the very end, so
+            # removing it afterwards leaves those positions as they are.
+            drawing_script = parse_drawing_script(full_response_text)
+            parse_result = parse_pointing_tag(drawing_script.spoken_text)
             spoken_text = parse_result.spoken_text
             logger.info("Claude reply: %s", full_response_text)
+            if drawing_script.drawing_commands:
+                logger.info("Drawing on screen: %d shape(s)", len(drawing_script.drawing_commands))
 
             if parse_result.coordinate_in_screenshot_pixels is not None:
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, parse_result.screen_number)
@@ -509,18 +524,23 @@ class CompanionManager(QObject):
             self.main_thread_invoker.run_later(lambda: self._remember_exchange(transcript, spoken_text))
             self.analytics.track_ai_response_received(spoken_text)
 
+            speech_timing: SpeechTiming | None = None
             if spoken_text.strip():
                 try:
-                    self.elevenlabs_tts_client.speak_text(spoken_text)
+                    speech_timing = self.elevenlabs_tts_client.speak_text(spoken_text)
                 except (ElevenLabsTTSError, OSError, Exception) as error:
                     logger.error("ElevenLabs TTS error: %s", error)
                     self.analytics.track_tts_error(str(error))
                     speak_with_windows_system_voice(ERROR_FALLBACK_UTTERANCE)
-                    return
-                if not cancellation_event.is_set():
+                if not cancellation_event.is_set() and speech_timing is not None:
                     self.main_thread_invoker.run_later(
                         lambda: self._set_voice_state_if_current(cancellation_event, CompanionVoiceState.RESPONDING)
                     )
+
+            if drawing_script.drawing_commands and not cancellation_event.is_set():
+                self._schedule_drawings(
+                    cancellation_event, drawing_script.drawing_commands, screen_captures, speech_timing, len(spoken_text)
+                )
         except ClaudeResponseCancelled:
             return
         except Exception as error:
@@ -531,6 +551,44 @@ class CompanionManager(QObject):
         finally:
             if not cancellation_event.is_set():
                 self.main_thread_invoker.run_later(lambda: self._finish_response(cancellation_event))
+
+    def _schedule_drawings(
+        self,
+        cancellation_event: threading.Event,
+        drawing_commands: list[DrawingCommand],
+        screen_captures: list[ScreenCapture],
+        speech_timing: SpeechTiming | None,
+        spoken_text_length: int,
+    ) -> None:
+        """Runs on the response thread: maps the drawings onto the screens and times them to the speech."""
+        if speech_timing is None:
+            # No voice (it failed, or the reply was only drawings): still draw,
+            # at about the pace the words would have been spoken.
+            speech_timing = SpeechTiming(
+                playback_start_time=time.monotonic(),
+                duration_seconds=spoken_text_length * ESTIMATED_SECONDS_PER_SPOKEN_CHARACTER,
+                text_length=spoken_text_length,
+                character_start_seconds=(),
+            )
+        planned_drawings = plan_drawings(
+            drawing_commands,
+            lambda screen_number: self._pick_target_screen_capture(screen_captures, screen_number),
+            speech_timing.playback_start_time,
+            speech_timing.seconds_into_speech_for_character,
+        )
+        speech_end_time = speech_timing.playback_end_time
+        self.main_thread_invoker.run_later(
+            lambda: self._show_drawings(cancellation_event, planned_drawings, speech_end_time)
+        )
+
+    def _show_drawings(
+        self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing], speech_end_time: float
+    ) -> None:
+        if cancellation_event.is_set():
+            return
+        self.drawing_board.play(planned_drawings, speech_end_time)
+        # The canvases are also always on top; keep the buddy above them.
+        self.buddy_overlay_window.raise_()
 
     @staticmethod
     def _pick_target_screen_capture(screen_captures: list[ScreenCapture], screen_number: int | None) -> ScreenCapture:

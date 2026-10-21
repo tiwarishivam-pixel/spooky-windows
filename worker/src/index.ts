@@ -11,6 +11,8 @@
  *   POST /chat               → same as /v1/messages (kept from the macOS version)
  *   POST /tts                → ElevenLabs TTS API (query string such as
  *                              ?output_format=pcm_22050 is forwarded)
+ *   POST /tts-with-timestamps → ElevenLabs TTS with per-character timings, which
+ *                              the app uses to time its on-screen drawings
  *   POST /transcribe-token   → short-lived AssemblyAI streaming token
  *
  * Changes from the original worker:
@@ -46,7 +48,11 @@ export default {
       }
 
       if (url.pathname === "/tts") {
-        return await handleTTS(request, url, env);
+        return await handleTTS(request, url, env, "");
+      }
+
+      if (url.pathname === "/tts-with-timestamps") {
+        return await handleTTS(request, url, env, "/with-timestamps");
       }
 
       if (url.pathname === "/transcribe-token") {
@@ -129,12 +135,12 @@ async function handleTranscribeToken(env: Env): Promise<Response> {
   });
 }
 
-async function handleTTS(request: Request, url: URL, env: Env): Promise<Response> {
+async function handleTTS(request: Request, url: URL, env: Env, endpointSuffix: string): Promise<Response> {
   const body = await request.text();
   const voiceId = env.ELEVENLABS_VOICE_ID;
 
   const response = await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}${url.search}`,
+    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}${endpointSuffix}${url.search}`,
     {
       method: "POST",
       headers: {
@@ -147,7 +153,7 @@ async function handleTTS(request: Request, url: URL, env: Env): Promise<Response
 
   if (!response.ok) {
     const errorBody = await response.text();
-    console.error(`[/tts] ElevenLabs API error ${response.status}: ${errorBody}`);
+    console.error(`[${url.pathname}] ElevenLabs API error ${response.status}: ${errorBody}`);
     return new Response(errorBody, {
       status: response.status,
       headers: { "content-type": "application/json" },
