@@ -20,7 +20,7 @@ import httpx
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect as connect_websocket
 
-from clicky.core.app_configuration import AppConfiguration
+from spooky.core.app_configuration import AppConfiguration
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def fetch_temporary_assemblyai_token(app_configuration: AppConfiguration) -> str
     if app_configuration.is_using_worker_proxy:
         request_headers = {}
         if app_configuration.worker_app_secret:
-            request_headers["x-clicky-app-secret"] = app_configuration.worker_app_secret
+            request_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
         response = httpx.post(
             f"{app_configuration.worker_base_url}/transcribe-token", headers=request_headers, timeout=15
         )

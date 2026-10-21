@@ -13,7 +13,7 @@ configured, otherwise the other cloud provider, otherwise the local one
 import logging
 from typing import Callable, Protocol
 
-from clicky.core.app_configuration import AppConfiguration
+from spooky.core.app_configuration import AppConfiguration
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +42,9 @@ class TranscriptionProvider(Protocol):
 
 def create_transcription_provider(app_configuration: AppConfiguration) -> TranscriptionProvider:
     # Imported here so a missing optional dependency only matters if that provider is chosen.
-    from clicky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionProvider
-    from clicky.voice.transcription.openai_upload_provider import OpenAIUploadTranscriptionProvider
-    from clicky.voice.transcription.windows_speech_provider import WindowsSpeechTranscriptionProvider
+    from spooky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionProvider
+    from spooky.voice.transcription.openai_upload_provider import OpenAIUploadTranscriptionProvider
+    from spooky.voice.transcription.windows_speech_provider import WindowsSpeechTranscriptionProvider
 
     # Through the worker, AssemblyAI is always available (the worker holds its key).
     is_assemblyai_configured = app_configuration.is_using_worker_proxy or bool(app_configuration.assemblyai_api_key)

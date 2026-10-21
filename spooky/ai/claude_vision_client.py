@@ -15,7 +15,7 @@ from typing import Callable
 
 import anthropic
 
-from clicky.core.app_configuration import AppConfiguration
+from spooky.core.app_configuration import AppConfiguration
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ class ClaudeVisionClient:
         if app_configuration.is_using_worker_proxy:
             extra_headers = {}
             if app_configuration.worker_app_secret:
-                extra_headers["x-clicky-app-secret"] = app_configuration.worker_app_secret
+                extra_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
             # The worker overwrites x-api-key with the real secret, so this value is a placeholder.
             self.anthropic_client = anthropic.Anthropic(
                 api_key="key-lives-on-the-worker",

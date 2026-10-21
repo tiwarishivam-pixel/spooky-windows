@@ -1,4 +1,4 @@
-from clicky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
+from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
 
 
 def test_tag_with_coordinate_and_label_is_parsed_and_stripped():

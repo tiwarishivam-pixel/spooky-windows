@@ -21,7 +21,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from clicky.ui.design_system import (
+from spooky.ui.design_system import (
     BUBBLE_TEXT_COLOR,
     BUDDY_OFFSET_FROM_MOUSE_X,
     BUDDY_OFFSET_FROM_MOUSE_Y,
@@ -46,7 +46,7 @@ NAVIGATION_POINTER_PHRASES = [
     "here it is!",
     "found it!",
 ]
-WELCOME_MESSAGE = "hey! i'm clicky"
+WELCOME_MESSAGE = "hey! i'm spooky"
 WELCOME_MESSAGE_DELAY_MILLISECONDS = 2000
 LISTENING_BAR_PROFILE = [0.4, 0.7, 1.0, 0.7, 0.4]
 
@@ -128,7 +128,7 @@ class BuddyOverlayWindow(QWidget):
         self._exclude_from_screen_capture()
         self.frame_timer.start()
         if play_welcome_message:
-            # Let the buddy fade in first, then type "hey! i'm clicky", hold it, fade it.
+            # Let the buddy fade in first, then type "hey! i'm spooky", hold it, fade it.
             QTimer.singleShot(
                 WELCOME_MESSAGE_DELAY_MILLISECONDS,
                 lambda: self._show_bubble_sequence(WELCOME_MESSAGE, hold_seconds=2.0, on_finished=on_welcome_finished),

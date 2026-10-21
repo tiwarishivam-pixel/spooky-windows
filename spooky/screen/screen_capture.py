@@ -2,7 +2,7 @@
 Multi-monitor screenshots for the companion. Port of CompanionScreenCaptureUtility.swift.
 
 Uses Qt's QScreen.grabWindow, so it must run on the main thread (call it
-through MainThreadInvoker.run_and_wait from background threads). Clicky's own
+through MainThreadInvoker.run_and_wait from background threads). Spooky's own
 overlay is kept out of the screenshot with SetWindowDisplayAffinity in
 buddy_overlay_window.py, the Windows equivalent of ScreenCaptureKit's
 excludingWindows filter.

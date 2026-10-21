@@ -1,5 +1,5 @@
 {
-  "name": "clicky-proxy",
+  "name": "spooky-proxy",
   "private": true,
   "scripts": {
     "dev": "wrangler dev",

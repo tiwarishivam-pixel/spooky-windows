@@ -15,8 +15,8 @@ from typing import Callable
 
 import httpx
 
-from clicky.core.app_configuration import AppConfiguration
-from clicky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE
+from spooky.core.app_configuration import AppConfiguration
+from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 

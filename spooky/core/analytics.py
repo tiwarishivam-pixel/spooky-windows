@@ -11,7 +11,7 @@ import threading
 
 import httpx
 
-from clicky.core.app_configuration import AppConfiguration, UserPreferences
+from spooky.core.app_configuration import AppConfiguration, UserPreferences
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 MAXIMUM_TRACKED_TEXT_LENGTH = 200
 
 
-class ClickyAnalytics:
+class SpookyAnalytics:
     def __init__(self, app_configuration: AppConfiguration, user_preferences: UserPreferences) -> None:
         self.posthog_api_key = app_configuration.posthog_api_key
         self.posthog_capture_url = f"{app_configuration.posthog_host}/capture/"

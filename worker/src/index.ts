@@ -1,5 +1,5 @@
 /**
- * Clicky Proxy Worker
+ * Spooky Proxy Worker
  *
  * Proxies requests to Claude, ElevenLabs and AssemblyAI so the app never
  * ships with raw API keys. Keys are stored as Cloudflare secrets.
@@ -16,8 +16,8 @@
  * Changes from the original worker:
  *   - /v1/messages route and anthropic-beta header forwarding (for the SDK)
  *   - TTS query string forwarding (Windows app asks for raw PCM, not MP3)
- *   - optional CLICKY_APP_SECRET: when set, requests must send a matching
- *     x-clicky-app-secret header, so strangers can't spend your API credits
+ *   - optional SPOOKY_APP_SECRET: when set, requests must send a matching
+ *     x-spooky-app-secret header, so strangers can't spend your API credits
  */
 
 interface Env {
@@ -25,7 +25,7 @@ interface Env {
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_VOICE_ID: string;
   ASSEMBLYAI_API_KEY: string;
-  CLICKY_APP_SECRET?: string;
+  SPOOKY_APP_SECRET?: string;
 }
 
 export default {
@@ -36,7 +36,7 @@ export default {
       return new Response("Method not allowed", { status: 405 });
     }
 
-    if (env.CLICKY_APP_SECRET && request.headers.get("x-clicky-app-secret") !== env.CLICKY_APP_SECRET) {
+    if (env.SPOOKY_APP_SECRET && request.headers.get("x-spooky-app-secret") !== env.SPOOKY_APP_SECRET) {
       return new Response("Unauthorized", { status: 401 });
     }
 

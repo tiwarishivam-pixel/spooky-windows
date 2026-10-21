@@ -1,8 +1,8 @@
 # Roadmap: from "sees and points" to "does it for you"
 
-Phase 1, the Windows port of open-source Clicky, is done: Clicky hears you, sees every screen, answers out loud and points at things.
+Phase 1, the Windows port of open-source Clicky, is done: Spooky hears you, sees every screen, answers out loud and points at things.
 
-Phase 2 is the `clicky/actions/` package: Clicky acts on the PC instead of only pointing.
+Phase 2 is the `spooky/actions/` package: Spooky acts on the PC instead of only pointing.
 
 ## Phase 2 sketch
 

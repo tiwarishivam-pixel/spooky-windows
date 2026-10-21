@@ -16,13 +16,13 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from clicky.ui.buddy_overlay_window import WINDOWS_DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE
+from spooky.ui.buddy_overlay_window import WINDOWS_DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE
 
 logger = logging.getLogger(__name__)
 
 ONBOARDING_VIDEO_WIDTH = 330
 ONBOARDING_VIDEO_HEIGHT = 186
-# The demo (Clicky flies to something on screen) fires this far into the video.
+# The demo (Spooky flies to something on screen) fires this far into the video.
 ONBOARDING_DEMO_TRIGGER_MILLISECONDS = 40_000
 ONBOARDING_MUSIC_VOLUME = 0.3
 ONBOARDING_MUSIC_FADE_START_MILLISECONDS = 90_000

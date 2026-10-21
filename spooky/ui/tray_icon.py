@@ -9,11 +9,11 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from clicky.core.app_configuration import APP_DATA_DIRECTORY
-from clicky.ui.buddy_overlay_window import CompanionVoiceState
-from clicky.core.companion_manager import CompanionManager
-from clicky.ui.companion_panel_window import CompanionPanelWindow
-from clicky.ui.design_system import OVERLAY_CURSOR_BLUE
+from spooky.core.app_configuration import APP_DATA_DIRECTORY
+from spooky.ui.buddy_overlay_window import CompanionVoiceState
+from spooky.core.companion_manager import CompanionManager
+from spooky.ui.companion_panel_window import CompanionPanelWindow
+from spooky.ui.design_system import OVERLAY_CURSOR_BLUE
 
 STATUS_TEXT_BY_VOICE_STATE = {
     CompanionVoiceState.IDLE: "Ready",
@@ -23,7 +23,7 @@ STATUS_TEXT_BY_VOICE_STATE = {
 }
 
 
-def build_clicky_tray_icon() -> QIcon:
+def build_spooky_tray_icon() -> QIcon:
     icon_size = 64
     icon_pixmap = QPixmap(icon_size, icon_size)
     icon_pixmap.fill(Qt.GlobalColor.transparent)
@@ -40,17 +40,17 @@ def build_clicky_tray_icon() -> QIcon:
     return QIcon(icon_pixmap)
 
 
-class ClickyTrayIcon(QSystemTrayIcon):
-    """Left click opens the Clicky panel (like clicking the macOS menu bar icon); right click shows a small menu."""
+class SpookyTrayIcon(QSystemTrayIcon):
+    """Left click opens the Spooky panel (like clicking the macOS menu bar icon); right click shows a small menu."""
 
     def __init__(self, companion_manager: CompanionManager, push_to_talk_shortcut_text: str) -> None:
-        super().__init__(build_clicky_tray_icon())
+        super().__init__(build_spooky_tray_icon())
         self.companion_manager = companion_manager
         self.push_to_talk_shortcut_text = push_to_talk_shortcut_text
         self.companion_panel_window = CompanionPanelWindow(companion_manager, push_to_talk_shortcut_text)
 
         tray_menu = QMenu()
-        open_panel_action = QAction("Open Clicky", tray_menu)
+        open_panel_action = QAction("Open Spooky", tray_menu)
         open_panel_action.triggered.connect(self.show_panel)
         tray_menu.addAction(open_panel_action)
 
@@ -59,7 +59,7 @@ class ClickyTrayIcon(QSystemTrayIcon):
         tray_menu.addAction(open_logs_action)
 
         tray_menu.addSeparator()
-        quit_action = QAction("Quit Clicky", tray_menu)
+        quit_action = QAction("Quit Spooky", tray_menu)
         quit_action.triggered.connect(QApplication.quit)
         tray_menu.addAction(quit_action)
 
@@ -80,8 +80,8 @@ class ClickyTrayIcon(QSystemTrayIcon):
 
     def _handle_voice_state_changed(self, voice_state: CompanionVoiceState) -> None:
         self.setToolTip(
-            f"Clicky — {STATUS_TEXT_BY_VOICE_STATE[voice_state]}. Hold {self.push_to_talk_shortcut_text} and talk."
+            f"Spooky — {STATUS_TEXT_BY_VOICE_STATE[voice_state]}. Hold {self.push_to_talk_shortcut_text} and talk."
         )
 
     def _show_error_balloon(self, message: str) -> None:
-        self.showMessage("Clicky", message, QSystemTrayIcon.MessageIcon.Warning, 8000)
+        self.showMessage("Spooky", message, QSystemTrayIcon.MessageIcon.Warning, 8000)

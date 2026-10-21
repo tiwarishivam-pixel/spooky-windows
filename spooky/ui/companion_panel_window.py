@@ -3,13 +3,13 @@ The floating control panel that opens from the tray icon. Port of
 CompanionPanelView.swift + MenuBarPanelManager.swift.
 
 Sections (same order as the macOS panel):
-  header        "Clicky", live status, close button
+  header        "Spooky", live status, close button
   copy          first-launch intro / "hold ctrl + alt to talk" / permissions warning
-  email + start first launch only (email step only when CLICKY_EMAIL_SIGNUP_URL is set)
+  email + start first launch only (email step only when SPOOKY_EMAIL_SIGNUP_URL is set)
   permissions   microphone (the only permission Windows needs)
-  settings      Show Clicky toggle, speech-to-text provider, model picker
-  feedback      optional link button (CLICKY_FEEDBACK_URL)
-  footer        Quit Clicky, Watch Onboarding Again
+  settings      Show Spooky toggle, speech-to-text provider, model picker
+  feedback      optional link button (SPOOKY_FEEDBACK_URL)
+  footer        Quit Spooky, Watch Onboarding Again
 
 It is a Qt "popup" window, so clicking anywhere outside closes it, like the
 click-outside-to-dismiss monitor in the original.
@@ -30,9 +30,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from clicky.core.app_configuration import AVAILABLE_CLAUDE_MODELS
-from clicky.core.windows_permissions import has_microphone_permission, open_microphone_privacy_settings
-from clicky.ui.buddy_overlay_window import CompanionVoiceState
+from spooky.core.app_configuration import AVAILABLE_CLAUDE_MODELS
+from spooky.core.windows_permissions import has_microphone_permission, open_microphone_privacy_settings
+from spooky.ui.buddy_overlay_window import CompanionVoiceState
 
 PANEL_WIDTH = 320
 PANEL_CORNER_RADIUS = 14
@@ -185,7 +185,7 @@ class CompanionPanelWindow(QWidget):
 
     def _add_header(self) -> None:
         header_row = QHBoxLayout()
-        header_row.addWidget(_make_label("Clicky", "panelTitle", word_wrap=False))
+        header_row.addWidget(_make_label("Spooky", "panelTitle", word_wrap=False))
         header_row.addSpacing(6)
         self._update_status_label(self.companion_manager.voice_state)
         header_row.addWidget(self.status_label)
@@ -197,7 +197,7 @@ class CompanionPanelWindow(QWidget):
 
     def _add_copy_section(self) -> None:
         if not self.companion_manager.has_completed_onboarding:
-            self.panel_layout.addWidget(_make_label("Hi, this is Clicky."))
+            self.panel_layout.addWidget(_make_label("Hi, this is Spooky."))
             self.panel_layout.addWidget(
                 _make_label(
                     "An AI buddy that lives next to your cursor. It can see your screen, talk to you, "
@@ -207,7 +207,7 @@ class CompanionPanelWindow(QWidget):
             )
             self.panel_layout.addWidget(
                 _make_label(
-                    "Nothing runs in the background. Clicky only takes a screenshot while you hold "
+                    "Nothing runs in the background. Spooky only takes a screenshot while you hold "
                     f"{self.push_to_talk_shortcut_text}.",
                     "mutedText",
                 )
@@ -215,7 +215,7 @@ class CompanionPanelWindow(QWidget):
         elif not self.has_microphone_permission:
             self.panel_layout.addWidget(_make_label("Permissions needed", "warningText"))
             self.panel_layout.addWidget(
-                _make_label("Microphone access was turned off. Grant it below to keep using Clicky.", "mutedText")
+                _make_label("Microphone access was turned off. Grant it below to keep using Spooky.", "mutedText")
             )
         else:
             self.panel_layout.addWidget(_make_label(f"Hold {self.push_to_talk_shortcut_text} to talk."))
@@ -245,7 +245,7 @@ class CompanionPanelWindow(QWidget):
             self.panel_layout.addLayout(email_row)
             return
 
-        self.panel_layout.addWidget(_make_label("You're all set. Hit Start to meet Clicky."))
+        self.panel_layout.addWidget(_make_label("You're all set. Hit Start to meet Spooky."))
         start_button = _make_button("Start", "primaryButton")
         start_button.clicked.connect(self.companion_manager.trigger_onboarding)
         start_button.setEnabled(self.has_microphone_permission)
@@ -276,11 +276,11 @@ class CompanionPanelWindow(QWidget):
         self.panel_layout.addSpacing(4)
         self.panel_layout.addWidget(_make_label("SETTINGS", "sectionHeading"))
 
-        show_clicky_checkbox = QCheckBox("Show Clicky")
-        show_clicky_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        show_clicky_checkbox.setChecked(self.companion_manager.is_clicky_cursor_enabled)
-        show_clicky_checkbox.toggled.connect(self.companion_manager.set_clicky_cursor_enabled)
-        self.panel_layout.addWidget(show_clicky_checkbox)
+        show_spooky_checkbox = QCheckBox("Show Spooky")
+        show_spooky_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        show_spooky_checkbox.setChecked(self.companion_manager.is_spooky_cursor_enabled)
+        show_spooky_checkbox.toggled.connect(self.companion_manager.set_spooky_cursor_enabled)
+        self.panel_layout.addWidget(show_spooky_checkbox)
 
         speech_row = QHBoxLayout()
         speech_row.addWidget(_make_label("Speech to Text", word_wrap=False))
@@ -313,7 +313,7 @@ class CompanionPanelWindow(QWidget):
 
     def _add_footer(self) -> None:
         footer_row = QHBoxLayout()
-        quit_button = _make_button("Quit Clicky", "linkButton")
+        quit_button = _make_button("Quit Spooky", "linkButton")
         quit_button.clicked.connect(QApplication.quit)
         footer_row.addWidget(quit_button)
         footer_row.addStretch(1)

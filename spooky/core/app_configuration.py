@@ -2,10 +2,10 @@
 Runtime configuration (from .env) and persisted user preferences.
 
 Two ways to reach the AI services:
-  1. Proxy mode: set CLICKY_WORKER_URL. Every request goes through the
+  1. Proxy mode: set SPOOKY_WORKER_URL. Every request goes through the
      Cloudflare Worker in worker/, which holds the real API keys. This is what
      you ship to other people, because no key lives on their machine.
-  2. Direct mode: leave CLICKY_WORKER_URL empty and put your own keys in .env.
+  2. Direct mode: leave SPOOKY_WORKER_URL empty and put your own keys in .env.
      Easiest for local development on your own PC.
 """
 
@@ -17,12 +17,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# This file is clicky/core/app_configuration.py, so the project root (where .env
+# This file is spooky/core/app_configuration.py, so the project root (where .env
 # lives) is three levels up.
 PROJECT_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent.parent
 
-# Per-user app data lives under %LOCALAPPDATA%\ClickyWindows (logs, preferences).
-APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ClickyWindows"
+# Per-user app data lives under %LOCALAPPDATA%\SpookyWindows (logs, preferences).
+APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SpookyWindows"
 
 AVAILABLE_CLAUDE_MODELS = {
     "claude-sonnet-5-5": "Sonnet 5.5 (smarter)",
@@ -77,10 +77,10 @@ def _read_environment_value(variable_name: str) -> str | None:
 def load_app_configuration() -> AppConfiguration:
     load_dotenv(PROJECT_ROOT_DIRECTORY / ".env")
 
-    worker_base_url = (_read_environment_value("CLICKY_WORKER_URL") or "").rstrip("/") or None
+    worker_base_url = (_read_environment_value("SPOOKY_WORKER_URL") or "").rstrip("/") or None
 
-    # An explicitly empty CLICKY_ONBOARDING_VIDEO_URL= turns the video off.
-    onboarding_video_url = os.environ.get("CLICKY_ONBOARDING_VIDEO_URL", ORIGINAL_ONBOARDING_VIDEO_URL).strip() or None
+    # An explicitly empty SPOOKY_ONBOARDING_VIDEO_URL= turns the video off.
+    onboarding_video_url = os.environ.get("SPOOKY_ONBOARDING_VIDEO_URL", ORIGINAL_ONBOARDING_VIDEO_URL).strip() or None
 
     configuration = AppConfiguration(
         worker_base_url=worker_base_url,
@@ -88,24 +88,24 @@ def load_app_configuration() -> AppConfiguration:
         assemblyai_api_key=_read_environment_value("ASSEMBLYAI_API_KEY"),
         elevenlabs_api_key=_read_environment_value("ELEVENLABS_API_KEY"),
         elevenlabs_voice_id=_read_environment_value("ELEVENLABS_VOICE_ID") or "kPzsL2i3teMYv0FxEYQ6",
-        worker_app_secret=_read_environment_value("CLICKY_WORKER_APP_SECRET"),
-        claude_effort=_read_environment_value("CLICKY_CLAUDE_EFFORT") or "low",
+        worker_app_secret=_read_environment_value("SPOOKY_WORKER_APP_SECRET"),
+        claude_effort=_read_environment_value("SPOOKY_CLAUDE_EFFORT") or "low",
         push_to_talk_modifier_keys=parse_push_to_talk_modifier_keys(
-            os.environ.get("CLICKY_PUSH_TO_TALK", "ctrl+alt")
+            os.environ.get("SPOOKY_PUSH_TO_TALK", "ctrl+alt")
         ),
-        preferred_transcription_provider=(_read_environment_value("CLICKY_TRANSCRIPTION_PROVIDER") or "assemblyai").lower(),
+        preferred_transcription_provider=(_read_environment_value("SPOOKY_TRANSCRIPTION_PROVIDER") or "assemblyai").lower(),
         openai_api_key=_read_environment_value("OPENAI_API_KEY"),
         openai_transcription_model=_read_environment_value("OPENAI_TRANSCRIPTION_MODEL") or "gpt-4o-transcribe",
         onboarding_video_url=onboarding_video_url,
-        onboarding_music_file_path=_read_environment_value("CLICKY_ONBOARDING_MUSIC_PATH"),
-        email_signup_url=_read_environment_value("CLICKY_EMAIL_SIGNUP_URL"),
-        feedback_url=_read_environment_value("CLICKY_FEEDBACK_URL"),
+        onboarding_music_file_path=_read_environment_value("SPOOKY_ONBOARDING_MUSIC_PATH"),
+        email_signup_url=_read_environment_value("SPOOKY_EMAIL_SIGNUP_URL"),
+        feedback_url=_read_environment_value("SPOOKY_FEEDBACK_URL"),
         posthog_api_key=_read_environment_value("POSTHOG_API_KEY"),
         posthog_host=(_read_environment_value("POSTHOG_HOST") or "https://us.i.posthog.com").rstrip("/"),
     )
 
     if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):
-        raise ConfigurationError("CLICKY_TRANSCRIPTION_PROVIDER must be assemblyai, openai or windows")
+        raise ConfigurationError("SPOOKY_TRANSCRIPTION_PROVIDER must be assemblyai, openai or windows")
 
     if not configuration.is_using_worker_proxy:
         # Speech-to-text keys are not required: the provider factory falls back
@@ -120,7 +120,7 @@ def load_app_configuration() -> AppConfiguration:
         ]
         if missing_key_names:
             raise ConfigurationError(
-                "Set CLICKY_WORKER_URL, or put these keys in .env: " + ", ".join(missing_key_names)
+                "Set SPOOKY_WORKER_URL, or put these keys in .env: " + ", ".join(missing_key_names)
             )
 
     return configuration
@@ -139,7 +139,7 @@ def parse_push_to_talk_modifier_keys(shortcut_text: str) -> tuple[str, ...]:
     ]
     if unsupported_names or len(modifier_key_names) < 2:
         raise ConfigurationError(
-            f"CLICKY_PUSH_TO_TALK must be two or more of {SUPPORTED_MODIFIER_KEY_NAMES}, got {shortcut_text!r}"
+            f"SPOOKY_PUSH_TO_TALK must be two or more of {SUPPORTED_MODIFIER_KEY_NAMES}, got {shortcut_text!r}"
         )
     return modifier_key_names
 
@@ -172,12 +172,12 @@ class UserPreferences:
         self._save()
 
     @property
-    def is_clicky_cursor_enabled(self) -> bool:
-        return bool(self.preference_values.get("isClickyCursorEnabled", True))
+    def is_spooky_cursor_enabled(self) -> bool:
+        return bool(self.preference_values.get("isSpookyCursorEnabled", True))
 
-    @is_clicky_cursor_enabled.setter
-    def is_clicky_cursor_enabled(self, enabled: bool) -> None:
-        self.preference_values["isClickyCursorEnabled"] = enabled
+    @is_spooky_cursor_enabled.setter
+    def is_spooky_cursor_enabled(self, enabled: bool) -> None:
+        self.preference_values["isSpookyCursorEnabled"] = enabled
         self._save()
 
     @property

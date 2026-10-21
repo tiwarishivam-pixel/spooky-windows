@@ -5,11 +5,11 @@ import wave
 
 from pynput import keyboard
 
-from clicky.core.app_configuration import AppConfiguration, ConfigurationError, parse_push_to_talk_modifier_keys
-from clicky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
-from clicky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionSession
-from clicky.voice.transcription.openai_upload_provider import build_wav_file_bytes
-from clicky.voice.transcription.transcription_provider import create_transcription_provider
+from spooky.core.app_configuration import AppConfiguration, ConfigurationError, parse_push_to_talk_modifier_keys
+from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
+from spooky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionSession
+from spooky.voice.transcription.openai_upload_provider import build_wav_file_bytes
+from spooky.voice.transcription.transcription_provider import create_transcription_provider
 
 BASE_CONFIGURATION = AppConfiguration(
     worker_base_url=None,

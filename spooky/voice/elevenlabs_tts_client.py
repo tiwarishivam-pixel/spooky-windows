@@ -12,7 +12,7 @@ import httpx
 import numpy
 import sounddevice
 
-from clicky.core.app_configuration import AppConfiguration
+from spooky.core.app_configuration import AppConfiguration
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class ElevenLabsTTSClient:
             self.tts_url = f"{app_configuration.worker_base_url}/tts"
             self.request_headers = {}
             if app_configuration.worker_app_secret:
-                self.request_headers["x-clicky-app-secret"] = app_configuration.worker_app_secret
+                self.request_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
         else:
             self.tts_url = (
                 f"https://api.elevenlabs.io/v1/text-to-speech/{app_configuration.elevenlabs_voice_id}"

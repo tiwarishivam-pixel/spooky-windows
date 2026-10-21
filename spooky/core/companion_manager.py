@@ -7,7 +7,7 @@ Owns the whole push-to-talk pipeline:
               -> speak the reply with ElevenLabs -> fly to [POINT:x,y] if given
 
 and the first-run onboarding:
-  Start -> music -> "hey! i'm clicky" -> intro video -> at 40 s Clicky points
+  Start -> music -> "hey! i'm spooky" -> intro video -> at 40 s Spooky points
   at something on screen -> video ends -> "press ctrl + alt and introduce yourself"
 
 Threading: this object lives on the Qt main thread. Callbacks from the hotkey
@@ -21,31 +21,31 @@ import threading
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
 
-from clicky.ai.claude_vision_client import (
+from spooky.ai.claude_vision_client import (
     ClaudeResponseCancelled,
     ClaudeVisionClient,
     ConversationExchange,
     LabeledImage,
 )
-from clicky.ai.companion_prompts import (
+from spooky.ai.companion_prompts import (
     COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
     ONBOARDING_DEMO_SYSTEM_PROMPT,
     ONBOARDING_DEMO_USER_PROMPT,
     TRANSCRIPTION_KEYTERMS,
 )
-from clicky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
-from clicky.core.analytics import ClickyAnalytics
-from clicky.core.app_configuration import AppConfiguration, UserPreferences
-from clicky.core.main_thread_invoker import MainThreadInvoker
-from clicky.core.windows_permissions import has_microphone_permission
-from clicky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
-from clicky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
-from clicky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
-from clicky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError
-from clicky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
-from clicky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
-from clicky.voice.system_speech_fallback import speak_with_windows_system_voice
-from clicky.voice.transcription.transcription_provider import (
+from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
+from spooky.core.analytics import SpookyAnalytics
+from spooky.core.app_configuration import AppConfiguration, UserPreferences
+from spooky.core.main_thread_invoker import MainThreadInvoker
+from spooky.core.windows_permissions import has_microphone_permission
+from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
+from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
+from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
+from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError
+from spooky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
+from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
+from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
+from spooky.voice.transcription.transcription_provider import (
     StreamingTranscriptionSession,
     create_transcription_provider,
 )
@@ -53,7 +53,7 @@ from clicky.voice.transcription.transcription_provider import (
 logger = logging.getLogger(__name__)
 
 MAXIMUM_CONVERSATION_HISTORY_EXCHANGES = 10
-ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the clicky log for what went wrong."
+ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the spooky log for what went wrong."
 
 
 class CompanionManager(QObject):
@@ -68,7 +68,7 @@ class CompanionManager(QObject):
         self.app_configuration = app_configuration
         self.user_preferences = user_preferences
         self.main_thread_invoker = MainThreadInvoker()
-        self.analytics = ClickyAnalytics(app_configuration, user_preferences)
+        self.analytics = SpookyAnalytics(app_configuration, user_preferences)
 
         self.voice_state = CompanionVoiceState.IDLE
         self.conversation_history: list[ConversationExchange] = []
@@ -115,7 +115,7 @@ class CompanionManager(QObject):
         self.push_to_talk_shortcut_monitor.start()
         self.claude_vision_client.warm_up_connection_in_background()
         # Returning users get the cursor straight away; first-time users meet it via Start.
-        if self.has_completed_onboarding and has_microphone_permission() and self.is_clicky_cursor_enabled:
+        if self.has_completed_onboarding and has_microphone_permission() and self.is_spooky_cursor_enabled:
             self.buddy_overlay_window.show_buddy(play_welcome_message=False)
 
     def stop(self) -> None:
@@ -145,11 +145,11 @@ class CompanionManager(QObject):
         self.claude_vision_client.model = model_id
 
     @property
-    def is_clicky_cursor_enabled(self) -> bool:
-        return self.user_preferences.is_clicky_cursor_enabled
+    def is_spooky_cursor_enabled(self) -> bool:
+        return self.user_preferences.is_spooky_cursor_enabled
 
-    def set_clicky_cursor_enabled(self, enabled: bool) -> None:
-        self.user_preferences.is_clicky_cursor_enabled = enabled
+    def set_spooky_cursor_enabled(self, enabled: bool) -> None:
+        self.user_preferences.is_spooky_cursor_enabled = enabled
         self.transient_hide_timer.stop()
         if enabled:
             if not self.buddy_overlay_window.is_showing:
@@ -159,7 +159,7 @@ class CompanionManager(QObject):
         self.voice_state_changed.emit(self.voice_state)
 
     def submit_email(self, email: str) -> None:
-        """Keeps the email locally and, if CLICKY_EMAIL_SIGNUP_URL is set, posts it there."""
+        """Keeps the email locally and, if SPOOKY_EMAIL_SIGNUP_URL is set, posts it there."""
         trimmed_email = email.strip()
         if not trimmed_email:
             return
@@ -322,7 +322,7 @@ class CompanionManager(QObject):
 
         self.panel_dismiss_requested.emit()
 
-        # Interrupt whatever Clicky was saying or doing from the last question.
+        # Interrupt whatever Spooky was saying or doing from the last question.
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
         self.buddy_overlay_window.cancel_navigation()
@@ -564,7 +564,7 @@ class CompanionManager(QObject):
     # MARK: - Transient cursor mode
 
     def _schedule_transient_hide_if_needed(self) -> None:
-        if self.user_preferences.is_clicky_cursor_enabled or not self.buddy_overlay_window.is_showing:
+        if self.user_preferences.is_spooky_cursor_enabled or not self.buddy_overlay_window.is_showing:
             return
         self.transient_hide_timer.start(1000)
 
@@ -579,5 +579,5 @@ class CompanionManager(QObject):
         if still_busy:
             self.transient_hide_timer.start(400)
             return
-        if not self.user_preferences.is_clicky_cursor_enabled:
+        if not self.user_preferences.is_spooky_cursor_enabled:
             self.buddy_overlay_window.fade_out_and_hide()

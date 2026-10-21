@@ -1,4 +1,4 @@
-# Clicky for Windows - Agent Instructions
+# Spooky for Windows - Agent Instructions
 
 <!-- Single source of truth for AI coding agents. CLAUDE.md points here. -->
 
@@ -17,7 +17,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Speech to text**: AssemblyAI v3 real-time websocket (`u3-rt-pro`). Fallbacks are OpenAI upload (`gpt-4o-transcribe`) and the built-in Windows recogniser (WinRT)
 - **Text to speech**: ElevenLabs `eleven_flash_v2_5`, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
-- **Hiding Clicky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
+- **Hiding Spooky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
 - **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
 - **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. The buddy flies a quadratic bezier arc there
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
@@ -27,7 +27,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 | Mode | When | How |
 |------|------|-----|
 | Direct | Your own PC, development | Keys in `.env`. The app calls Anthropic, AssemblyAI and ElevenLabs itself |
-| Proxy | Shipping to other people | `CLICKY_WORKER_URL` set. Every call goes through `worker/` (Cloudflare), which holds the keys |
+| Proxy | Shipping to other people | `SPOOKY_WORKER_URL` set. Every call goes through `worker/` (Cloudflare), which holds the keys |
 
 | Worker route | Upstream | Purpose |
 |-------|----------|---------|
@@ -35,7 +35,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 | `POST /tts` | `api.elevenlabs.io/v1/text-to-speech/{voiceId}` | ElevenLabs audio; query string forwarded |
 | `POST /transcribe-token` | `streaming.assemblyai.com/v3/token` | Short-lived (480 s) AssemblyAI token |
 
-Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, optional `CLICKY_APP_SECRET`. Worker var: `ELEVENLABS_VOICE_ID`.
+Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, optional `SPOOKY_APP_SECRET`. Worker var: `ELEVENLABS_VOICE_ID`.
 
 ### Key architecture decisions
 
@@ -49,13 +49,13 @@ Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`,
 
 **Push-to-talk cancels on other keys.** If another key is pressed while ctrl + alt is held (for example ctrl + alt + T), that is someone else's shortcut. The session is cancelled and nothing is sent.
 
-**Transient cursor mode.** When "Show Clicky" is off, pressing the hotkey fades the buddy in for that one interaction (recording, response, speech, pointing). It fades out one second after everything finishes.
+**Transient cursor mode.** When "Show Spooky" is off, pressing the hotkey fades the buddy in for that one interaction (recording, response, speech, pointing). It fades out one second after everything finishes.
 
 ## Folder structure
 
 ```
-clicky-windows/
-├── clicky/                         Python package (run with: python -m clicky)
+spooky-windows/
+├── spooky/                         Python package (run with: python -m spooky)
 │   ├── __main__.py                 Entry point: logging, config, tray, first-launch panel
 │   ├── core/                       App brain and plumbing
 │   │   ├── companion_manager.py    Central state machine: push-to-talk, response pipeline, onboarding
@@ -85,12 +85,12 @@ clicky-windows/
 │   │   ├── onboarding_media.py     Intro video window + onboarding music
 │   │   ├── tray_icon.py            System tray icon and menu
 │   │   └── design_system.py        Colors and sizes
-│   └── actions/                    (next phase) letting Clicky click and type for you
+│   └── actions/                    (next phase) letting Spooky click and type for you
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
 ├── tests/                          pytest
 ├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md
 ├── .env.example                    Every setting, documented
-└── run_clicky.bat                  Double-click launcher
+└── run_spooky.bat                  Double-click launcher
 ```
 
 ## Build & run
@@ -99,11 +99,11 @@ clicky-windows/
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 copy .env.example .env      # then fill in your keys
-.venv\Scripts\python -m clicky
+.venv\Scripts\python -m spooky
 .venv\Scripts\python -m pytest
 ```
 
-Logs and preferences live in `%LOCALAPPDATA%\ClickyWindows\` (`clicky.log`, `preferences.json`). The tray menu has "Open log folder".
+Logs and preferences live in `%LOCALAPPDATA%\SpookyWindows\` (`spooky.log`, `preferences.json`). The tray menu has "Open log folder".
 
 Cloudflare Worker:
 
