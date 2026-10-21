@@ -7,7 +7,7 @@ websockets==17.3
 sounddevice==0.5.6
 numpy==2.5.4
 pynput==1.8.2
-pyttsx3==2.99
+comtypes==1.4.17                 # Windows SAPI voice for error messages
 python-dotenv==1.2.4
 winrt-runtime
 winrt-Windows.Media.SpeechRecognition
