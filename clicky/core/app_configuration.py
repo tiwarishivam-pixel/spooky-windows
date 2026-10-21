@@ -1,0 +1,209 @@
+"""
+Runtime configuration (from .env) and persisted user preferences.
+
+Two ways to reach the AI services:
+  1. Proxy mode: set CLICKY_WORKER_URL. Every request goes through the
+     Cloudflare Worker in worker/, which holds the real API keys. This is what
+     you ship to other people, because no key lives on their machine.
+  2. Direct mode: leave CLICKY_WORKER_URL empty and put your own keys in .env.
+     Easiest for local development on your own PC.
+"""
+
+import json
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent
+
+# Per-user app data lives under %LOCALAPPDATA%\ClickyWindows (logs, preferences).
+APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ClickyWindows"
+
+AVAILABLE_CLAUDE_MODELS = {
+    "claude-sonnet-5-5": "Sonnet 5.5 (smarter)",
+    "claude-haiku-5-5": "Haiku 5.5 (cheaper, faster)",
+}
+DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
+
+logger = logging.getLogger(__name__)
+
+
+class ConfigurationError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class AppConfiguration:
+    worker_base_url: str | None
+    anthropic_api_key: str | None
+    assemblyai_api_key: str | None
+    elevenlabs_api_key: str | None
+    elevenlabs_voice_id: str
+    worker_app_secret: str | None
+    claude_effort: str
+    push_to_talk_modifier_keys: tuple[str, ...]
+    # "assemblyai" (default), "openai", or "windows". Falls back down that list when a key is missing.
+    preferred_transcription_provider: str
+    openai_api_key: str | None
+    openai_transcription_model: str
+    # Onboarding. The defaults reproduce the original app; replace the video before you ship your own product.
+    onboarding_video_url: str | None
+    onboarding_music_file_path: str | None
+    # Optional: where the onboarding email form posts to. Unset = the email is only kept on this PC.
+    email_signup_url: str | None
+    # Optional: link opened by the panel's feedback button. Unset = button hidden.
+    feedback_url: str | None
+    # Optional: PostHog product analytics. Unset = events only go to the local log.
+    posthog_api_key: str | None
+    posthog_host: str
+
+    @property
+    def is_using_worker_proxy(self) -> bool:
+        return bool(self.worker_base_url)
+
+
+ORIGINAL_ONBOARDING_VIDEO_URL = "https://stream.mux.com/e5jB8UuSrtFABVnTHCR7k3sIsmcUHCyhtLu1tzqLlfs.m3u8"
+
+
+def _read_environment_value(variable_name: str) -> str | None:
+    return os.environ.get(variable_name, "").strip() or None
+
+
+def load_app_configuration() -> AppConfiguration:
+    load_dotenv(PROJECT_ROOT_DIRECTORY / ".env")
+
+    worker_base_url = (_read_environment_value("CLICKY_WORKER_URL") or "").rstrip("/") or None
+
+    # An explicitly empty CLICKY_ONBOARDING_VIDEO_URL= turns the video off.
+    onboarding_video_url = os.environ.get("CLICKY_ONBOARDING_VIDEO_URL", ORIGINAL_ONBOARDING_VIDEO_URL).strip() or None
+
+    configuration = AppConfiguration(
+        worker_base_url=worker_base_url,
+        anthropic_api_key=_read_environment_value("ANTHROPIC_API_KEY"),
+        assemblyai_api_key=_read_environment_value("ASSEMBLYAI_API_KEY"),
+        elevenlabs_api_key=_read_environment_value("ELEVENLABS_API_KEY"),
+        elevenlabs_voice_id=_read_environment_value("ELEVENLABS_VOICE_ID") or "kPzsL2i3teMYv0FxEYQ6",
+        worker_app_secret=_read_environment_value("CLICKY_WORKER_APP_SECRET"),
+        claude_effort=_read_environment_value("CLICKY_CLAUDE_EFFORT") or "low",
+        push_to_talk_modifier_keys=parse_push_to_talk_modifier_keys(
+            os.environ.get("CLICKY_PUSH_TO_TALK", "ctrl+alt")
+        ),
+        preferred_transcription_provider=(_read_environment_value("CLICKY_TRANSCRIPTION_PROVIDER") or "assemblyai").lower(),
+        openai_api_key=_read_environment_value("OPENAI_API_KEY"),
+        openai_transcription_model=_read_environment_value("OPENAI_TRANSCRIPTION_MODEL") or "gpt-4o-transcribe",
+        onboarding_video_url=onboarding_video_url,
+        onboarding_music_file_path=_read_environment_value("CLICKY_ONBOARDING_MUSIC_PATH"),
+        email_signup_url=_read_environment_value("CLICKY_EMAIL_SIGNUP_URL"),
+        feedback_url=_read_environment_value("CLICKY_FEEDBACK_URL"),
+        posthog_api_key=_read_environment_value("POSTHOG_API_KEY"),
+        posthog_host=(_read_environment_value("POSTHOG_HOST") or "https://us.i.posthog.com").rstrip("/"),
+    )
+
+    if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):
+        raise ConfigurationError("CLICKY_TRANSCRIPTION_PROVIDER must be assemblyai, openai or windows")
+
+    if not configuration.is_using_worker_proxy:
+        # Speech-to-text keys are not required: the provider factory falls back
+        # to OpenAI or the built-in Windows recogniser when one is missing.
+        missing_key_names = [
+            key_name
+            for key_name, key_value in [
+                ("ANTHROPIC_API_KEY", configuration.anthropic_api_key),
+                ("ELEVENLABS_API_KEY", configuration.elevenlabs_api_key),
+            ]
+            if not key_value
+        ]
+        if missing_key_names:
+            raise ConfigurationError(
+                "Set CLICKY_WORKER_URL, or put these keys in .env: " + ", ".join(missing_key_names)
+            )
+
+    return configuration
+
+
+SUPPORTED_MODIFIER_KEY_NAMES = ("ctrl", "alt", "shift", "win")
+
+
+def parse_push_to_talk_modifier_keys(shortcut_text: str) -> tuple[str, ...]:
+    """Turns "ctrl+alt" into ("ctrl", "alt"). Only modifier keys are allowed."""
+    modifier_key_names = tuple(
+        part.strip().lower() for part in shortcut_text.split("+") if part.strip()
+    )
+    unsupported_names = [
+        name for name in modifier_key_names if name not in SUPPORTED_MODIFIER_KEY_NAMES
+    ]
+    if unsupported_names or len(modifier_key_names) < 2:
+        raise ConfigurationError(
+            f"CLICKY_PUSH_TO_TALK must be two or more of {SUPPORTED_MODIFIER_KEY_NAMES}, got {shortcut_text!r}"
+        )
+    return modifier_key_names
+
+
+class UserPreferences:
+    """Small JSON file for choices the user makes in the tray menu."""
+
+    def __init__(self) -> None:
+        self.preferences_file_path = APP_DATA_DIRECTORY / "preferences.json"
+        self.preference_values: dict = {}
+        try:
+            self.preference_values = json.loads(self.preferences_file_path.read_text("utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, json.JSONDecodeError) as error:
+            logger.warning("Could not read preferences, using defaults: %s", error)
+
+    def _save(self) -> None:
+        APP_DATA_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        self.preferences_file_path.write_text(json.dumps(self.preference_values, indent=2), "utf-8")
+
+    @property
+    def selected_claude_model(self) -> str:
+        selected_model = self.preference_values.get("selectedClaudeModel", DEFAULT_CLAUDE_MODEL)
+        return selected_model if selected_model in AVAILABLE_CLAUDE_MODELS else DEFAULT_CLAUDE_MODEL
+
+    @selected_claude_model.setter
+    def selected_claude_model(self, model_id: str) -> None:
+        self.preference_values["selectedClaudeModel"] = model_id
+        self._save()
+
+    @property
+    def is_clicky_cursor_enabled(self) -> bool:
+        return bool(self.preference_values.get("isClickyCursorEnabled", True))
+
+    @is_clicky_cursor_enabled.setter
+    def is_clicky_cursor_enabled(self, enabled: bool) -> None:
+        self.preference_values["isClickyCursorEnabled"] = enabled
+        self._save()
+
+    @property
+    def has_completed_onboarding(self) -> bool:
+        return bool(self.preference_values.get("hasCompletedOnboarding", False))
+
+    @has_completed_onboarding.setter
+    def has_completed_onboarding(self, completed: bool) -> None:
+        self.preference_values["hasCompletedOnboarding"] = completed
+        self._save()
+
+    @property
+    def submitted_email(self) -> str | None:
+        return self.preference_values.get("submittedEmail")
+
+    @submitted_email.setter
+    def submitted_email(self, email: str) -> None:
+        self.preference_values["submittedEmail"] = email
+        self._save()
+
+    @property
+    def anonymous_analytics_identifier(self) -> str:
+        """Random per-install ID for analytics, created on first use."""
+        identifier = self.preference_values.get("anonymousAnalyticsIdentifier")
+        if not identifier:
+            import uuid
+
+            identifier = str(uuid.uuid4())
+            self.preference_values["anonymousAnalyticsIdentifier"] = identifier
+            self._save()
+        return identifier
