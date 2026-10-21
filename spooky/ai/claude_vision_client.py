@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # Spoken replies are short, but adaptive thinking tokens also count toward
 # max_tokens, so leave headroom so a reply is never cut off mid-sentence.
 RESPONSE_MAX_TOKENS = 4096
+# The zoomed pointing check answers with one short tag; the headroom is for thinking tokens.
+LOCATE_ELEMENT_MAX_TOKENS = 1024
 
 # Models that support the server-side refusal fallback ("default" mode).
 MODELS_WITH_SERVER_SIDE_FALLBACK = {"claude-sonnet-5-5"}
@@ -169,3 +171,42 @@ class ClaudeVisionClient:
             final_message.usage.output_tokens,
         )
         return accumulated_response_text
+
+    def locate_element_in_image(self, image_bytes: bytes, system_prompt: str, user_prompt: str) -> str:
+        """
+        One short, non-streaming request about a single image, used for the
+        zoomed-in pointing check. Returns the reply text (a [POINT] tag).
+        """
+        request_start_time = time.monotonic()
+        response_message = self.anthropic_client.beta.messages.create(
+            model=self.model,
+            max_tokens=LOCATE_ELEMENT_MAX_TOKENS,
+            system=system_prompt,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": detect_image_media_type(image_bytes),
+                                "data": base64.standard_b64encode(image_bytes).decode("ascii"),
+                            },
+                        },
+                        {"type": "text", "text": user_prompt},
+                    ],
+                }
+            ],
+            # Finding one element in a close-up is a quick look, not a reasoning task.
+            output_config={"effort": "low"},
+        )
+        reply_text = "".join(block.text for block in response_message.content if block.type == "text")
+        logger.info(
+            "Zoomed pointing check in %.1fs (%d input / %d output tokens): %s",
+            time.monotonic() - request_start_time,
+            response_message.usage.input_tokens,
+            response_message.usage.output_tokens,
+            reply_text.strip()[:60],
+        )
+        return reply_text

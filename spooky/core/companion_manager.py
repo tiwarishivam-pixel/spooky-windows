@@ -34,6 +34,7 @@ from spooky.ai.companion_prompts import (
     TRANSCRIPTION_KEYTERMS,
 )
 from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
+from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import AppConfiguration, UserPreferences
 from spooky.core.main_thread_invoker import MainThreadInvoker
@@ -97,6 +98,9 @@ class CompanionManager(QObject):
         self.active_transcription_session: StreamingTranscriptionSession | None = None
         # Set when the user speaks again, so the previous reply stops wherever it is.
         self.current_response_cancellation_event: threading.Event | None = None
+        # Pointing refinements still running (main thread only), so transient mode
+        # doesn't fade the buddy out before it has flown to its target.
+        self.pending_pointing_refinement_count = 0
 
         # Transient mode: when the cursor is switched off, the buddy fades in for
         # one interaction and fades out a second after everything finishes.
@@ -478,19 +482,26 @@ class CompanionManager(QObject):
 
             if parse_result.coordinate_in_screenshot_pixels is not None:
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, parse_result.screen_number)
-                target_position = self._map_to_screen_point(
+                rough_target_position = self._map_to_screen_point(
                     target_screen_capture, parse_result.coordinate_in_screenshot_pixels
                 )
                 logger.info(
                     "Element pointing: %s -> (%d, %d) %r",
                     parse_result.coordinate_in_screenshot_pixels,
-                    target_position.x(),
-                    target_position.y(),
+                    rough_target_position.x(),
+                    rough_target_position.y(),
                     parse_result.element_label,
                 )
                 self.analytics.track_element_pointed(parse_result.element_label)
+                # Started from the main thread, which owns the pending-refinement count.
                 self.main_thread_invoker.run_later(
-                    lambda: self._point_at_screen_location(cancellation_event, target_position)
+                    lambda: self._refine_and_point_in_background(
+                        cancellation_event,
+                        target_screen_capture,
+                        rough_target_position,
+                        parse_result.element_label,
+                        spoken_text,
+                    )
                 )
             else:
                 logger.info("Element pointing: %s", parse_result.element_label or "no element")
@@ -527,11 +538,48 @@ class CompanionManager(QObject):
             return screen_captures[screen_number - 1]
         return next((capture for capture in screen_captures if capture.is_cursor_screen), screen_captures[0])
 
+    def _refine_and_point_in_background(
+        self,
+        cancellation_event: threading.Event,
+        target_screen_capture: ScreenCapture,
+        rough_target_position: QPointF,
+        element_label: str | None,
+        spoken_text: str,
+    ) -> None:
+        """
+        Sharpens Claude's guess onto the real control (see ai/pointing_refiner.py)
+        on its own thread, so the spoken answer starts without waiting for it.
+        """
+        self.pending_pointing_refinement_count += 1
+
+        def refine_then_point() -> None:
+            try:
+                refined_target = refine_pointing_target(
+                    target_screen_capture,
+                    rough_target_position,
+                    element_label,
+                    spoken_text,
+                    self.claude_vision_client,
+                    cancellation_event,
+                )
+                self.main_thread_invoker.run_later(
+                    lambda: self._point_at_screen_location(cancellation_event, refined_target.position)
+                )
+            finally:
+                self.main_thread_invoker.run_later(self._finish_pointing_refinement)
+
+        threading.Thread(target=refine_then_point, name="pointing-refinement", daemon=True).start()
+
+    def _finish_pointing_refinement(self) -> None:
+        self.pending_pointing_refinement_count -= 1
+
     def _point_at_screen_location(self, cancellation_event: threading.Event, target_position: QPointF) -> None:
         if cancellation_event.is_set():
             return
-        # Switch to idle first so the triangle (not the spinner) is what flies.
-        self._set_voice_state(CompanionVoiceState.IDLE)
+        # Leave "thinking" so the spinner doesn't come back after the flight.
+        # While the answer is being spoken the state stays as it is.
+        if self.voice_state == CompanionVoiceState.PROCESSING:
+            self._set_voice_state(CompanionVoiceState.IDLE)
         self.buddy_overlay_window.navigate_to_screen_point(target_position, bubble_text=None)
 
     def _set_voice_state_if_current(self, cancellation_event: threading.Event, voice_state: CompanionVoiceState) -> None:
@@ -573,6 +621,8 @@ class CompanionManager(QObject):
             self.voice_state != CompanionVoiceState.IDLE
             or self.elevenlabs_tts_client.is_playing
             or self.buddy_overlay_window.is_busy_navigating
+            # A short answer can finish before the pointer has found its spot.
+            or self.pending_pointing_refinement_count > 0
             or self.active_transcription_session is not None
             or self.is_onboarding_video_playing
         )

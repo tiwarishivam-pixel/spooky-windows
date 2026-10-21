@@ -96,6 +96,8 @@ class BuddyOverlayWindow(QWidget):
         self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
         self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
         self.buddy_flight_scale = 1.0
+        # When the buddy landed on its target; drives the ring that pulses at the tip.
+        self.pointing_start_time = 0.0
 
         self.bubble_text = ""
         self.bubble_opacity = 0.0
@@ -168,8 +170,11 @@ class BuddyOverlayWindow(QWidget):
 
     def navigate_to_screen_point(self, target_global_position: QPointF, bubble_text: str | None) -> None:
         """Flies to the given point, says a short phrase, then flies back to the mouse."""
-        # Sit beside the element rather than on top of it: 8 px right, 12 px down.
-        offset_target_position = QPointF(target_global_position.x() + 8, target_global_position.y() + 12)
+        # The buddy's position is the triangle's middle, so land it where the
+        # resting triangle's tip touches the target exactly and the body sits
+        # down-right of the element instead of covering it.
+        tip_offset = self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
+        offset_target_position = target_global_position - tip_offset
 
         self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
         self.navigation_mode = BuddyNavigationMode.NAVIGATING_TO_TARGET
@@ -291,6 +296,7 @@ class BuddyOverlayWindow(QWidget):
     def _start_pointing_at_element(self, phrase_to_show: str) -> None:
         self.navigation_mode = BuddyNavigationMode.POINTING_AT_TARGET
         self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
+        self.pointing_start_time = time.monotonic()
         self._show_bubble_sequence(phrase_to_show, hold_seconds=3.0, on_finished=self._start_flying_back_to_cursor)
 
     def _start_flying_back_to_cursor(self) -> None:
@@ -360,12 +366,41 @@ class BuddyOverlayWindow(QWidget):
         elif self.voice_state == CompanionVoiceState.PROCESSING and not self.is_busy_navigating:
             self._paint_processing_spinner(painter)
         else:
+            if self.navigation_mode == BuddyNavigationMode.POINTING_AT_TARGET:
+                self._paint_target_ring(painter)
             self._paint_triangle(painter)
 
         if self.bubble_text and self.bubble_opacity > 0:
             self._paint_speech_bubble(painter)
 
         painter.end()
+
+    @staticmethod
+    def _triangle_tip_offset(rotation_degrees: float) -> QPointF:
+        """Where the triangle's tip sits relative to the buddy's position, at the given rotation and normal size."""
+        tip_distance_from_middle = BUDDY_TRIANGLE_SIZE * 0.6
+        rotation_radians = math.radians(rotation_degrees)
+        # The unrotated tip is straight up, (0, -distance); this is Qt's clockwise
+        # rotation of that point, matching painter.rotate() in _paint_triangle.
+        return QPointF(
+            tip_distance_from_middle * math.sin(rotation_radians),
+            -tip_distance_from_middle * math.cos(rotation_radians),
+        )
+
+    def _paint_target_ring(self, painter: QPainter) -> None:
+        # A ring that keeps growing out of the exact spot the tip is touching and
+        # fading, so it's obvious which element is meant even next to its neighbours.
+        ring_period_seconds = 1.2
+        ring_progress = ((time.monotonic() - self.pointing_start_time) % ring_period_seconds) / ring_period_seconds
+        ring_center = BUDDY_ANCHOR_IN_WINDOW + self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
+        ring_radius = 3.0 + 13.0 * ring_progress
+        ring_color = QColor(OVERLAY_CURSOR_BLUE)
+        ring_color.setAlpha(round(200 * (1.0 - ring_progress)))
+        painter.save()
+        painter.setPen(QPen(ring_color, 2.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(ring_center, ring_radius, ring_radius)
+        painter.restore()
 
     def _triangle_path(self) -> QPainterPath:
         half_width = BUDDY_TRIANGLE_SIZE * 0.55

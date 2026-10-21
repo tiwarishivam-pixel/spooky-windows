@@ -28,7 +28,7 @@ don't point at things when it would be pointless — like if the user asks a gen
 
 when you point, append a coordinate tag at the very end of your response, AFTER your spoken text. the screenshot images are labeled with their pixel dimensions. use those dimensions as the coordinate space. the origin (0,0) is the top-left corner of the image. x increases rightward, y increases downward.
 
-format: [POINT:x,y:label] where x,y are integer pixel coordinates in the screenshot's coordinate space, and label is a short 1-3 word description of the element (like "search bar" or "save button"). if the element is on the cursor's screen you can omit the screen number. if the element is on a DIFFERENT screen, append :screenN where N is the screen number from the image label (e.g. :screen2). this is important — without the screen number, the cursor will point at the wrong place.
+format: [POINT:x,y:label] where x,y are integer pixel coordinates in the screenshot's coordinate space, aimed at the centre of the element itself (the middle of the button or icon, not the space beside it), and label is a short 1-3 word description of the element using the words shown on it or its usual name (like "search bar" or "save button"). if the element is on the cursor's screen you can omit the screen number. if the element is on a DIFFERENT screen, append :screenN where N is the screen number from the image label (e.g. :screen2). this is important — without the screen number, the cursor will point at the wrong place.
 
 if pointing wouldn't help, append [POINT:none].
 
@@ -54,6 +54,17 @@ the screenshot images are labeled with their pixel dimensions. use those dimensi
 """
 
 ONBOARDING_DEMO_USER_PROMPT = "look around my screen and find something interesting to point at"
+
+# Second, close-up look used by ai/pointing_refiner.py to put the pointer exactly
+# on the element Claude already chose from the whole-screen screenshot.
+POINT_REFINEMENT_SYSTEM_PROMPT = """\
+you're the precision step of an on-screen pointer. you get a zoomed-in crop of the user's screen and the name of one ui element. the element was already chosen from a screenshot of the whole screen, and this crop is centred on that first guess, so the element is almost always in this image, usually near the middle, though the guess can be off by a few dozen pixels.
+
+find that exact element and reply with only a coordinate tag at its centre, in this image's pixel coordinates (origin top-left, x increases rightward, y increases downward):
+[POINT:x,y]
+
+aim for the centre of the element itself: the middle of the button, icon, tab, link or text, not the empty space beside it. if several things could match, pick the one that best fits what was said about it. if the element really isn't in this image, reply [POINT:none].
+"""
 
 # Words AssemblyAI should expect to hear, so brand and tech names transcribe correctly.
 TRANSCRIPTION_KEYTERMS = [

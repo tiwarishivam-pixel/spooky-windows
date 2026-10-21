@@ -19,7 +19,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
 - **Hiding Spooky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
 - **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
-- **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. The buddy flies a quadratic bezier arc there
+- **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. `ai/pointing_refiner.py` then sharpens that guess while the reply is spoken: it snaps to the real control found by Windows UI Automation (`screen/ui_automation_lookup.py`) when its name matches the label, otherwise asks Claude again on a zoomed-in full-resolution crop. The buddy flies a quadratic bezier arc there and lands with its tip on the spot
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy
@@ -66,7 +66,8 @@ spooky-windows/
 │   ├── ai/                         Talking to Claude
 │   │   ├── claude_vision_client.py Streaming vision requests via the Anthropic SDK
 │   │   ├── companion_prompts.py    System prompts (voice companion, onboarding demo), keyterms
-│   │   └── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
+│   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
+│   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking
 │   │   ├── push_to_talk_shortcut_monitor.py  Global ctrl + alt hook
 │   │   ├── microphone_capture.py   16 kHz PCM16 mic stream + audio level
@@ -78,7 +79,8 @@ spooky-windows/
 │   │       ├── openai_upload_provider.py
 │   │       └── windows_speech_provider.py
 │   ├── screen/
-│   │   └── screen_capture.py       Multi-monitor JPEG screenshots
+│   │   ├── screen_capture.py       Multi-monitor JPEG screenshots (+ full-resolution copy for zoomed crops)
+│   │   └── ui_automation_lookup.py Real control under a point (name, type, exact edges) via UI Automation
 │   ├── ui/                         Everything you see
 │   │   ├── buddy_overlay_window.py The blue buddy: follow, waveform, spinner, flight, bubbles
 │   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)

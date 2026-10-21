@@ -10,8 +10,8 @@ excludingWindows filter.
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, Qt
-from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRect, Qt
+from PySide6.QtGui import QCursor, QGuiApplication, QImage
 
 # Longest edge of the screenshot we send to Claude. Same as the macOS version.
 SCREENSHOT_MAX_DIMENSION_IN_PIXELS = 1280
@@ -27,6 +27,30 @@ class ScreenCapture:
     screen_geometry: QRect
     screenshot_width_in_pixels: int
     screenshot_height_in_pixels: int
+    # The capture at the screen's real resolution, kept for zoomed-in crops when
+    # pointing needs a closer look. QImage (unlike QPixmap) is safe off the main thread.
+    full_resolution_image: QImage
+    # Physical pixels per logical pixel on this screen (1.5 at 150% scaling).
+    device_pixel_ratio: float
+
+    def logical_to_physical(self, logical_point: QPointF) -> tuple[float, float]:
+        """
+        Qt logical global coordinates -> Windows physical global coordinates.
+        Qt keeps each screen's top-left corner the same in both systems and scales
+        only the distance from it, so this stays right on mixed-DPI setups.
+        """
+        screen_origin = self.screen_geometry.topLeft()
+        return (
+            screen_origin.x() + (logical_point.x() - screen_origin.x()) * self.device_pixel_ratio,
+            screen_origin.y() + (logical_point.y() - screen_origin.y()) * self.device_pixel_ratio,
+        )
+
+    def physical_to_logical(self, physical_x: float, physical_y: float) -> QPointF:
+        screen_origin = self.screen_geometry.topLeft()
+        return QPointF(
+            screen_origin.x() + (physical_x - screen_origin.x()) / self.device_pixel_ratio,
+            screen_origin.y() + (physical_y - screen_origin.y()) / self.device_pixel_ratio,
+        )
 
 
 class ScreenCaptureError(Exception):
@@ -85,6 +109,10 @@ def capture_all_screens_as_jpeg() -> list[ScreenCapture]:
                 screen_geometry=QRect(screen_geometry),
                 screenshot_width_in_pixels=downsized_image.width(),
                 screenshot_height_in_pixels=downsized_image.height(),
+                full_resolution_image=full_resolution_image,
+                # Measured from the capture itself rather than screen.devicePixelRatio(),
+                # so the crop math always matches the pixels we actually have.
+                device_pixel_ratio=full_resolution_image.width() / screen_geometry.width(),
             )
         )
 
