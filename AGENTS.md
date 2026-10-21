@@ -19,7 +19,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
 - **Hiding Spooky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
 - **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
-- **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. `ai/pointing_refiner.py` then sharpens that guess while the reply is spoken: it snaps to the real control found by Windows UI Automation (`screen/ui_automation_lookup.py`) when its name matches the label, otherwise asks Claude again on a zoomed-in full-resolution crop. The buddy flies a quadratic bezier arc there and lands with its tip on the spot
+- **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. `ai/pointing_refiner.py` then sharpens that guess while the reply is spoken: it snaps to the real control found by Windows UI Automation (`screen/ui_automation_lookup.py`) when its name matches the label, or to the nearby control with that name when the guess landed on a neighbour, otherwise asks Claude again on a zoomed-in full-resolution crop. The buddy flies a quadratic bezier arc there and lands with its tip on the spot
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy

@@ -21,6 +21,18 @@ logger = logging.getLogger(__name__)
 # an icon inside a button, the button inside a toolbar.
 MAXIMUM_ANCESTORS_TO_CHECK = 4
 
+# UI Automation property and control type ids (UIAutomationClient.h).
+UIA_BOUNDING_RECTANGLE_PROPERTY_ID = 30001
+UIA_CONTROL_TYPE_PROPERTY_ID = 30003
+UIA_LOCALIZED_CONTROL_TYPE_PROPERTY_ID = 30004
+UIA_NAME_PROPERTY_ID = 30005
+UIA_IS_OFFSCREEN_PROPERTY_ID = 30022
+TREE_SCOPE_DESCENDANTS = 4
+# Things a person would be told to click: buttons, split buttons, check boxes,
+# combo boxes, edit fields, links, list items, menu items, radio buttons, tab
+# items and tree items. Plain text and panes are left out, there are thousands.
+CLICKABLE_CONTROL_TYPE_IDS = (50000, 50031, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50019, 50024)
+
 
 @dataclass(frozen=True)
 class ControlUnderPoint:
@@ -71,16 +83,96 @@ def find_controls_at_physical_point(physical_x: int, physical_y: int) -> list[Co
         comtypes.CoUninitialize()
 
 
-def _walk_controls_from_point(physical_x: int, physical_y: int) -> list[ControlUnderPoint]:
-    from ctypes import wintypes
+def find_clickable_controls_in_window_at_physical_point(physical_x: int, physical_y: int) -> list[ControlUnderPoint]:
+    """
+    Every visible clickable control (see CLICKABLE_CONTROL_TYPE_IDS) in the
+    top-level window under the point: the whole taskbar, or the whole app
+    window. Used to find the control Claude named when its guess landed on a
+    neighbour. Returns an empty list if UI Automation is unavailable.
+    """
+    try:
+        import comtypes
+    except ImportError:
+        return []
 
+    comtypes.CoInitialize()
+    try:
+        return _collect_clickable_controls_in_window(physical_x, physical_y)
+    except Exception as error:
+        logger.info("UI Automation search failed around (%d, %d): %s", physical_x, physical_y, error)
+        return []
+    finally:
+        comtypes.CoUninitialize()
+
+
+def _create_automation():
     import comtypes.client
 
     # Generates the Python wrapper for UIAutomationCore.dll on first use and imports it afterwards.
     comtypes.client.GetModule("UIAutomationCore.dll")
     from comtypes.gen.UIAutomationClient import CUIAutomation, IUIAutomation
 
-    automation = comtypes.client.CreateObject(CUIAutomation, interface=IUIAutomation)
+    return comtypes.client.CreateObject(CUIAutomation, interface=IUIAutomation)
+
+
+def _collect_clickable_controls_in_window(physical_x: int, physical_y: int) -> list[ControlUnderPoint]:
+    from ctypes import wintypes
+
+    automation = _create_automation()
+    tree_walker = automation.ControlViewWalker
+    desktop_root = automation.GetRootElement()
+
+    # Climb to the top-level window: the last element before the desktop itself.
+    top_level_window = automation.ElementFromPoint(wintypes.POINT(physical_x, physical_y))
+    while top_level_window is not None:
+        parent_element = tree_walker.GetParentElement(top_level_window)
+        if parent_element is None or automation.CompareElements(parent_element, desktop_root):
+            break
+        top_level_window = parent_element
+    if top_level_window is None:
+        return []
+
+    clickable_type_condition = automation.CreatePropertyCondition(
+        UIA_CONTROL_TYPE_PROPERTY_ID, CLICKABLE_CONTROL_TYPE_IDS[0]
+    )
+    for control_type_id in CLICKABLE_CONTROL_TYPE_IDS[1:]:
+        clickable_type_condition = automation.CreateOrCondition(
+            clickable_type_condition, automation.CreatePropertyCondition(UIA_CONTROL_TYPE_PROPERTY_ID, control_type_id)
+        )
+    visible_clickable_condition = automation.CreateAndCondition(
+        clickable_type_condition, automation.CreatePropertyCondition(UIA_IS_OFFSCREEN_PROPERTY_ID, False)
+    )
+
+    # Fetch name, type and edges in the same round trip as the search; asking
+    # each element separately costs one cross-process call per property.
+    cache_request = automation.CreateCacheRequest()
+    for property_id in (UIA_NAME_PROPERTY_ID, UIA_LOCALIZED_CONTROL_TYPE_PROPERTY_ID, UIA_BOUNDING_RECTANGLE_PROPERTY_ID):
+        cache_request.AddProperty(property_id)
+    found_elements = top_level_window.FindAllBuildCache(
+        TREE_SCOPE_DESCENDANTS, visible_clickable_condition, cache_request
+    )
+
+    controls: list[ControlUnderPoint] = []
+    for element_index in range(found_elements.Length):
+        element = found_elements.GetElement(element_index)
+        bounding_rectangle = element.CachedBoundingRectangle
+        controls.append(
+            ControlUnderPoint(
+                name=(element.CachedName or "").strip(),
+                control_type=(element.CachedLocalizedControlType or "").strip(),
+                left=bounding_rectangle.left,
+                top=bounding_rectangle.top,
+                right=bounding_rectangle.right,
+                bottom=bounding_rectangle.bottom,
+            )
+        )
+    return controls
+
+
+def _walk_controls_from_point(physical_x: int, physical_y: int) -> list[ControlUnderPoint]:
+    from ctypes import wintypes
+
+    automation = _create_automation()
     tree_walker = automation.ControlViewWalker
     current_element = automation.ElementFromPoint(wintypes.POINT(physical_x, physical_y))
 

@@ -4,16 +4,20 @@ Turns Claude's rough [POINT] guess into an exact spot on the real control.
 Claude picks the coordinate from a screenshot shrunk to 1280 px, so on a
 1920 px screen every screenshot pixel covers one and a half real ones, and
 small icons are only a handful of pixels wide. Its guess usually lands near
-the right control, not on its middle. Three steps fix that:
+the right control, sometimes on its neighbour (it can mistake one taskbar icon
+for the next). Four steps fix that:
 
   1. Ask Windows UI Automation what control is under the guess. If its name
      matches the label Claude gave ("clock", "save button"), use the exact
      centre of that control. Free and instant.
-  2. Otherwise crop the full-resolution capture around the guess, enlarge it,
+  2. Otherwise look through every clickable control of that window for one
+     named like the label, and take the closest one near the guess. Windows
+     knows the names, so this corrects "pointed at Claude, meant VS Code".
+  3. Otherwise crop the full-resolution capture around the guess, enlarge it,
      and ask Claude to place the point again on this close-up. It sees the
      area about three times sharper than in the whole-screen image.
-  3. If the refined point sits inside a small control (an icon or a toolbar
-     button), centre on that control.
+  4. If the refined point sits inside a small control (an icon or a toolbar
+     button) that isn't named as something else, centre on that control.
 
 Runs on a background thread while the reply is already being spoken.
 """
@@ -30,7 +34,11 @@ from spooky.ai.claude_vision_client import ClaudeVisionClient
 from spooky.ai.companion_prompts import POINT_REFINEMENT_SYSTEM_PROMPT
 from spooky.ai.point_tag_parser import parse_pointing_tag
 from spooky.screen.screen_capture import ScreenCapture
-from spooky.screen.ui_automation_lookup import ControlUnderPoint, find_controls_at_physical_point
+from spooky.screen.ui_automation_lookup import (
+    ControlUnderPoint,
+    find_clickable_controls_in_window_at_physical_point,
+    find_controls_at_physical_point,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +60,10 @@ MAXIMUM_CONTROL_SHARE_OF_SCREEN_HEIGHT = 0.35
 # Icons and toolbar buttons up to this size (logical pixels) get centred on,
 # even without a matching name, once the zoomed look has landed inside them.
 SMALL_CONTROL_MAXIMUM_LOGICAL_SIZE = 96
+# How far from Claude's guess (logical pixels) a control named like its label
+# may be and still count as the one it meant: a few taskbar icons or toolbar
+# buttons over, not the other side of the screen.
+NEARBY_SEARCH_MAXIMUM_LOGICAL_DISTANCE = 300
 
 # Words in Claude's label that carry no meaning for matching ("the", "icon").
 FILLER_LABEL_WORDS = {
@@ -98,6 +110,28 @@ def words_match(first_word: str, second_word: str) -> bool:
     return len(shorter_word) >= 4 and longer_word.startswith(shorter_word)
 
 
+def word_is_abbreviation_in_name(label_word: str, control_name_words: list[str]) -> bool:
+    """
+    True for "vs" or "vscode" against "Visual Studio Code": the initials of
+    words next to each other in the name, optionally followed by the next word.
+    """
+    if not label_word.isalpha():
+        return False
+    for start_index in range(len(control_name_words)):
+        for initial_count in range(2, 5):
+            abbreviated_words = control_name_words[start_index : start_index + initial_count]
+            # Each initial must come from a real word, not a number like "1".
+            if len(abbreviated_words) < initial_count or not all(word.isalpha() for word in abbreviated_words):
+                break
+            initials = "".join(word[0] for word in abbreviated_words)
+            if label_word == initials:
+                return True
+            following_word = control_name_words[start_index + initial_count : start_index + initial_count + 1]
+            if following_word and label_word == initials + following_word[0]:
+                return True
+    return False
+
+
 def label_matches_control(element_label: str | None, control: ControlUnderPoint) -> bool:
     """True when the control is plausibly the thing Claude named in its label."""
     if not element_label or not control.name:
@@ -113,6 +147,7 @@ def label_matches_control(element_label: str | None, control: ControlUnderPoint)
         1
         for label_word in distinctive_words
         if any(words_match(label_word, control_name_word) for control_name_word in control_name_words)
+        or word_is_abbreviation_in_name(label_word, control_name_words)
     )
     # More than half, so "new chat" doesn't match "New tab" on "new" alone.
     if matched_distinctive_word_count * 2 <= len(distinctive_words):
@@ -149,16 +184,61 @@ def find_control_named_like_label(
 
 
 def find_small_control_containing_point(
-    controls: list[ControlUnderPoint], physical_x: float, physical_y: float, device_pixel_ratio: float
+    controls: list[ControlUnderPoint],
+    physical_x: float,
+    physical_y: float,
+    device_pixel_ratio: float,
+    element_label: str | None,
 ) -> ControlUnderPoint | None:
+    """
+    An icon-sized control the point is inside, to centre on. A control whose
+    name says it is something else (Claude said "vs code", Windows says
+    "Claude") is never used: centring on it would make the wrong spot look sure.
+    """
     maximum_physical_size = SMALL_CONTROL_MAXIMUM_LOGICAL_SIZE * device_pixel_ratio
     for control in controls:
+        name_disagrees_with_label = (
+            bool(element_label) and bool(control.name) and not label_matches_control(element_label, control)
+        )
         if (
             control.contains(physical_x, physical_y)
             and 4 <= control.width <= maximum_physical_size
             and 4 <= control.height <= maximum_physical_size
+            and not name_disagrees_with_label
         ):
             return control
+    return None
+
+
+def find_nearest_control_named_like_label(
+    controls: list[ControlUnderPoint],
+    element_label: str | None,
+    physical_x: float,
+    physical_y: float,
+    maximum_physical_distance: float,
+    screen_physical_width: float,
+    screen_physical_height: float,
+) -> ControlUnderPoint | None:
+    """
+    Among all controls of the window, the one named like the label that is
+    closest to Claude's guess, if it is close enough to be the one it meant.
+    Distance is measured to the control's edge, so 0 when the guess is inside it.
+    """
+    nearest_control = None
+    nearest_distance = math.inf
+    for control in controls:
+        if not (
+            is_control_sized(control, screen_physical_width, screen_physical_height)
+            and label_matches_control(element_label, control)
+        ):
+            continue
+        horizontal_gap = max(control.left - physical_x, 0.0, physical_x - control.right)
+        vertical_gap = max(control.top - physical_y, 0.0, physical_y - control.bottom)
+        distance_to_control = math.hypot(horizontal_gap, vertical_gap)
+        if distance_to_control < nearest_distance:
+            nearest_control, nearest_distance = control, distance_to_control
+    if nearest_distance <= maximum_physical_distance:
+        return nearest_control
     return None
 
 
@@ -222,6 +302,27 @@ def _refine_pointing_target(
     if cancellation_event.is_set():
         return RefinedPointingTarget(position=rough_position, method="rough guess")
 
+    # The guess can land on the neighbour of the right control (one taskbar icon
+    # over). Windows knows every control's name, so look for the one Claude named
+    # among all controls of that window and take the closest.
+    if element_label:
+        nearby_named_control = find_nearest_control_named_like_label(
+            find_clickable_controls_in_window_at_physical_point(round(rough_physical_x), round(rough_physical_y)),
+            element_label,
+            rough_physical_x,
+            rough_physical_y,
+            NEARBY_SEARCH_MAXIMUM_LOGICAL_DISTANCE * screen_capture.device_pixel_ratio,
+            screen_physical_width,
+            screen_physical_height,
+        )
+        if nearby_named_control is not None:
+            return _point_at_control_center(
+                screen_capture, nearby_named_control, "ui automation search", rough_position
+            )
+
+    if cancellation_event.is_set():
+        return RefinedPointingTarget(position=rough_position, method="rough guess")
+
     zoomed_position = _ask_claude_on_zoomed_crop(
         screen_capture, rough_position, element_label, spoken_text, claude_vision_client
     )
@@ -233,7 +334,11 @@ def _refine_pointing_target(
     control_to_center_on = find_control_named_like_label(
         controls_at_zoomed_point, element_label, screen_physical_width, screen_physical_height
     ) or find_small_control_containing_point(
-        controls_at_zoomed_point, zoomed_physical_x, zoomed_physical_y, screen_capture.device_pixel_ratio
+        controls_at_zoomed_point,
+        zoomed_physical_x,
+        zoomed_physical_y,
+        screen_capture.device_pixel_ratio,
+        element_label,
     )
     if control_to_center_on is not None:
         return _point_at_control_center(screen_capture, control_to_center_on, "zoom + ui automation", rough_position)

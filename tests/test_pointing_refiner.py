@@ -1,6 +1,7 @@
 from spooky.ai.pointing_refiner import (
     compute_crop_rectangle,
     find_control_named_like_label,
+    find_nearest_control_named_like_label,
     find_small_control_containing_point,
     label_matches_control,
 )
@@ -68,9 +69,45 @@ def test_named_control_found_among_parents():
 def test_small_control_must_contain_the_point_and_be_icon_sized():
     icon = make_control("", 100, 100, 160, 160)
     wide_text = make_control("", 0, 100, 900, 160, control_type="text")
-    assert find_small_control_containing_point([icon], 130, 130, device_pixel_ratio=1.5) == icon
-    assert find_small_control_containing_point([icon], 300, 130, device_pixel_ratio=1.5) is None
-    assert find_small_control_containing_point([wide_text], 130, 130, device_pixel_ratio=1.5) is None
+    assert find_small_control_containing_point([icon], 130, 130, 1.5, element_label=None) == icon
+    assert find_small_control_containing_point([icon], 300, 130, 1.5, element_label=None) is None
+    assert find_small_control_containing_point([wide_text], 130, 130, 1.5, element_label=None) is None
+
+
+def test_small_control_named_as_something_else_is_never_centred_on():
+    # Claude said "vs code" but its point landed on the Claude taskbar button.
+    claude_button = make_control("Claude - 1 running window", 1261, 1008, 1327, 1080)
+    assert find_small_control_containing_point([claude_button], 1300, 1044, 1.5, element_label="vs code") is None
+    unnamed_icon = make_control("", 1261, 1008, 1327, 1080)
+    assert find_small_control_containing_point([unnamed_icon], 1300, 1044, 1.5, element_label="vs code") == unnamed_icon
+
+
+def test_abbreviations_match_the_initials_of_the_name():
+    assert label_matches_control("vs code", make_control("Visual Studio Code - 1 running window"))
+    assert label_matches_control("vscode icon", make_control("Visual Studio Code"))
+    assert not label_matches_control("vs code", make_control("Claude - 1 running window"))
+
+
+# The real taskbar from the bug report, in physical pixels at 150% scaling.
+TASKBAR_BUTTONS = [
+    make_control("Brave - 1 running window pinned", 1195, 1008, 1261, 1080),
+    make_control("Claude - 1 running window", 1261, 1008, 1327, 1080),
+    make_control("Visual Studio Code - 1 running window", 1327, 1008, 1393, 1080),
+]
+
+
+def test_nearby_search_corrects_a_guess_on_the_neighbouring_icon():
+    # Claude guessed (878, 696) logical = (1317, 1044) physical, on the Claude button.
+    nearest = find_nearest_control_named_like_label(
+        TASKBAR_BUTTONS, "vs code", 1317, 1044, 300 * 1.5, SCREEN_WIDTH, SCREEN_HEIGHT
+    )
+    assert nearest is not None and nearest.name.startswith("Visual Studio Code")
+
+
+def test_nearby_search_ignores_matches_too_far_from_the_guess():
+    assert find_nearest_control_named_like_label(
+        TASKBAR_BUTTONS, "vs code", 100, 100, 300 * 1.5, SCREEN_WIDTH, SCREEN_HEIGHT
+    ) is None
 
 
 def test_crop_is_centred_on_the_point():
