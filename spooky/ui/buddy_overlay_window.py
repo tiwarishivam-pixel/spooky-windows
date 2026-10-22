@@ -66,6 +66,13 @@ class BuddyNavigationMode(enum.Enum):
     FOLLOWING_CURSOR = "following_cursor"
     NAVIGATING_TO_TARGET = "navigating_to_target"
     POINTING_AT_TARGET = "pointing_at_target"
+    # Holding the pen: the buddy rides the tip of whatever is being drawn.
+    DRAWING_WITH_PEN = "drawing_with_pen"
+
+
+# How much of the gap to the pen tip the buddy closes each frame: quick enough
+# to keep up with the stroke, smooth enough that jumps between strokes glide.
+PEN_CHASE_FRACTION_PER_FRAME = 0.35
 
 
 class BuddyOverlayWindow(QWidget):
@@ -114,6 +121,8 @@ class BuddyOverlayWindow(QWidget):
 
         self.target_window_opacity = 0.0
         self.has_applied_capture_exclusion = False
+        # Asked every frame for where the drawing pen is (global logical), or None when nothing is being drawn.
+        self.pen_position_provider = None
 
         self.frame_timer = QTimer(self)
         self.frame_timer.setInterval(FRAME_INTERVAL_MILLISECONDS)
@@ -195,6 +204,30 @@ class BuddyOverlayWindow(QWidget):
         if self.navigation_mode != BuddyNavigationMode.FOLLOWING_CURSOR:
             self._finish_navigation_and_resume_following()
 
+    def set_pen_position_provider(self, pen_position_provider) -> None:
+        """While the provider returns a point, the buddy holds the pen and moves with each stroke being drawn."""
+        self.pen_position_provider = pen_position_provider
+
+    def _current_pen_position(self) -> QPointF | None:
+        if self.pen_position_provider is None:
+            return None
+        return self.pen_position_provider(time.monotonic())
+
+    def _advance_pen(self) -> None:
+        pen_position = self._current_pen_position()
+        if pen_position is None:
+            # Done drawing: put the pen down and fly back to the mouse.
+            self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
+            self.navigation_mode = BuddyNavigationMode.NAVIGATING_TO_TARGET
+            self.is_returning_to_cursor = True
+            self._start_bezier_flight(
+                self._mouse_following_position(), on_complete=self._finish_navigation_and_resume_following
+            )
+            return
+        # The triangle's tip is the nib, so the tip sits on the stroke, not the middle.
+        nib_target = pen_position - self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
+        self.buddy_position += (nib_target - self.buddy_position) * PEN_CHASE_FRACTION_PER_FRAME
+
     # MARK: - Frame loop
 
     def _advance_frame(self) -> None:
@@ -216,7 +249,13 @@ class BuddyOverlayWindow(QWidget):
             if self.navigation_mode == BuddyNavigationMode.NAVIGATING_TO_TARGET:
                 self._advance_bezier_flight()
         elif self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
-            self.buddy_position = self._mouse_following_position()
+            if self._current_pen_position() is not None:
+                self.navigation_mode = BuddyNavigationMode.DRAWING_WITH_PEN
+                self._clear_bubble()
+            else:
+                self.buddy_position = self._mouse_following_position()
+        if self.navigation_mode == BuddyNavigationMode.DRAWING_WITH_PEN:
+            self._advance_pen()
 
         self._move_window_to_buddy()
         self.update()

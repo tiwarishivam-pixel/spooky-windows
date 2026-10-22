@@ -44,7 +44,8 @@ from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
 from spooky.screen.screen_change_watcher import ScreenChangeWatcher
-from spooky.ui.drawing_board import DrawingBoard, PlannedDrawing, move_planned_drawing, plan_drawings
+from spooky.ui.drawing_board import DrawingBoard
+from spooky.ui.drawing_planner import PlannedDrawing, move_planned_drawing, plan_drawings
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
 from spooky.ui.window_layering import TopLayerKeeper
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError, SpeechTiming
@@ -91,6 +92,8 @@ class CompanionManager(QObject):
         self.top_layer_keeper.keep_on_top(self.buddy_overlay_window)
         # Claude's on-screen explanations: arrows, loops, notes drawn as it talks.
         self.drawing_board = DrawingBoard(self.top_layer_keeper)
+        # The buddy holds the pen: it moves with each stroke as it is drawn.
+        self.buddy_overlay_window.set_pen_position_provider(self.drawing_board.pen_position)
         # Watches the window an answer is about: drawings follow scrolling, and
         # switching to another page stops an explanation that no longer fits.
         self.screen_change_watcher = ScreenChangeWatcher()
@@ -577,6 +580,11 @@ class CompanionManager(QObject):
                     self.main_thread_invoker.run_later(
                         lambda: self._set_voice_state_if_current(cancellation_event, CompanionVoiceState.RESPONDING)
                     )
+                    if self.app_configuration.show_captions:
+                        caption_screen_capture = self._pick_target_screen_capture(screen_captures, None)
+                        self.main_thread_invoker.run_later(
+                            lambda: self._show_captions(cancellation_event, spoken_text, speech_timing, caption_screen_capture)
+                        )
 
             if drawing_script.drawing_commands and not cancellation_event.is_set():
                 self._schedule_drawings(
@@ -663,6 +671,25 @@ class CompanionManager(QObject):
         if not answer_still_showing:
             self.screen_change_watcher.stop_watching()
             self.is_current_answer_about_screen = False
+
+    def _show_captions(
+        self,
+        cancellation_event: threading.Event,
+        spoken_text: str,
+        speech_timing: SpeechTiming,
+        caption_screen_capture: ScreenCapture,
+    ) -> None:
+        if cancellation_event.is_set():
+            return
+        self.drawing_board.show_captions(
+            spoken_text,
+            speech_timing.playback_start_time,
+            speech_timing.duration_seconds,
+            speech_timing.character_start_seconds,
+            caption_screen_capture.screen_geometry,
+            caption_screen_capture.available_geometry or caption_screen_capture.screen_geometry,
+        )
+        self.top_layer_keeper.raise_visible_widgets()
 
     def _show_drawings(
         self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing], speech_end_time: float

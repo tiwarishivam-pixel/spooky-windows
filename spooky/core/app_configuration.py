@@ -61,6 +61,8 @@ class AppConfiguration:
     # Optional: PostHog product analytics. Unset = events only go to the local log.
     posthog_api_key: str | None
     posthog_host: str
+    # Live subtitles of what Spooky says, each word lighting up as it is spoken.
+    show_captions: bool = True
 
     @property
     def is_using_worker_proxy(self) -> bool:
@@ -102,6 +104,7 @@ def load_app_configuration() -> AppConfiguration:
         feedback_url=_read_environment_value("SPOOKY_FEEDBACK_URL"),
         posthog_api_key=_read_environment_value("POSTHOG_API_KEY"),
         posthog_host=(_read_environment_value("POSTHOG_HOST") or "https://us.i.posthog.com").rstrip("/"),
+        show_captions=(_read_environment_value("SPOOKY_CAPTIONS") or "on").lower() not in ("off", "false", "0", "no"),
     )
 
     if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):
