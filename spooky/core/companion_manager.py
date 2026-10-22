@@ -17,7 +17,7 @@ are marshalled back here with MainThreadInvoker before touching any UI.
 
 import logging
 import threading
-import time
+from dataclasses import dataclass, field
 
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
@@ -34,9 +34,10 @@ from spooky.ai.companion_prompts import (
     ONBOARDING_DEMO_USER_PROMPT,
     TRANSCRIPTION_KEYTERMS,
 )
-from spooky.ai.drawing_script_parser import DrawingCommand, parse_drawing_script
-from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point, parse_pointing_tag
+from spooky.ai.drawing_script_parser import parse_drawing_script
+from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
+from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import AppConfiguration, UserPreferences
 from spooky.core.main_thread_invoker import MainThreadInvoker
@@ -45,10 +46,10 @@ from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_j
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
 from spooky.screen.screen_change_watcher import ScreenChangeWatcher
 from spooky.ui.drawing_board import DrawingBoard
-from spooky.ui.drawing_planner import PlannedDrawing, move_planned_drawing, plan_drawings
+from spooky.ui.drawing_planner import DrawingPlanSession, PlannedDrawing, move_planned_drawing
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
 from spooky.ui.window_layering import TopLayerKeeper
-from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError, SpeechTiming
+from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, SpeechTiming, StreamingSpeech
 from spooky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
 from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
@@ -61,11 +62,23 @@ logger = logging.getLogger(__name__)
 
 MAXIMUM_CONVERSATION_HISTORY_EXCHANGES = 10
 ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the spooky log for what went wrong."
-# Roughly how fast the voice speaks, for timing drawings when there is no audio to time them by.
-ESTIMATED_SECONDS_PER_SPOKEN_CHARACTER = 0.065
 # Said when the user moves to another page while Spooky explains the old one.
 SCREEN_CHANGED_UTTERANCE = "looks like the screen changed, so i stopped. ask me again about what's there now."
 SCREEN_CHANGED_BUBBLE_TEXT = "screen changed, ask me again"
+
+
+
+class _PageChangedBeforeVisuals(Exception):
+    """The user moved to another page before Spooky showed anything about the old one."""
+
+
+@dataclass
+class _AnswerSoFar:
+    """What one streamed answer has said and shown so far (response thread only)."""
+
+    spoken_pieces: list[str] = field(default_factory=list)
+    has_visuals: bool = False
+    pointing: PointingParseResult | None = None
 
 
 class CompanionManager(QObject):
@@ -489,7 +502,14 @@ class CompanionManager(QObject):
         cancellation_event: threading.Event,
         conversation_history_snapshot: list[ConversationExchange],
     ) -> None:
-        """Runs on a background thread. Every UI change goes through the main-thread invoker."""
+        """
+        Runs on a background thread. Every UI change goes through the main-thread invoker.
+
+        The reply is spoken while Claude is still writing it: each finished
+        piece (see ai/speech_segmenter.py) goes straight to the voice, and its
+        visuals and captions start the moment its audio does.
+        """
+        streaming_speech: StreamingSpeech | None = None
         try:
             screen_captures: list[ScreenCapture] = self.main_thread_invoker.run_and_wait(
                 self._capture_screens_and_start_watching
@@ -497,138 +517,143 @@ class CompanionManager(QObject):
             if cancellation_event.is_set():
                 return
 
+            def resolve_screen_capture(screen_number: int | None) -> ScreenCapture:
+                return self._pick_target_screen_capture(screen_captures, screen_number)
+
+            drawing_plan_session = DrawingPlanSession(resolve_screen_capture)
+            speech_segmenter = SpeechSegmenter()
+            answer_so_far = _AnswerSoFar()
+            streaming_speech = self.elevenlabs_tts_client.start_streaming_speech(
+                on_speech_error=lambda error: self._handle_speech_error(cancellation_event, error)
+            )
+
+            def speak_piece(piece_text: str, is_final_piece: bool) -> None:
+                drawing_script = parse_drawing_script(piece_text)
+                piece_spoken_text = drawing_script.spoken_text
+                if is_final_piece:
+                    # The [POINT] tag closes the reply, so it can only be in the last piece.
+                    answer_so_far.pointing = parse_pointing_tag(piece_spoken_text)
+                    piece_spoken_text = answer_so_far.pointing.spoken_text
+                piece_drawing_commands = drawing_script.drawing_commands
+                if piece_drawing_commands and not answer_so_far.has_visuals:
+                    if self.screen_change_watcher.has_page_changed:
+                        # The user moved to another page while Claude was looking at the old one.
+                        raise _PageChangedBeforeVisuals()
+                    answer_so_far.has_visuals = True
+                    self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
+                if piece_spoken_text:
+                    answer_so_far.spoken_pieces.append(piece_spoken_text)
+
+                def start_piece(speech_timing: SpeechTiming) -> None:
+                    # Playback thread: this piece's audio has just started.
+                    if cancellation_event.is_set():
+                        return
+                    self.main_thread_invoker.run_later(
+                        lambda: self._set_voice_state_if_current(cancellation_event, CompanionVoiceState.RESPONDING)
+                    )
+                    if self.app_configuration.show_captions and piece_spoken_text:
+                        caption_screen_capture = resolve_screen_capture(None)
+                        self.main_thread_invoker.run_later(
+                            lambda: self._show_captions(cancellation_event, piece_spoken_text, speech_timing, caption_screen_capture)
+                        )
+                    if piece_drawing_commands:
+                        planned_drawings = drawing_plan_session.plan_piece(
+                            piece_drawing_commands,
+                            speech_timing.playback_start_time,
+                            speech_timing.seconds_into_speech_for_character,
+                        )
+                        self.main_thread_invoker.run_later(
+                            lambda: self._show_drawings(cancellation_event, planned_drawings, speech_timing.playback_end_time)
+                        )
+
+                if piece_spoken_text.strip() or piece_drawing_commands:
+                    # A piece with only visuals is queued as a silent piece, so it is drawn
+                    # once the words before it have been said, not straight away.
+                    streaming_speech.add_piece(piece_spoken_text, start_piece)
+
+            def speak_ready_pieces(accumulated_text: str) -> None:
+                for piece_text in speech_segmenter.take_ready_segments(accumulated_text):
+                    speak_piece(piece_text, is_final_piece=False)
+
             full_response_text = self.claude_vision_client.analyze_images_streaming(
                 labeled_images=[self._build_labeled_image(screen_capture) for screen_capture in screen_captures],
                 system_prompt=COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
                 conversation_history=conversation_history_snapshot,
                 user_prompt=transcript,
-                on_text_chunk=lambda accumulated_text: None,  # spinner stays until speech starts
+                on_text_chunk=speak_ready_pieces,
                 cancellation_event=cancellation_event,
             )
             if cancellation_event.is_set():
                 return
-
-            # Drawings come out first; their positions in the remaining text are
-            # where speech reaches them. The [POINT] tag sits at the very end, so
-            # removing it afterwards leaves those positions as they are.
-            drawing_script = parse_drawing_script(full_response_text)
-            parse_result = parse_pointing_tag(drawing_script.spoken_text)
-            spoken_text = parse_result.spoken_text
+            speak_piece(speech_segmenter.take_final_segment(full_response_text), is_final_piece=True)
+            streaming_speech.finish()
             logger.info("Claude reply: %s", full_response_text)
-            if drawing_script.drawing_commands:
-                logger.info("Drawing on screen: %d shape(s)", len(drawing_script.drawing_commands))
+            if answer_so_far.has_visuals:
+                logger.info("Explained visually in %d spoken piece(s)", speech_segmenter.handed_out_segment_count)
 
-            is_answer_about_screen = (
-                bool(drawing_script.drawing_commands) or parse_result.coordinate_in_screenshot_pixels is not None
-            )
-            if not is_answer_about_screen:
-                # A plain spoken answer still fits if the user moves on, so nothing to watch.
-                self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
-            elif self.screen_change_watcher.has_page_changed:
-                # The user moved to another page while Claude was looking at the old one:
-                # its drawings and pointing would land on the wrong things.
-                logger.info("Screen changed while thinking; not giving the answer about the old screen")
-                self.main_thread_invoker.run_later(
-                    lambda: self.buddy_overlay_window.show_short_message(SCREEN_CHANGED_BUBBLE_TEXT)
-                )
-                try:
-                    self.elevenlabs_tts_client.speak_text(SCREEN_CHANGED_UTTERANCE)
-                except Exception as error:
-                    logger.error("ElevenLabs TTS error: %s", error)
-                return
-            else:
-                self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
-
-            if parse_result.coordinate_in_screenshot_pixels is not None:
-                target_screen_capture = self._pick_target_screen_capture(screen_captures, parse_result.screen_number)
+            spoken_text = " ".join(answer_so_far.spoken_pieces)
+            pointing = answer_so_far.pointing
+            if pointing is not None and pointing.coordinate_in_screenshot_pixels is not None:
+                target_screen_capture = self._pick_target_screen_capture(screen_captures, pointing.screen_number)
                 rough_target_position = self._map_to_screen_point(
-                    target_screen_capture, parse_result.coordinate_in_screenshot_pixels
+                    target_screen_capture, pointing.coordinate_in_screenshot_pixels
                 )
                 logger.info(
                     "Element pointing: %s -> (%d, %d) %r",
-                    parse_result.coordinate_in_screenshot_pixels,
+                    pointing.coordinate_in_screenshot_pixels,
                     rough_target_position.x(),
                     rough_target_position.y(),
-                    parse_result.element_label,
+                    pointing.element_label,
                 )
-                self.analytics.track_element_pointed(parse_result.element_label)
+                self.analytics.track_element_pointed(pointing.element_label)
+                self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
                 # Started from the main thread, which owns the pending-refinement count.
                 self.main_thread_invoker.run_later(
                     lambda: self._refine_and_point_in_background(
                         cancellation_event,
                         target_screen_capture,
                         rough_target_position,
-                        parse_result.element_label,
+                        pointing.element_label,
                         spoken_text,
                     )
                 )
             else:
-                logger.info("Element pointing: %s", parse_result.element_label or "no element")
+                logger.info("Element pointing: %s", pointing.element_label if pointing else "no element")
+                if not answer_so_far.has_visuals:
+                    # A plain spoken answer still fits if the user moves on, so nothing to watch.
+                    self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
 
             self.main_thread_invoker.run_later(lambda: self._remember_exchange(transcript, spoken_text))
             self.analytics.track_ai_response_received(spoken_text)
-
-            speech_timing: SpeechTiming | None = None
-            if spoken_text.strip():
-                try:
-                    speech_timing = self.elevenlabs_tts_client.speak_text(spoken_text)
-                except (ElevenLabsTTSError, OSError, Exception) as error:
-                    logger.error("ElevenLabs TTS error: %s", error)
-                    self.analytics.track_tts_error(str(error))
-                    speak_with_windows_system_voice(ERROR_FALLBACK_UTTERANCE)
-                if not cancellation_event.is_set() and speech_timing is not None:
-                    self.main_thread_invoker.run_later(
-                        lambda: self._set_voice_state_if_current(cancellation_event, CompanionVoiceState.RESPONDING)
-                    )
-                    if self.app_configuration.show_captions:
-                        caption_screen_capture = self._pick_target_screen_capture(screen_captures, None)
-                        self.main_thread_invoker.run_later(
-                            lambda: self._show_captions(cancellation_event, spoken_text, speech_timing, caption_screen_capture)
-                        )
-
-            if drawing_script.drawing_commands and not cancellation_event.is_set():
-                self._schedule_drawings(
-                    cancellation_event, drawing_script.drawing_commands, screen_captures, speech_timing, len(spoken_text)
-                )
+        except _PageChangedBeforeVisuals:
+            logger.info("Screen changed while thinking; not giving the answer about the old screen")
+            if streaming_speech is not None:
+                streaming_speech.stop()
+            self.main_thread_invoker.run_later(lambda: self.buddy_overlay_window.show_short_message(SCREEN_CHANGED_BUBBLE_TEXT))
+            try:
+                self.elevenlabs_tts_client.speak_text(SCREEN_CHANGED_UTTERANCE)
+            except Exception as error:
+                logger.error("ElevenLabs TTS error: %s", error)
         except ClaudeResponseCancelled:
             return
         except Exception as error:
             logger.exception("Companion response failed")
             self.analytics.track_response_error(str(error))
+            if streaming_speech is not None:
+                streaming_speech.stop()
             if not cancellation_event.is_set():
                 speak_with_windows_system_voice(ERROR_FALLBACK_UTTERANCE)
         finally:
+            if cancellation_event.is_set() and streaming_speech is not None:
+                streaming_speech.stop()
             if not cancellation_event.is_set():
                 self.main_thread_invoker.run_later(lambda: self._finish_response(cancellation_event))
 
-    def _schedule_drawings(
-        self,
-        cancellation_event: threading.Event,
-        drawing_commands: list[DrawingCommand],
-        screen_captures: list[ScreenCapture],
-        speech_timing: SpeechTiming | None,
-        spoken_text_length: int,
-    ) -> None:
-        """Runs on the response thread: maps the drawings onto the screens and times them to the speech."""
-        if speech_timing is None:
-            # No voice (it failed, or the reply was only drawings): still draw,
-            # at about the pace the words would have been spoken.
-            speech_timing = SpeechTiming(
-                playback_start_time=time.monotonic(),
-                duration_seconds=spoken_text_length * ESTIMATED_SECONDS_PER_SPOKEN_CHARACTER,
-                text_length=spoken_text_length,
-                character_start_seconds=(),
-            )
-        planned_drawings = plan_drawings(
-            drawing_commands,
-            lambda screen_number: self._pick_target_screen_capture(screen_captures, screen_number),
-            speech_timing.playback_start_time,
-            speech_timing.seconds_into_speech_for_character,
-        )
-        speech_end_time = speech_timing.playback_end_time
-        self.main_thread_invoker.run_later(
-            lambda: self._show_drawings(cancellation_event, planned_drawings, speech_end_time)
-        )
+    def _handle_speech_error(self, cancellation_event: threading.Event, error: Exception) -> None:
+        """Speech synthesis thread: ElevenLabs failed for a piece. Say so once with the Windows voice."""
+        self.analytics.track_tts_error(str(error))
+        if not cancellation_event.is_set():
+            speak_with_windows_system_voice(ERROR_FALLBACK_UTTERANCE)
 
     # MARK: - Keeping the answer matched to the screen
 

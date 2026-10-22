@@ -166,22 +166,47 @@ def plan_drawings(
     or right after the previous one if that is still being drawn, the way a
     teacher draws one thing at a time.
     """
-    planner = _DrawingPlanner(drawing_commands, resolve_screen_capture)
-    planned_drawings: list[PlannedDrawing] = []
-    previous_drawing_end_time = speech_start_time
-    for command_index, drawing_command in enumerate(drawing_commands):
-        words_start_time = speech_start_time + seconds_into_speech_for_character(
-            drawing_command.speech_character_offset
-        )
-        start_time = max(words_start_time, previous_drawing_end_time)
-        # Same command, same wobble: seeded so a redraw never shimmers.
-        random_generator = random.Random(command_index * 7919 + len(drawing_command.shape))
-        for planned_drawing in planner.plan_command(drawing_command, start_time, random_generator):
-            planned_drawings.append(planned_drawing)
-            if planned_drawing.kind != "clear":
-                start_time = max(start_time, planned_drawing.end_time)
-                previous_drawing_end_time = planned_drawing.end_time + PAUSE_BETWEEN_DRAWINGS_SECONDS
-    return planned_drawings
+    return DrawingPlanSession(resolve_screen_capture).plan_piece(
+        drawing_commands, speech_start_time, seconds_into_speech_for_character
+    )
+
+
+class DrawingPlanSession:
+    """
+    Plans one answer's visuals piece by piece, as each piece of speech starts
+    (the reply is spoken while Claude is still writing it). Keeps what must
+    carry across pieces: the one board, and the end of the last drawing, so a
+    new piece never starts drawing over one still in progress.
+    """
+
+    def __init__(self, resolve_screen_capture: Callable[[int | None], ScreenCapture]) -> None:
+        self.planner = _DrawingPlanner([], resolve_screen_capture)
+        self.previous_drawing_end_time = -math.inf
+        self.planned_command_count = 0
+
+    def plan_piece(
+        self,
+        drawing_commands: list[DrawingCommand],
+        speech_start_time: float,
+        seconds_into_speech_for_character: Callable[[int], float],
+    ) -> list[PlannedDrawing]:
+        # Every command so far counts when placing the board, so it keeps clear of them.
+        self.planner.drawing_commands.extend(drawing_commands)
+        planned_drawings: list[PlannedDrawing] = []
+        for drawing_command in drawing_commands:
+            words_start_time = speech_start_time + seconds_into_speech_for_character(
+                drawing_command.speech_character_offset
+            )
+            start_time = max(words_start_time, self.previous_drawing_end_time)
+            # Same command, same wobble: seeded so a redraw never shimmers.
+            random_generator = random.Random(self.planned_command_count * 7919 + len(drawing_command.shape))
+            self.planned_command_count += 1
+            for planned_drawing in self.planner.plan_command(drawing_command, start_time, random_generator):
+                planned_drawings.append(planned_drawing)
+                if planned_drawing.kind != "clear":
+                    start_time = max(start_time, planned_drawing.end_time)
+                    self.previous_drawing_end_time = planned_drawing.end_time + PAUSE_BETWEEN_DRAWINGS_SECONDS
+        return planned_drawings
 
 
 class _DrawingPlanner:

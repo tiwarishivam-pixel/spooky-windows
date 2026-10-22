@@ -15,7 +15,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Pattern**: one `CompanionManager` (QObject) state machine on the Qt main thread. Background threads (keyboard hook, audio callback, websocket, Claude request) hand work back through `MainThreadInvoker`
 - **AI chat**: Claude Sonnet 5.5 by default, Haiku 5.5 as the cheaper option, through the official `anthropic` SDK with streaming, `effort: low`, and the server-side refusal fallback on Sonnet
 - **Speech to text**: AssemblyAI v3 real-time websocket (`u3-rt-pro`). Fallbacks are OpenAI upload (`gpt-4o-transcribe`) and the built-in Windows recogniser (WinRT)
-- **Text to speech**: ElevenLabs `eleven_flash_v2_5` through its `with-timestamps` endpoint, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed. The per-character timings are what drawings are synced to
+- **Text to speech**: ElevenLabs `eleven_flash_v2_5` through its `with-timestamps` endpoint, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed. The per-character timings are what drawings are synced to. Replies are spoken while Claude is still writing them: `ai/speech_segmenter.py` hands out each finished sentence group (never cutting inside a `<draw>` tag), and `StreamingSpeech` fetches the next piece while the current one plays, so the first word comes after a few seconds however long the explanation is. Each piece's visuals and captions start with its audio; a piece with only visuals waits its turn as a silent piece
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
 - **Hiding Spooky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
 - **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
@@ -72,13 +72,14 @@ spooky-windows/
 │   │   ├── claude_vision_client.py Streaming vision requests via the Anthropic SDK
 │   │   ├── companion_prompts.py    System prompts (voice companion, onboarding demo), keyterms
 │   │   ├── drawing_script_parser.py  <draw> tags: shapes + where in the speech each belongs
+│   │   ├── speech_segmenter.py     Cuts the streaming reply into speakable pieces
 │   │   ├── safe_math_expression.py   Graph formulas like "x^2 - 4*x" as functions, never eval'd
 │   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
 │   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking
 │   │   ├── push_to_talk_shortcut_monitor.py  Global ctrl + alt hook
 │   │   ├── microphone_capture.py   16 kHz PCM16 mic stream + audio level
-│   │   ├── elevenlabs_tts_client.py
+│   │   ├── elevenlabs_tts_client.py  Speech with timings; StreamingSpeech plays a reply piece by piece
 │   │   ├── system_speech_fallback.py  Windows SAPI voice for error messages
 │   │   └── transcription/          Pluggable speech-to-text
 │   │       ├── transcription_provider.py       Interface + provider factory with fallbacks

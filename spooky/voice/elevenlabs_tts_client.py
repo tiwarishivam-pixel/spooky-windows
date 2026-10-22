@@ -11,6 +11,8 @@ are said.
 
 import base64
 import logging
+import queue
+import threading
 import time
 from dataclasses import dataclass
 
@@ -72,9 +74,29 @@ class ElevenLabsTTSClient:
         self.http_client = httpx.Client(timeout=httpx.Timeout(30.0, read=60.0))
         # sounddevice.play is non-blocking, so we track when the clip should end ourselves.
         self.playback_expected_end_time = 0.0
+        self.active_streaming_speech: StreamingSpeech | None = None
 
     def speak_text(self, text: str) -> SpeechTiming:
         """Fetches the audio and starts playing it. Returns as soon as playback begins."""
+        synthesized_speech = self.synthesize(text)
+        sounddevice.play(synthesized_speech.pcm_samples, samplerate=PCM_SAMPLE_RATE)
+        playback_start_time = time.monotonic()
+        self.playback_expected_end_time = playback_start_time + synthesized_speech.duration_seconds
+        logger.info(
+            "ElevenLabs TTS: playing %.1f s of audio (%d character timings)",
+            synthesized_speech.duration_seconds,
+            len(synthesized_speech.character_start_seconds),
+        )
+        return synthesized_speech.timing_from(playback_start_time)
+
+    def start_streaming_speech(self, on_speech_error) -> "StreamingSpeech":
+        """Speech fed one piece at a time while the reply is still being written (see StreamingSpeech)."""
+        self.stop_playback()
+        self.active_streaming_speech = StreamingSpeech(self, on_speech_error)
+        return self.active_streaming_speech
+
+    def synthesize(self, text: str) -> "SynthesizedSpeech":
+        """Fetches the audio and per-character timings for the text, without playing it."""
         response = self.http_client.post(
             self.tts_url,
             params={"output_format": PCM_OUTPUT_FORMAT},
@@ -89,33 +111,134 @@ class ElevenLabsTTSClient:
             raise ElevenLabsTTSError(f"TTS API error ({response.status_code}): {response.text[:500]}")
 
         response_body = response.json()
-        pcm_audio_bytes = base64.b64decode(response_body["audio_base64"])
+        pcm_samples = numpy.frombuffer(base64.b64decode(response_body["audio_base64"]), dtype=numpy.int16)
         alignment = response_body.get("alignment") or {}
-        character_start_seconds = tuple(alignment.get("character_start_times_seconds") or ())
-
-        pcm_samples = numpy.frombuffer(pcm_audio_bytes, dtype=numpy.int16)
-        sounddevice.play(pcm_samples, samplerate=PCM_SAMPLE_RATE)
-        playback_start_time = time.monotonic()
-        duration_seconds = len(pcm_samples) / PCM_SAMPLE_RATE
-        self.playback_expected_end_time = playback_start_time + duration_seconds
-        logger.info(
-            "ElevenLabs TTS: playing %dKB audio (%.1f s, %d character timings)",
-            len(pcm_audio_bytes) // 1024,
-            duration_seconds,
-            len(character_start_seconds),
-        )
-        return SpeechTiming(
-            playback_start_time=playback_start_time,
-            duration_seconds=duration_seconds,
+        return SynthesizedSpeech(
+            pcm_samples=pcm_samples,
             text_length=len(text),
-            character_start_seconds=character_start_seconds,
+            character_start_seconds=tuple(alignment.get("character_start_times_seconds") or ()),
         )
 
     @property
     def is_playing(self) -> bool:
+        if self.active_streaming_speech is not None and self.active_streaming_speech.is_active:
+            return True
         return time.monotonic() < self.playback_expected_end_time
 
     def stop_playback(self) -> None:
-        if self.is_playing:
+        if self.active_streaming_speech is not None:
+            self.active_streaming_speech.stop()
+            self.active_streaming_speech = None
+        if time.monotonic() < self.playback_expected_end_time:
             sounddevice.stop()
         self.playback_expected_end_time = 0.0
+
+
+@dataclass(frozen=True)
+class SynthesizedSpeech:
+    pcm_samples: numpy.ndarray
+    text_length: int
+    character_start_seconds: tuple[float, ...]
+
+    @property
+    def duration_seconds(self) -> float:
+        return len(self.pcm_samples) / PCM_SAMPLE_RATE
+
+    def timing_from(self, playback_start_time: float) -> SpeechTiming:
+        return SpeechTiming(
+            playback_start_time=playback_start_time,
+            duration_seconds=self.duration_seconds,
+            text_length=self.text_length,
+            character_start_seconds=self.character_start_seconds,
+        )
+
+
+class StreamingSpeech:
+    """
+    Speaks a reply piece by piece while Claude is still writing it.
+
+    Two background threads: one fetches the audio for each piece as soon as it
+    is added, the other plays the pieces in order, back to back. While a piece
+    plays, the next one is already being fetched, so there is no wait between
+    them. When a piece starts playing, its callback gets the piece's timing,
+    which is what its drawings are scheduled against.
+    """
+
+    def __init__(self, tts_client: ElevenLabsTTSClient, on_speech_error) -> None:
+        self.tts_client = tts_client
+        self.on_speech_error = on_speech_error
+        self.texts_to_synthesize: queue.Queue = queue.Queue()
+        self.speech_ready_to_play: queue.Queue = queue.Queue()
+        self.stop_event = threading.Event()
+        self.has_reported_error = False
+        self.is_active = True
+        threading.Thread(target=self._synthesize_pieces, name="speech-synthesis", daemon=True).start()
+        threading.Thread(target=self._play_pieces, name="speech-playback", daemon=True).start()
+
+    def add_piece(self, text: str, on_piece_started) -> None:
+        """
+        Queues a piece of text; on_piece_started(SpeechTiming) runs (on the
+        playback thread) as it starts. An empty text is a silent piece: it takes
+        no time, but its callback still waits its turn behind the pieces before
+        it, so drawings with nothing to say alongside appear after the words
+        that came before them, not ahead of them.
+        """
+        self.texts_to_synthesize.put((text, on_piece_started))
+
+    def finish(self) -> None:
+        """No more pieces are coming; playback ends after the last one."""
+        self.texts_to_synthesize.put(None)
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        self.texts_to_synthesize.put(None)
+        self.speech_ready_to_play.put(None)
+
+    def _synthesize_pieces(self) -> None:
+        while True:
+            queued_item = self.texts_to_synthesize.get()
+            if queued_item is None or self.stop_event.is_set():
+                self.speech_ready_to_play.put(None)
+                return
+            text, on_piece_started = queued_item
+            if not text.strip():
+                silence = SynthesizedSpeech(pcm_samples=numpy.zeros(0, dtype=numpy.int16), text_length=0, character_start_seconds=())
+                self.speech_ready_to_play.put((silence, on_piece_started))
+                continue
+            try:
+                self.speech_ready_to_play.put((self.tts_client.synthesize(text), on_piece_started))
+            except Exception as error:
+                logger.error("ElevenLabs TTS error: %s", error)
+                if not self.has_reported_error:
+                    self.has_reported_error = True
+                    self.on_speech_error(error)
+
+    def _play_pieces(self) -> None:
+        try:
+            while True:
+                queued_item = self.speech_ready_to_play.get()
+                if queued_item is None or self.stop_event.is_set():
+                    return
+                synthesized_speech, on_piece_started = queued_item
+                is_silent_piece = synthesized_speech.duration_seconds == 0
+                if not is_silent_piece:
+                    sounddevice.play(synthesized_speech.pcm_samples, samplerate=PCM_SAMPLE_RATE)
+                playback_start_time = time.monotonic()
+                piece_end_time = playback_start_time + synthesized_speech.duration_seconds
+                if not is_silent_piece:
+                    self.tts_client.playback_expected_end_time = piece_end_time
+                    logger.info(
+                        "ElevenLabs TTS: playing a %.1f s piece (%d character timings)",
+                        synthesized_speech.duration_seconds,
+                        len(synthesized_speech.character_start_seconds),
+                    )
+                try:
+                    on_piece_started(synthesized_speech.timing_from(playback_start_time))
+                except Exception:
+                    logger.exception("Starting a speech piece's visuals failed")
+                while time.monotonic() < piece_end_time:
+                    if self.stop_event.wait(0.02):
+                        sounddevice.stop()
+                        return
+        finally:
+            self.is_active = False
