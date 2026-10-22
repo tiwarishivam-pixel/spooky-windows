@@ -28,6 +28,7 @@ from PySide6.QtWidgets import QWidget
 from spooky.ai.drawing_script_parser import DrawingCommand
 from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point
 from spooky.screen.screen_capture import ScreenCapture
+from spooky.ui.window_layering import TopLayerKeeper
 from spooky.ui.hand_drawn_strokes import (
     Point,
     Stroke,
@@ -244,8 +245,10 @@ class DrawingBoard(QObject):
     # Emitted when the last drawing is gone (faded out or wiped).
     became_empty = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, top_layer_keeper: TopLayerKeeper | None = None) -> None:
         super().__init__()
+        # Keeps the canvases above the taskbar, just under the buddy.
+        self.top_layer_keeper = top_layer_keeper
         self.planned_drawings: list[PlannedDrawing] = []
         self.canvas_windows_by_screen: dict[tuple[int, int, int, int], DrawingCanvasWindow] = {}
         self.fade_out_start_time: float | None = None
@@ -321,7 +324,10 @@ class DrawingBoard(QObject):
     def _canvas_for(self, screen_geometry: QRect) -> "DrawingCanvasWindow":
         screen_key = (screen_geometry.x(), screen_geometry.y(), screen_geometry.width(), screen_geometry.height())
         if screen_key not in self.canvas_windows_by_screen:
-            self.canvas_windows_by_screen[screen_key] = DrawingCanvasWindow(QRect(screen_geometry), self)
+            canvas_window = DrawingCanvasWindow(QRect(screen_geometry), self)
+            self.canvas_windows_by_screen[screen_key] = canvas_window
+            if self.top_layer_keeper is not None:
+                self.top_layer_keeper.keep_below_the_others(canvas_window)
         return self.canvas_windows_by_screen[screen_key]
 
     def _advance_frame(self) -> None:

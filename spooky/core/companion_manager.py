@@ -46,6 +46,7 @@ from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceSta
 from spooky.screen.screen_change_watcher import ScreenChangeWatcher
 from spooky.ui.drawing_board import DrawingBoard, PlannedDrawing, move_planned_drawing, plan_drawings
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
+from spooky.ui.window_layering import TopLayerKeeper
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, ElevenLabsTTSError, SpeechTiming
 from spooky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
@@ -85,8 +86,11 @@ class CompanionManager(QObject):
 
         self.buddy_overlay_window = BuddyOverlayWindow()
         self.buddy_overlay_window.navigation_finished.connect(self._schedule_transient_hide_if_needed)
+        # The taskbar keeps raising itself; this keeps the buddy and drawings above it.
+        self.top_layer_keeper = TopLayerKeeper()
+        self.top_layer_keeper.keep_on_top(self.buddy_overlay_window)
         # Claude's on-screen explanations: arrows, loops, notes drawn as it talks.
-        self.drawing_board = DrawingBoard()
+        self.drawing_board = DrawingBoard(self.top_layer_keeper)
         # Watches the window an answer is about: drawings follow scrolling, and
         # switching to another page stops an explanation that no longer fits.
         self.screen_change_watcher = ScreenChangeWatcher()
@@ -670,8 +674,8 @@ class CompanionManager(QObject):
         for planned_drawing in planned_drawings:
             move_planned_drawing(planned_drawing, content_offset.x(), content_offset.y())
         self.drawing_board.play(planned_drawings, speech_end_time)
-        # The canvases are also always on top; keep the buddy above them.
-        self.buddy_overlay_window.raise_()
+        # Raise right away (not at the next tick): canvases over the taskbar, buddy over the canvases.
+        self.top_layer_keeper.raise_visible_widgets()
 
     @staticmethod
     def _pick_target_screen_capture(screen_captures: list[ScreenCapture], screen_number: int | None) -> ScreenCapture:
