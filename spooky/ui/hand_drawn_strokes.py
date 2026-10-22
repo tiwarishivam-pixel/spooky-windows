@@ -1,7 +1,6 @@
 """
 Geometry that makes Spooky's drawings look drawn by hand rather than by a
-ruler: strokes wobble a little, loops overshoot where they close, box corners
-cross, and curves flow smoothly through the points Claude gave.
+ruler: strokes wobble a little, rings overshoot where they close, and curves flow smoothly through the points Claude gave.
 
 Everything here is plain math on (x, y) tuples in logical pixels, with no Qt,
 so it can be unit-tested. A "stroke" is a list of points drawn as one pen
@@ -24,9 +23,10 @@ POINT_SPACING_IN_PIXELS = 4.0
 WOBBLE_AMPLITUDE_IN_PIXELS = 1.3
 # A loop is drawn a bit past a full turn, the way a pen closes a circle.
 LOOP_OVERSHOOT_FRACTION = 0.08
-# Loops sit a little outside the thing they circle, so they don't cover it.
-LOOP_PADDING_IN_PIXELS = 6.0
-BOX_CORNER_OVERSHOOT_IN_PIXELS = 4.0
+# Rings sit a little outside the thing they circle, so they don't cover it,
+# but snugly, so they don't swallow the symbols next to it.
+LOOP_PADDING_IN_PIXELS = 4.0
+LOOP_SIZE_FACTOR = 1.15
 ARROWHEAD_LENGTH_IN_PIXELS = 16.0
 ARROWHEAD_SPREAD_DEGREES = 28.0
 
@@ -126,14 +126,14 @@ def hand_drawn_path(points: list[Point], is_curved: bool, random_generator: rand
 
 
 def hand_drawn_loop(box: tuple[float, float, float, float], random_generator: random.Random) -> Stroke:
-    """An ellipse around the box, a little loose, starting top-left and closing past its start."""
+    """A snug ring around the box, starting top-left and closing a little past its start."""
     left, top, right, bottom = box
     center_x, center_y = (left + right) / 2, (top + bottom) / 2
-    # An ellipse through the box corners is sqrt(2) times the half-sizes. A bit
-    # less plus the padding still keeps the corners inside, even after the pen
-    # drifts inward by up to 3%, without looping far out around the content.
-    radius_x = (right - left) / 2 * 1.35 + LOOP_PADDING_IN_PIXELS
-    radius_y = (bottom - top) / 2 * 1.35 + LOOP_PADDING_IN_PIXELS
+    # An ellipse through the box corners would be sqrt(2) times the half-sizes,
+    # far too loose around a word or a symbol. Text rarely fills a box's
+    # corners, so the ring clears the sides and lets the corners graze it.
+    radius_x = (right - left) / 2 * LOOP_SIZE_FACTOR + LOOP_PADDING_IN_PIXELS
+    radius_y = (bottom - top) / 2 * LOOP_SIZE_FACTOR + LOOP_PADDING_IN_PIXELS
     start_angle = math.radians(random_generator.uniform(200, 240))
     sweep_angle = math.tau * (1 + LOOP_OVERSHOOT_FRACTION)
     circumference = math.pi * (3 * (radius_x + radius_y) - math.sqrt((3 * radius_x + radius_y) * (radius_x + 3 * radius_y)))
@@ -151,17 +151,32 @@ def hand_drawn_loop(box: tuple[float, float, float, float], random_generator: ra
     return add_hand_wobble(loop_points, random_generator)
 
 
-def hand_drawn_box(box: tuple[float, float, float, float], random_generator: random.Random) -> list[Stroke]:
-    """Four separate sides whose ends run a little past each corner, as when boxing something in with a pen."""
+def rounded_box_outline(box: tuple[float, float, float, float], corner_radius: float) -> Stroke:
+    """
+    The outline of a rounded rectangle as one stroke, clockwise from the top-left,
+    for boxes and the dashed frames of regions. Kept exact (no wobble), like
+    HeyClicky's boxes; wobble would also make dashes look broken.
+    """
     left, top, right, bottom = box
-    overshoot = BOX_CORNER_OVERSHOOT_IN_PIXELS
-    sides = [
-        [(left - overshoot, top), (right + overshoot, top)],
-        [(right, top - overshoot), (right, bottom + overshoot)],
-        [(right + overshoot, bottom), (left - overshoot, bottom)],
-        [(left, bottom + overshoot), (left, top - overshoot)],
+    corner_radius = max(0.0, min(corner_radius, (right - left) / 2, (bottom - top) / 2))
+    corner_steps = 6
+    outline_points: list[Point] = []
+    # Corner centres in clockwise order, each with the angle its arc starts at.
+    corners = [
+        (right - corner_radius, top + corner_radius, -math.pi / 2),
+        (right - corner_radius, bottom - corner_radius, 0.0),
+        (left + corner_radius, bottom - corner_radius, math.pi / 2),
+        (left + corner_radius, top + corner_radius, math.pi),
     ]
-    return [add_hand_wobble(resample_polyline(side), random_generator) for side in sides]
+    outline_points.append((left + corner_radius, top))
+    for corner_center_x, corner_center_y, start_angle in corners:
+        for step_index in range(corner_steps + 1):
+            angle = start_angle + (math.pi / 2) * step_index / corner_steps
+            outline_points.append(
+                (corner_center_x + corner_radius * math.cos(angle), corner_center_y + corner_radius * math.sin(angle))
+            )
+    outline_points.append((left + corner_radius, top))
+    return resample_polyline(outline_points)
 
 
 def arrowhead_strokes(stroke: Stroke, head_length: float = ARROWHEAD_LENGTH_IN_PIXELS) -> list[Stroke]:

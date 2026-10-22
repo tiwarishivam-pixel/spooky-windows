@@ -103,8 +103,11 @@ class CompanionManager(QObject):
         # The taskbar keeps raising itself; this keeps the buddy and drawings above it.
         self.top_layer_keeper = TopLayerKeeper()
         self.top_layer_keeper.keep_on_top(self.buddy_overlay_window)
-        # Claude's on-screen explanations: arrows, loops, notes drawn as it talks.
-        self.drawing_board = DrawingBoard(self.top_layer_keeper)
+        # Claude's on-screen explanations: lines, rings, regions and labels drawn as it talks.
+        # They stay while Spooky is talking and clear once it stops, like HeyClicky.
+        self.drawing_board = DrawingBoard(
+            self.top_layer_keeper, is_speech_playing=lambda: self.elevenlabs_tts_client.is_playing
+        )
         # The buddy holds the pen: it moves with each stroke as it is drawn.
         self.buddy_overlay_window.set_pen_position_provider(self.drawing_board.pen_position)
         # Watches the window an answer is about: drawings follow scrolling, and
@@ -507,7 +510,7 @@ class CompanionManager(QObject):
 
         The reply is spoken while Claude is still writing it: each finished
         piece (see ai/speech_segmenter.py) goes straight to the voice, and its
-        visuals and captions start the moment its audio does.
+        drawings start the moment its audio does.
         """
         streaming_speech: StreamingSpeech | None = None
         try:
@@ -551,20 +554,13 @@ class CompanionManager(QObject):
                     self.main_thread_invoker.run_later(
                         lambda: self._set_voice_state_if_current(cancellation_event, CompanionVoiceState.RESPONDING)
                     )
-                    if self.app_configuration.show_captions and piece_spoken_text:
-                        caption_screen_capture = resolve_screen_capture(None)
-                        self.main_thread_invoker.run_later(
-                            lambda: self._show_captions(cancellation_event, piece_spoken_text, speech_timing, caption_screen_capture)
-                        )
                     if piece_drawing_commands:
                         planned_drawings = drawing_plan_session.plan_piece(
                             piece_drawing_commands,
                             speech_timing.playback_start_time,
                             speech_timing.seconds_into_speech_for_character,
                         )
-                        self.main_thread_invoker.run_later(
-                            lambda: self._show_drawings(cancellation_event, planned_drawings, speech_timing.playback_end_time)
-                        )
+                        self.main_thread_invoker.run_later(lambda: self._show_drawings(cancellation_event, planned_drawings))
 
                 if piece_spoken_text.strip() or piece_drawing_commands:
                     # A piece with only visuals is queued as a silent piece, so it is drawn
@@ -697,35 +693,14 @@ class CompanionManager(QObject):
             self.screen_change_watcher.stop_watching()
             self.is_current_answer_about_screen = False
 
-    def _show_captions(
-        self,
-        cancellation_event: threading.Event,
-        spoken_text: str,
-        speech_timing: SpeechTiming,
-        caption_screen_capture: ScreenCapture,
-    ) -> None:
-        if cancellation_event.is_set():
-            return
-        self.drawing_board.show_captions(
-            spoken_text,
-            speech_timing.playback_start_time,
-            speech_timing.duration_seconds,
-            speech_timing.character_start_seconds,
-            caption_screen_capture.screen_geometry,
-            caption_screen_capture.available_geometry or caption_screen_capture.screen_geometry,
-        )
-        self.top_layer_keeper.raise_visible_widgets()
-
-    def _show_drawings(
-        self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing], speech_end_time: float
-    ) -> None:
+    def _show_drawings(self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing]) -> None:
         if cancellation_event.is_set() or self.screen_change_watcher.has_page_changed:
             return
         # The drawings were placed on the screenshot; if the page scrolled since, move them with it.
         content_offset = self.screen_change_watcher.total_content_offset
         for planned_drawing in planned_drawings:
             move_planned_drawing(planned_drawing, content_offset.x(), content_offset.y())
-        self.drawing_board.play(planned_drawings, speech_end_time)
+        self.drawing_board.play(planned_drawings)
         # Raise right away (not at the next tick): canvases over the taskbar, buddy over the canvases.
         self.top_layer_keeper.raise_visible_widgets()
 

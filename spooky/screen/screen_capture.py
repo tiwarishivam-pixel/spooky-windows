@@ -32,9 +32,6 @@ class ScreenCapture:
     full_resolution_image: QImage
     # Physical pixels per logical pixel on this screen (1.5 at 150% scaling).
     device_pixel_ratio: float
-    # The screen minus the taskbar (logical), where boards and captions may go.
-    # None in tests; then the whole screen is used.
-    available_geometry: QRect | None = None
 
     def logical_to_physical(self, logical_point: QPointF) -> tuple[float, float]:
         """
@@ -116,7 +113,6 @@ def capture_all_screens_as_jpeg() -> list[ScreenCapture]:
                 # Measured from the capture itself rather than screen.devicePixelRatio(),
                 # so the crop math always matches the pixels we actually have.
                 device_pixel_ratio=full_resolution_image.width() / screen_geometry.width(),
-                available_geometry=QRect(screen.availableGeometry()),
             )
         )
 

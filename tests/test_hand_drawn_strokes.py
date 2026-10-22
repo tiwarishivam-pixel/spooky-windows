@@ -4,10 +4,10 @@ import random
 from spooky.ui.hand_drawn_strokes import (
     arrowhead_strokes,
     distance_between,
-    hand_drawn_box,
     hand_drawn_loop,
     hand_drawn_path,
     resample_polyline,
+    rounded_box_outline,
     smooth_curve_through,
     stroke_length,
 )
@@ -36,18 +36,15 @@ def test_wobble_stays_close_to_the_ideal_path_and_repeats_for_the_same_seed():
     assert any(abs(point_y) > 0.2 for _, point_y in first_drawing)
 
 
-def test_loop_surrounds_its_box_and_overlaps_where_it_closes():
+def test_loop_rings_its_box_snugly_and_overlaps_where_it_closes():
     loop = hand_drawn_loop((100, 100, 200, 160), random.Random(1))
     for loop_point_x, loop_point_y in loop:
-        is_inside_box = 100 < loop_point_x < 200 and 100 < loop_point_y < 160
-        assert not is_inside_box
-    ellipse_circumference_estimate = math.pi * (100 + 60) / 2 * 1.18
+        # Clear of the box's sides (outside the ellipse that fits inside it)...
+        assert ((loop_point_x - 150) / 50) ** 2 + ((loop_point_y - 130) / 30) ** 2 > 1
+        # ...but not looping far out around the neighbours.
+        assert 70 < loop_point_x < 230 and 80 < loop_point_y < 180
+    ellipse_circumference_estimate = math.pi * (100 + 60) / 2 * 1.15
     assert stroke_length(loop) > ellipse_circumference_estimate
-
-
-def test_box_corners_cross_like_a_pen_drawn_box():
-    top_side, right_side, bottom_side, left_side = hand_drawn_box((0, 0, 100, 50), random.Random(3))
-    assert top_side[0][0] < 0 and top_side[-1][0] > 100
 
 
 def test_arrowhead_points_back_along_the_stroke():
@@ -57,6 +54,13 @@ def test_arrowhead_points_back_along_the_stroke():
         assert barb[-1][0] < 100
     assert left_barb[-1][1] * right_barb[-1][1] < 0
 
+
+def test_rounded_outline_goes_all_the_way_round_inside_the_box():
+    outline = rounded_box_outline((0, 0, 200, 100), corner_radius=8)
+    assert outline[0] == outline[-1] == (8, 0)
+    assert all(0 - 1e-9 <= x <= 200 + 1e-9 and 0 - 1e-9 <= y <= 100 + 1e-9 for x, y in outline)
+    # Close to the rectangle's perimeter, a little less for the rounded corners.
+    assert 2 * (200 + 100) - 4 * 8 * (2 - math.pi / 2) - 1 < stroke_length(outline) < 2 * (200 + 100)
 
 def test_speech_timing_uses_character_timings_or_estimates():
     timed = SpeechTiming(playback_start_time=10.0, duration_seconds=2.0, text_length=4, character_start_seconds=(0.0, 0.3, 0.9, 1.5))
