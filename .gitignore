@@ -7,3 +7,6 @@ worker/node_modules/
 worker/.dev.vars
 worker/.wrangler/
 scratch_*
+
+# Offline "hey spooky" model: bundled here by an installer build, never committed
+models/

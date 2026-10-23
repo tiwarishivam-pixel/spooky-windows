@@ -2,10 +2,10 @@ import numpy
 import pytest
 
 from spooky.core.companion_manager import _is_only_filler_words
-from spooky.voice.hands_free_listener import PRE_ROLL_CHUNK_COUNT, HandsFreeListener
+from spooky.voice.hands_free_listener import CHUNKS_BEFORE_WAKE_WORD_TO_SEND, HandsFreeListener, ListeningStage
 from spooky.voice.playback_reference import REFERENCE_SAMPLE_RATE, PlaybackReference, resample_to_reference_rate
 from spooky.voice.push_to_talk_shortcut_monitor import TripleTapDetector
-from spooky.voice.speech_turn_detector import SpeechTurnDetector, TurnEvent
+from spooky.voice.speech_turn_detector import MAXIMUM_SPOKEN_TO_TURN_SECONDS, SpeechTurnDetector, TurnEvent
 
 CHUNK_SAMPLES = 800  # 50 ms at 16 kHz
 
@@ -110,38 +110,100 @@ def test_while_spooky_talks_only_sound_that_survives_echo_cancelling_counts():
 # MARK: Hands-free listener
 
 
-def test_listener_hands_over_the_pre_roll_and_the_turn_in_order():
-    started, ended, received = [], [], []
-    listener = HandsFreeListener(on_speech_started=lambda: started.append(True), on_turn_ended=lambda: ended.append(True), turn_end_silence_seconds=0.5)
-    quiet_chunks = silent_chunks(2.0)
-    spoken_chunks = voice_like_chunks(1.0)
-    for chunk in quiet_chunks:
-        listener.process_chunk(chunk, False, chunk_level(chunk))
-    for chunk_index, chunk in enumerate(spoken_chunks):
-        listener.process_chunk(chunk, False, chunk_level(chunk))
-        if started and not received:
+class FakeWakeWordSpotter:
+    """Hears "hey spooky" in the Nth chunk it is given after a reset (never, if None)."""
+
+    def __init__(self, hears_at_chunk_number: int | None, is_ready: bool = True) -> None:
+        self.hears_at_chunk_number = hears_at_chunk_number
+        self.is_ready = is_ready
+        self.chunks_since_reset = 0
+
+    def reset(self, speech_level_hint: float = 0.0) -> None:
+        self.chunks_since_reset = 0
+
+    def accept_chunk(self, pcm16_audio_bytes: bytes) -> bool:
+        self.chunks_since_reset += 1
+        return self.chunks_since_reset == self.hears_at_chunk_number
+
+
+def make_listener(wake_word_spotter):
+    events = {"wake_word_heard": 0, "turn_ended": 0}
+    listener = HandsFreeListener(
+        wake_word_spotter=wake_word_spotter,
+        on_wake_word_heard=lambda: events.__setitem__("wake_word_heard", events["wake_word_heard"] + 1),
+        on_turn_ended=lambda: events.__setitem__("turn_ended", events["turn_ended"] + 1),
+        turn_end_silence_seconds=0.7,
+    )
+    return listener, events
+
+
+def feed(listener, chunks, is_spooky_audible=False):
+    for chunk in chunks:
+        listener.process_chunk(chunk, is_spooky_audible, chunk_level(chunk))
+
+
+def test_talk_without_the_wake_phrase_is_never_sent():
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=None))
+    received = []
+    feed(listener, silent_chunks(1.0) + voice_like_chunks(3.0))
+    assert listener.stage == ListeningStage.CHECKING
+    listener.attach_turn_audio_sink(received.append)
+    feed(listener, silent_chunks(1.0))
+    assert events == {"wake_word_heard": 0, "turn_ended": 0}
+    assert received == [] and listener.stage == ListeningStage.WAITING
+
+
+def test_the_wake_phrase_starts_a_turn_with_the_audio_in_order():
+    # Speech is detected after a few chunks; the spotter is then fed the 1.5 s pre-roll plus
+    # what follows, and hears the phrase in its 60th chunk, so more than 2.5 s has been kept.
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=60))
+    received = []
+    all_chunks = silent_chunks(2.0) + voice_like_chunks(3.0)
+    wake_chunk_index = None
+    for chunk_index, chunk in enumerate(all_chunks):
+        feed(listener, [chunk])
+        if events["wake_word_heard"] and wake_chunk_index is None:
+            wake_chunk_index = chunk_index
             listener.attach_turn_audio_sink(received.append)
-            chunks_at_attach = chunk_index + 1
-    assert started
-    # The last 1.5 s before speech was detected, then everything since, in order.
-    expected = (quiet_chunks + spoken_chunks)[len(quiet_chunks) + chunks_at_attach - PRE_ROLL_CHUNK_COUNT :]
+    assert events["wake_word_heard"] == 1
+    # The 2.5 s up to the wake phrase, then every chunk after it, in order.
+    expected = all_chunks[wake_chunk_index + 1 - CHUNKS_BEFORE_WAKE_WORD_TO_SEND :]
     assert received == expected
-    for chunk in silent_chunks(1.0):
-        listener.process_chunk(chunk, False, chunk_level(chunk))
-    assert ended
+    feed(listener, silent_chunks(1.0))
+    assert events["turn_ended"] == 1 and listener.stage == ListeningStage.WAITING
+
+
+def test_no_turn_while_the_wake_word_model_is_not_ready():
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=1, is_ready=False))
+    feed(listener, voice_like_chunks(2.0))
+    assert events["wake_word_heard"] == 0 and listener.stage == ListeningStage.WAITING
 
 
 def test_ending_the_turn_stops_sending_audio():
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=10))
     received = []
-    listener = HandsFreeListener(on_speech_started=lambda: None, on_turn_ended=lambda: None)
-    for chunk in voice_like_chunks(0.5):
-        listener.process_chunk(chunk, False, chunk_level(chunk))
+    feed(listener, voice_like_chunks(1.0))
     listener.attach_turn_audio_sink(received.append)
     count_before = len(received)
+    assert count_before > 0
     listener.end_turn()
-    for chunk in voice_like_chunks(0.2):
-        listener.process_chunk(chunk, False, chunk_level(chunk))
+    feed(listener, voice_like_chunks(0.2))
     assert len(received) == count_before
+
+
+def test_quieter_voices_do_not_keep_a_turn_going():
+    detector = SpeechTurnDetector(turn_end_silence_seconds=0.7)
+    detector.start_turn_at_level(0.05)
+    # Someone 20 dB further away keeps talking: for this turn that's silence.
+    events = [detector.process_chunk(chunk) for chunk in voice_like_chunks(2.0, level=0.005)]
+    assert events.index(TurnEvent.TURN_ENDED) * 0.05 == pytest.approx(0.65, abs=0.051)
+
+
+def test_the_wake_speaker_keeps_the_turn_going_but_not_forever():
+    detector = SpeechTurnDetector(turn_end_silence_seconds=0.7)
+    detector.start_turn_at_level(0.05)
+    events = [detector.process_chunk(chunk) for chunk in voice_like_chunks(MAXIMUM_SPOKEN_TO_TURN_SECONDS + 2, level=0.04)]
+    assert events.index(TurnEvent.TURN_ENDED) * 0.05 == pytest.approx(MAXIMUM_SPOKEN_TO_TURN_SECONDS - 0.05, abs=0.051)
 
 
 # MARK: Triple tap, filler words
