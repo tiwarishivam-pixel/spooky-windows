@@ -115,7 +115,7 @@ spooky-windows/
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
 ├── website/                        hellospooky landing page with the Download for Windows button (static, see its README)
 ├── tests/                          pytest
-├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md, THIRD_PARTY_NOTICES.md
+├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md, HEYCLICKY_FEATURE_MATCH.md (gap list + build order), THIRD_PARTY_NOTICES.md
 ├── models/                         (not committed) an installer can bundle the offline "hey spooky" model here
 ├── .env.example                    Every setting, documented
 └── run_spooky.bat                  Double-click launcher
