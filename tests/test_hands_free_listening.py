@@ -78,6 +78,13 @@ def test_voice_starts_a_turn_quickly_and_silence_ends_it():
     assert ended == TurnEvent.TURN_ENDED and 2.5 + 0.75 <= end_time <= 2.5 + 0.9
 
 
+def test_a_very_quiet_microphone_is_still_heard():
+    # Like an Intel Smart Sound array at a low input volume: silence gated to zero, speech around 0.0012.
+    detector = SpeechTurnDetector()
+    gated_silence = [bytes(CHUNK_SAMPLES * 2)] * 40
+    events = [detector.process_chunk(chunk) for chunk in gated_silence + voice_like_chunks(1.0, level=0.0012)]
+    assert TurnEvent.SPEECH_STARTED in events
+
 def test_a_loud_hum_is_not_a_voice():
     detector = SpeechTurnDetector()
     sample_times = numpy.arange(3 * REFERENCE_SAMPLE_RATE) / REFERENCE_SAMPLE_RATE

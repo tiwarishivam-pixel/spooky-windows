@@ -26,11 +26,14 @@ import numpy
 
 SAMPLE_RATE = 16_000
 INITIAL_NOISE_FLOOR_LEVEL = 0.002
-SMALLEST_NOISE_FLOOR_LEVEL = 0.0005
-# RMS levels on a -1..1 scale. Quiet speech into a laptop mic is around 0.01 to 0.05.
-MINIMUM_SPEECH_LEVEL = 0.006
+SMALLEST_NOISE_FLOOR_LEVEL = 0.0002
+# RMS levels on a -1..1 scale. Speech mostly has to stand out from the room's
+# background (SPEECH_ABOVE_NOISE_RATIO); this floor only rules out near-silence.
+# It is low on purpose: some laptop microphone arrays (Intel Smart Sound, at a
+# low input volume) deliver speech at only about 0.001, with silence gated to 0.
+MINIMUM_SPEECH_LEVEL = 0.0008
 SPEECH_ABOVE_NOISE_RATIO = 3.0  # about 10 dB over the background
-MINIMUM_SPEECH_LEVEL_WHILE_SPOOKY_TALKS = 0.0056  # -45 dBFS
+MINIMUM_SPEECH_LEVEL_WHILE_SPOOKY_TALKS = 0.002  # -54 dBFS
 # Chunks that lost less than this to echo cancelling are the user's voice, not Spooky's echo.
 MOST_LOST_BY_THE_USERS_VOICE_DB = 8.0
 MINIMUM_VOICE_BAND_FRACTION = 0.5
