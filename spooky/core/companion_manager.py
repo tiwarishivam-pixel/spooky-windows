@@ -83,6 +83,9 @@ ECHO_TAIL_SECONDS = 0.35
 # A hands-free turn ends after this much silence. AssemblyAI's own end-of-turn
 # detection fired at the pause in "hey spooky, where is...", losing the question.
 HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
+# While hands-free is on, the log says this often how loud the microphone is
+# against what counts as speech, so "it doesn't hear me" can be diagnosed.
+HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # A hands-free "turn" that is only these sounds (a cough heard as "um") is ignored.
 FILLER_WORDS = {"um", "umm", "uh", "uhh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm"}
 
@@ -172,6 +175,11 @@ class CompanionManager(QObject):
         )
         self.voice_status_pill = VoiceStatusPill()
         self.top_layer_keeper.keep_on_top(self.voice_status_pill)
+        self.hearing_report_timer = QTimer(self)
+        self.hearing_report_timer.setInterval(HANDS_FREE_HEARING_REPORT_MILLISECONDS)
+        self.hearing_report_timer.timeout.connect(self._log_what_hands_free_hears)
+        # Counted on the audio thread, read and reset by the report.
+        self.microphone_chunks_since_report = 0
         # Read on the audio thread; only ever switched on the main thread.
         self.is_hands_free_enabled = False
         self.is_push_to_talk_held = False
@@ -404,6 +412,8 @@ class CompanionManager(QObject):
             if not self._update_microphone():
                 return
             self.voice_status_pill.show_hands_free_on(self.voice_state)
+            self.microphone_chunks_since_report = 0
+            self.hearing_report_timer.start()
             logger.info(
                 "Hands-free mode on (%s)",
                 "you can talk over Spooky"
@@ -417,6 +427,7 @@ class CompanionManager(QObject):
                     self._set_voice_state(CompanionVoiceState.IDLE)
             self._update_microphone()
             self.voice_status_pill.show_hands_free_off()
+            self.hearing_report_timer.stop()
             logger.info("Hands-free mode off")
         self.hands_free_mode_changed.emit(self.is_hands_free_enabled)
 
@@ -435,13 +446,29 @@ class CompanionManager(QObject):
             if self.is_hands_free_enabled:
                 self.is_hands_free_enabled = False
                 self.voice_status_pill.show_hands_free_off()
+                self.hearing_report_timer.stop()
                 self.hands_free_mode_changed.emit(False)
             return False
+
+    def _log_what_hands_free_hears(self) -> None:
+        chunk_count, self.microphone_chunks_since_report = self.microphone_chunks_since_report, 0
+        if chunk_count == 0:
+            logger.warning("Hands-free: the microphone sent no audio in the last %d s", HANDS_FREE_HEARING_REPORT_MILLISECONDS // 1000)
+            return
+        loudest_level, speech_threshold, background_level = self.hands_free_listener.take_hearing_report()
+        logger.info(
+            "Hands-free hearing: loudest sound %.4f, speech needs %.4f (room background %.4f), %d chunks",
+            loudest_level,
+            speech_threshold,
+            background_level,
+            chunk_count,
+        )
 
     def _handle_microphone_chunk(
         self, pcm16_audio_bytes: bytes, capture_start_time: float, level_before_echo_cancelling: float
     ) -> None:
         # Runs on the audio thread. Each attribute is read once, which keeps this race-free enough.
+        self.microphone_chunks_since_report += 1
         if self.is_push_to_talk_held:
             transcription_session = self.active_transcription_session
             if transcription_session is not None:
@@ -469,6 +496,8 @@ class CompanionManager(QObject):
             logger.info("Hands-free: you kept talking, so the last question continues")
         elif self.current_response_cancellation_event is not None or self.elevenlabs_tts_client.is_playing:
             logger.info("Barge-in: you talked over Spooky, so it stopped")
+        else:
+            logger.info("Hands-free: heard you start talking")
         self.unanswered_hands_free_transcript = None
         self._prepare_for_new_question()
 

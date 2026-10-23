@@ -75,6 +75,15 @@ class SpeechTurnDetector:
         self.is_in_speech = False
         self.silence_seconds_in_turn = 0.0
         self.turn_seconds = 0.0
+        # For the log: the loudest chunk since the last report.
+        self.loudest_level_since_report = 0.0
+
+    def take_hearing_report(self) -> tuple[float, float, float]:
+        """(loudest level heard since the last report, level speech needs, room background), all RMS -1..1."""
+        speech_threshold = max(MINIMUM_SPEECH_LEVEL, self.noise_floor_level * SPEECH_ABOVE_NOISE_RATIO)
+        report = (self.loudest_level_since_report, speech_threshold, self.noise_floor_level)
+        self.loudest_level_since_report = 0.0
+        return report
 
     def process_chunk(
         self, pcm16_audio_bytes: bytes, is_spooky_audible: bool = False, level_before_echo_cancelling: float | None = None
@@ -88,6 +97,7 @@ class SpeechTurnDetector:
             return None
         chunk_seconds = len(samples) / SAMPLE_RATE
         level = float(numpy.sqrt(numpy.mean(samples * samples)))
+        self.loudest_level_since_report = max(self.loudest_level_since_report, level)
         if is_spooky_audible and not self.is_in_speech:
             sounds_like_voice = self._sounds_like_voice_over_spooky(samples, level, level_before_echo_cancelling)
         else:

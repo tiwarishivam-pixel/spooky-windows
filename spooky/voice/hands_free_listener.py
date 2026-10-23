@@ -79,6 +79,11 @@ class HandsFreeListener:
             self.buffered_turn_chunks = []
             self.turn_audio_sink = turn_audio_sink
 
+    def take_hearing_report(self) -> tuple[float, float, float]:
+        """See SpeechTurnDetector.take_hearing_report; safe from any thread."""
+        with self.state_lock:
+            return self.turn_detector.take_hearing_report()
+
     def end_turn(self) -> None:
         """The turn is over (the transcriber decided, or it was cancelled): listen for the next one."""
         with self.state_lock:
