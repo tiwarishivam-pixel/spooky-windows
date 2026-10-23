@@ -17,8 +17,10 @@ export const RATE_LIMITS = {
   signInCodeRequestsPerEmail: { name: "sign-in-code-email", limit: 5, windowSeconds: 3600 },
   signInCodeRequestsPerIp: { name: "sign-in-code-ip", limit: 20, windowSeconds: 3600 },
   signInAttemptsPerIp: { name: "sign-in-attempt-ip", limit: 30, windowSeconds: 3600 },
-  // A person asks a question every few seconds at most, even in hands-free mode.
-  questionsPerUser: { name: "question", limit: 20, windowSeconds: 300 },
+  // A person asks a question every several seconds at most, even in hands-free mode.
+  // The daily cap is the fair-use limit behind Pro's "unlimited".
+  questionsPerUser: { name: "question", limit: 40, windowSeconds: 300 },
+  questionsPerUserPerDay: { name: "question-day", limit: 600, windowSeconds: 86_400 },
   helperRequestsPerUser: { name: "helper", limit: 40, windowSeconds: 300 },
   // One answer is spoken in several pieces, so speech needs a much higher limit.
   speechRequestsPerUser: { name: "speech", limit: 300, windowSeconds: 300 },

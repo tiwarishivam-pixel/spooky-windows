@@ -4,3 +4,22 @@ compatibility_date = "2024-01-01"
 
 [vars]
 ELEVENLABS_VOICE_ID = "kPzsL2i3teMYv0FxEYQ6"
+# The $20 a month price of the Spooky Pro product (Stripe Dashboard > Product catalog).
+# Test mode and live mode have different price IDs.
+STRIPE_PRO_PRICE_ID = ""
+# The sign-in email's From address, on a domain verified with Resend.
+SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
+
+# Accounts, credits and rate limits. Create it once with
+#   npx wrangler d1 create spooky-accounts
+# and paste the database_id it prints here. Local `wrangler dev` runs use a
+# local copy, so the placeholder ID works for them.
+[[d1_databases]]
+binding = "DB"
+database_name = "spooky-accounts"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Daily cleanup of old rate limit windows and expired sign-in codes.
+[triggers]
+crons = ["17 4 * * *"]
