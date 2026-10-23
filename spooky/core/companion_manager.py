@@ -186,6 +186,11 @@ class CompanionManager(QObject):
         self.hearing_report_timer.timeout.connect(self._log_what_hands_free_hears)
         # Counted on the audio thread, read and reset by the report.
         self.microphone_chunks_since_report = 0
+        # Loudest raw microphone level (before echo cancelling), also from the audio thread:
+        # since the last hearing report, and during the current push-to-talk. Compared in
+        # the log, they show whether a voice that push-to-talk hears reaches hands-free too.
+        self.loudest_raw_level_since_report = 0.0
+        self.loudest_push_to_talk_level = 0.0
         # Read on the audio thread; only ever switched on the main thread.
         self.is_hands_free_enabled = False
         self.is_push_to_talk_held = False
@@ -488,10 +493,12 @@ class CompanionManager(QObject):
         if chunk_count == 0:
             logger.warning("Hands-free: the microphone sent no audio in the last %d s", HANDS_FREE_HEARING_REPORT_MILLISECONDS // 1000)
             return
+        loudest_raw_level, self.loudest_raw_level_since_report = self.loudest_raw_level_since_report, 0.0
         loudest_level, speech_threshold, background_level = self.hands_free_listener.take_hearing_report()
         logger.info(
-            "Hands-free hearing: loudest sound %.4f, speech needs %.4f (room background %.4f), %d chunks",
+            "Hands-free hearing: loudest sound %.4f (raw microphone %.4f), speech needs %.4f (room background %.4f), %d chunks",
             loudest_level,
+            loudest_raw_level,
             speech_threshold,
             background_level,
             chunk_count,
@@ -502,7 +509,9 @@ class CompanionManager(QObject):
     ) -> None:
         # Runs on the audio thread. Each attribute is read once, which keeps this race-free enough.
         self.microphone_chunks_since_report += 1
+        self.loudest_raw_level_since_report = max(self.loudest_raw_level_since_report, level_before_echo_cancelling)
         if self.is_push_to_talk_held:
+            self.loudest_push_to_talk_level = max(self.loudest_push_to_talk_level, level_before_echo_cancelling)
             transcription_session = self.active_transcription_session
             if transcription_session is not None:
                 transcription_session.append_audio_chunk(pcm16_audio_bytes)
@@ -586,6 +595,7 @@ class CompanionManager(QObject):
 
         transcription_session = self._create_transcription_session()
         self.active_transcription_session = transcription_session
+        self.loudest_push_to_talk_level = 0.0
         self.is_push_to_talk_held = True
         transcription_session.start()
 
@@ -637,6 +647,7 @@ class CompanionManager(QObject):
         if not self.is_push_to_talk_held or self.active_transcription_session is None:
             return
         self.is_push_to_talk_held = False
+        logger.info("Push-to-talk: loudest sound %.4f (raw microphone)", self.loudest_push_to_talk_level)
         # With hands-free on, the microphone stays open; the listener starts fresh after this question.
         self.hands_free_listener.end_turn()
         self._update_microphone()
