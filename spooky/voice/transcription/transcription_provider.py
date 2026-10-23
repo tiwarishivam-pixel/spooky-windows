@@ -31,6 +31,10 @@ class StreamingTranscriptionSession(Protocol):
 class TranscriptionProvider(Protocol):
     display_name: str
 
+    def prepare_next_session_in_background(self) -> None:
+        """Gets ready ahead of time (a token, a connection) so the next session starts sooner."""
+        ...
+
     def create_session(
         self,
         keyterms: list[str],

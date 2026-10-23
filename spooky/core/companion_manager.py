@@ -6,6 +6,11 @@ Owns the whole push-to-talk pipeline:
   hotkey up   -> final transcript -> screenshots of every monitor -> Claude
               -> speak the reply with ElevenLabs -> fly to [POINT:x,y] if given
 
+and hands-free mode (HeyClicky's always-on mode, ctrl tapped three times):
+  the echo-cancelled microphone stays open; when the user starts talking a
+  turn begins (interrupting Spooky if it is talking), and when they finish
+  the same pipeline runs. A short spoken acknowledgement fills the wait.
+
 and the first-run onboarding:
   Start -> music -> "hey! i'm spooky" -> intro video -> at 40 s Spooky points
   at something on screen -> video ends -> "press ctrl + alt and introduce yourself"
@@ -16,6 +21,7 @@ are marshalled back here with MainThreadInvoker before touching any UI.
 """
 
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 
@@ -48,10 +54,15 @@ from spooky.screen.screen_change_watcher import ScreenChangeWatcher
 from spooky.ui.drawing_board import DrawingBoard
 from spooky.ui.drawing_planner import DrawingPlanSession, PlannedDrawing, move_planned_drawing
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
+from spooky.ui.voice_status_pill import VoiceStatusPill
 from spooky.ui.window_layering import TopLayerKeeper
+from spooky.voice.echo_canceller import EchoCanceller
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, SpeechTiming, StreamingSpeech
-from spooky.voice.microphone_capture import MicrophoneCapture, MicrophoneUnavailableError
+from spooky.voice.hands_free_listener import HandsFreeListener
+from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE, MicrophoneCapture, MicrophoneUnavailableError
+from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
+from spooky.voice.spoken_acknowledgements import SpokenAcknowledgements
 from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
 from spooky.voice.transcription.transcription_provider import (
     StreamingTranscriptionSession,
@@ -65,6 +76,15 @@ ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the spooky l
 # Said when the user moves to another page while Spooky explains the old one.
 SCREEN_CHANGED_UTTERANCE = "looks like the screen changed, so i stopped. ask me again about what's there now."
 SCREEN_CHANGED_BUBBLE_TEXT = "screen changed, ask me again"
+# If the answer hasn't started this long after the question, Spooky says "okay, one sec" first.
+ACKNOWLEDGEMENT_DELAY_SECONDS = 0.9
+# Spooky's voice keeps echoing round the room briefly after playback stops.
+ECHO_TAIL_SECONDS = 0.35
+# A hands-free turn ends after this much silence. AssemblyAI's own end-of-turn
+# detection fired at the pause in "hey spooky, where is...", losing the question.
+HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
+# A hands-free "turn" that is only these sounds (a cough heard as "um") is ignored.
+FILLER_WORDS = {"um", "umm", "uh", "uhh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm"}
 
 
 
@@ -87,6 +107,7 @@ class CompanionManager(QObject):
     user_facing_error = Signal(str)
     # Asks the panel to close (pressing the hotkey, starting onboarding).
     panel_dismiss_requested = Signal()
+    hands_free_mode_changed = Signal(bool)
 
     def __init__(self, app_configuration: AppConfiguration, user_preferences: UserPreferences) -> None:
         super().__init__()
@@ -122,20 +143,43 @@ class CompanionManager(QObject):
         self.claude_vision_client = ClaudeVisionClient(
             app_configuration, model=user_preferences.selected_claude_model
         )
-        self.elevenlabs_tts_client = ElevenLabsTTSClient(app_configuration)
+        # Everything Spooky plays, so the echo canceller can take it back out of the microphone.
+        self.playback_reference = PlaybackReference()
+        self.elevenlabs_tts_client = ElevenLabsTTSClient(app_configuration, self.playback_reference)
+        self.spoken_acknowledgements = SpokenAcknowledgements(self.elevenlabs_tts_client)
         self.transcription_provider = create_transcription_provider(app_configuration)
         logger.info("Speech to text: %s", self.transcription_provider.display_name)
 
+        self.echo_canceller = EchoCanceller(self.playback_reference)
         self.microphone_capture = MicrophoneCapture(
-            on_audio_chunk=self._forward_audio_chunk_to_transcription,
+            on_audio_chunk=self._handle_microphone_chunk,
             on_audio_power_level=self._forward_audio_power_level,
+            echo_canceller=self.echo_canceller,
         )
         self.push_to_talk_shortcut_monitor = PushToTalkShortcutMonitor(
             app_configuration.push_to_talk_modifier_keys,
             on_shortcut_transition=lambda transition: self.main_thread_invoker.run_later(
                 lambda: self._handle_shortcut_transition(transition)
             ),
+            on_triple_control_tap=lambda: self.main_thread_invoker.run_later(self.toggle_hands_free_mode),
         )
+
+        # Hands-free mode: always listening, no key to hold.
+        self.hands_free_listener = HandsFreeListener(
+            on_speech_started=lambda: self.main_thread_invoker.run_later(self._begin_hands_free_turn),
+            on_turn_ended=lambda: self.main_thread_invoker.run_later(self._end_hands_free_turn),
+            turn_end_silence_seconds=HANDS_FREE_TURN_END_SILENCE_SECONDS,
+        )
+        self.voice_status_pill = VoiceStatusPill()
+        self.top_layer_keeper.keep_on_top(self.voice_status_pill)
+        # Read on the audio thread; only ever switched on the main thread.
+        self.is_hands_free_enabled = False
+        self.is_push_to_talk_held = False
+        self.is_active_session_hands_free = False
+        # The last hands-free question, while Spooky hasn't started answering it.
+        # If the user goes on talking, it was only a pause: the two are joined.
+        self.unanswered_hands_free_transcript: str | None = None
+        self.hands_free_transcript_to_continue: str | None = None
 
         self.active_transcription_session: StreamingTranscriptionSession | None = None
         # Set when the user speaks again, so the previous reply stops wherever it is.
@@ -160,12 +204,16 @@ class CompanionManager(QObject):
         self.analytics.track_app_opened()
         self.push_to_talk_shortcut_monitor.start()
         self.claude_vision_client.warm_up_connection_in_background()
+        self.transcription_provider.prepare_next_session_in_background()
+        if self.app_configuration.speak_acknowledgements:
+            self.spoken_acknowledgements.prepare_in_background()
         # Returning users get the cursor straight away; first-time users meet it via Start.
         if self.has_completed_onboarding and has_microphone_permission() and self.is_spooky_cursor_enabled:
             self.buddy_overlay_window.show_buddy(play_welcome_message=False)
 
     def stop(self) -> None:
         self.push_to_talk_shortcut_monitor.stop()
+        self.is_hands_free_enabled = False
         self._cancel_current_dictation()
         self._cancel_current_response()
         self._tear_down_onboarding_video()
@@ -338,7 +386,111 @@ class CompanionManager(QObject):
             return
         self.voice_state = voice_state
         self.buddy_overlay_window.set_voice_state(voice_state)
+        if self.is_hands_free_enabled:
+            self.voice_status_pill.set_voice_state(voice_state)
         self.voice_state_changed.emit(voice_state)
+
+    # MARK: - Hands-free mode
+
+    def toggle_hands_free_mode(self) -> None:
+        self.set_hands_free_enabled(not self.is_hands_free_enabled)
+
+    def set_hands_free_enabled(self, enabled: bool) -> None:
+        if enabled == self.is_hands_free_enabled:
+            return
+        self.is_hands_free_enabled = enabled
+        self.hands_free_listener.end_turn()
+        if enabled:
+            if not self._update_microphone():
+                return
+            self.voice_status_pill.show_hands_free_on(self.voice_state)
+            logger.info(
+                "Hands-free mode on (%s)",
+                "you can talk over Spooky"
+                if self.echo_canceller.is_available
+                else "no echo cancellation: Spooky stops listening while it talks",
+            )
+        else:
+            if self.active_transcription_session is not None and self.is_active_session_hands_free:
+                self._cancel_current_dictation()
+                if self.voice_state == CompanionVoiceState.LISTENING:
+                    self._set_voice_state(CompanionVoiceState.IDLE)
+            self._update_microphone()
+            self.voice_status_pill.show_hands_free_off()
+            logger.info("Hands-free mode off")
+        self.hands_free_mode_changed.emit(self.is_hands_free_enabled)
+
+    def _update_microphone(self) -> bool:
+        """Opens the microphone while push-to-talk is held or hands-free is on; closes it otherwise."""
+        is_microphone_needed = self.is_hands_free_enabled or self.is_push_to_talk_held
+        if not is_microphone_needed:
+            self.microphone_capture.stop()
+            return True
+        try:
+            self.microphone_capture.start()
+            return True
+        except MicrophoneUnavailableError as error:
+            logger.error("%s", error)
+            self.user_facing_error.emit(str(error))
+            if self.is_hands_free_enabled:
+                self.is_hands_free_enabled = False
+                self.voice_status_pill.show_hands_free_off()
+                self.hands_free_mode_changed.emit(False)
+            return False
+
+    def _handle_microphone_chunk(
+        self, pcm16_audio_bytes: bytes, capture_start_time: float, level_before_echo_cancelling: float
+    ) -> None:
+        # Runs on the audio thread. Each attribute is read once, which keeps this race-free enough.
+        if self.is_push_to_talk_held:
+            transcription_session = self.active_transcription_session
+            if transcription_session is not None:
+                transcription_session.append_audio_chunk(pcm16_audio_bytes)
+            return
+        if not self.is_hands_free_enabled:
+            return
+        chunk_end_time = capture_start_time + len(pcm16_audio_bytes) / 2 / MICROPHONE_SAMPLE_RATE
+        is_spooky_audible = self.playback_reference.is_playing_during(capture_start_time - ECHO_TAIL_SECONDS, chunk_end_time)
+        if is_spooky_audible and not self.echo_canceller.can_hear_the_user_over_spooky:
+            # Without (or before it has learned) echo cancellation, Spooky's own voice would sound like the user.
+            return
+        self.hands_free_listener.process_chunk(pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling)
+
+    def _begin_hands_free_turn(self) -> None:
+        """The user started talking with hands-free on: interrupt Spooky if needed and transcribe the turn."""
+        if not self.is_hands_free_enabled or self.is_push_to_talk_held or self.is_onboarding_video_playing:
+            self.hands_free_listener.end_turn()
+            return
+        if self.active_transcription_session is not None:
+            return
+        if self.voice_state == CompanionVoiceState.PROCESSING and self.unanswered_hands_free_transcript:
+            # Spooky hadn't started answering: the user only paused, and this continues the question.
+            self.hands_free_transcript_to_continue = self.unanswered_hands_free_transcript
+            logger.info("Hands-free: you kept talking, so the last question continues")
+        elif self.current_response_cancellation_event is not None or self.elevenlabs_tts_client.is_playing:
+            logger.info("Barge-in: you talked over Spooky, so it stopped")
+        self.unanswered_hands_free_transcript = None
+        self._prepare_for_new_question()
+
+        transcription_session = self._create_transcription_session()
+        self.active_transcription_session = transcription_session
+        self.is_active_session_hands_free = True
+        transcription_session.start()
+        self.hands_free_listener.attach_turn_audio_sink(transcription_session.append_audio_chunk)
+        self._set_voice_state(CompanionVoiceState.LISTENING)
+        self._warm_up_connections()
+
+    def _end_hands_free_turn(self) -> None:
+        """The user has stopped talking: get the transcript, as letting go of the keys does."""
+        if self.active_transcription_session is None or not self.is_active_session_hands_free:
+            return
+        self._set_voice_state(CompanionVoiceState.PROCESSING)
+        self.active_transcription_session.request_final_transcript()
+
+    def _warm_up_connections(self) -> None:
+        """While the user is still talking, so the answer doesn't wait for handshakes."""
+        self.claude_vision_client.warm_up_connection_in_background()
+        self.elevenlabs_tts_client.warm_up_connection_in_background()
 
     # MARK: - Push to talk
 
@@ -355,12 +507,35 @@ class CompanionManager(QObject):
             self._schedule_transient_hide_if_needed()
 
     def _start_push_to_talk(self) -> None:
-        if self.active_transcription_session is not None:
+        if self.is_push_to_talk_held:
             return
         # Don't register push-to-talk while the onboarding video is playing.
         if self.is_onboarding_video_playing:
             return
+        if self.active_transcription_session is not None:
+            if not self.is_active_session_hands_free:
+                return
+            # Holding the keys takes over from a hands-free turn in progress.
+            self._cancel_current_dictation()
 
+        self._prepare_for_new_question()
+        self.analytics.track_push_to_talk_started()
+
+        transcription_session = self._create_transcription_session()
+        self.active_transcription_session = transcription_session
+        self.is_push_to_talk_held = True
+        transcription_session.start()
+
+        if not self._update_microphone():
+            self._cancel_current_dictation()
+            self._set_voice_state(CompanionVoiceState.IDLE)
+            return
+
+        self._set_voice_state(CompanionVoiceState.LISTENING)
+        self._warm_up_connections()
+
+    def _prepare_for_new_question(self) -> None:
+        """Interrupts whatever Spooky was saying or doing, before listening to a new question."""
         self.transient_hide_timer.stop()
         if not self.buddy_overlay_window.is_showing:
             # Cursor switched off: bring the buddy back just for this interaction.
@@ -368,7 +543,6 @@ class CompanionManager(QObject):
 
         self.panel_dismiss_requested.emit()
 
-        # Interrupt whatever Spooky was saying or doing from the last question.
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
         self.buddy_overlay_window.cancel_navigation()
@@ -381,8 +555,9 @@ class CompanionManager(QObject):
             self.is_onboarding_prompt_showing = False
             self.buddy_overlay_window.dismiss_bubble()
 
-        self.analytics.track_push_to_talk_started()
-
+    def _create_transcription_session(self) -> StreamingTranscriptionSession:
+        # Each session uses up the prepared token; get the next one ready.
+        self.transcription_provider.prepare_next_session_in_background()
         transcription_session = self.transcription_provider.create_session(
             keyterms=TRANSCRIPTION_KEYTERMS,
             on_transcript_update=lambda transcript_text: None,  # waveform-only UI, like the original
@@ -393,55 +568,57 @@ class CompanionManager(QObject):
                 lambda: self._handle_transcription_error(transcription_session, error)
             ),
         )
-        self.active_transcription_session = transcription_session
-        transcription_session.start()
-
-        try:
-            self.microphone_capture.start()
-        except MicrophoneUnavailableError as error:
-            logger.error("%s", error)
-            self.user_facing_error.emit(str(error))
-            self._cancel_current_dictation()
-            self._set_voice_state(CompanionVoiceState.IDLE)
-            return
-
-        self._set_voice_state(CompanionVoiceState.LISTENING)
+        return transcription_session
 
     def _finish_push_to_talk(self) -> None:
-        if self.active_transcription_session is None:
+        if not self.is_push_to_talk_held or self.active_transcription_session is None:
             return
-        self.microphone_capture.stop()
+        self.is_push_to_talk_held = False
+        # With hands-free on, the microphone stays open; the listener starts fresh after this question.
+        self.hands_free_listener.end_turn()
+        self._update_microphone()
         self._set_voice_state(CompanionVoiceState.PROCESSING)
         self.active_transcription_session.request_final_transcript()
 
     def _cancel_current_dictation(self) -> None:
-        self.microphone_capture.stop()
+        self.is_push_to_talk_held = False
         if self.active_transcription_session is not None:
             self.active_transcription_session.cancel()
             self.active_transcription_session = None
-
-    def _forward_audio_chunk_to_transcription(self, pcm16_audio_bytes: bytes) -> None:
-        # Runs on the audio thread. Reading the attribute once keeps this race-free enough.
-        transcription_session = self.active_transcription_session
-        if transcription_session is not None:
-            transcription_session.append_audio_chunk(pcm16_audio_bytes)
+        if self.is_active_session_hands_free:
+            self.is_active_session_hands_free = False
+            self.hands_free_listener.end_turn()
+        self._update_microphone()
 
     def _forward_audio_power_level(self, audio_power_level: float) -> None:
         self.buddy_overlay_window.set_audio_power_level(audio_power_level)
+        self.voice_status_pill.set_audio_power_level(audio_power_level)
 
     def _handle_final_transcript(self, transcription_session: StreamingTranscriptionSession, final_transcript: str) -> None:
         if transcription_session is not self.active_transcription_session:
             return  # an older, cancelled session finishing late
         self.active_transcription_session = None
+        was_hands_free_turn = self.is_active_session_hands_free
+        self.is_active_session_hands_free = False
 
         final_transcript = final_transcript.strip()
+        if was_hands_free_turn:
+            # Listen for the next turn straight away, even while Spooky thinks and talks.
+            self.hands_free_listener.end_turn()
+            if _is_only_filler_words(final_transcript):
+                final_transcript = ""
+            if self.hands_free_transcript_to_continue:
+                final_transcript = f"{self.hands_free_transcript_to_continue} {final_transcript}".strip()
+                self.hands_free_transcript_to_continue = None
+
         if not final_transcript:
-            logger.info("Push-to-talk ended with no speech")
+            logger.info("Push-to-talk ended with no speech" if not was_hands_free_turn else "Hands-free: nothing said")
             self._set_voice_state(CompanionVoiceState.IDLE)
             self._schedule_transient_hide_if_needed()
             return
 
         logger.info("Companion received transcript: %s", final_transcript)
+        self.unanswered_hands_free_transcript = final_transcript if was_hands_free_turn else None
         self.analytics.track_user_message_sent(final_transcript)
         self._send_transcript_to_claude_with_screenshot(final_transcript)
 
@@ -529,6 +706,13 @@ class CompanionManager(QObject):
             streaming_speech = self.elevenlabs_tts_client.start_streaming_speech(
                 on_speech_error=lambda error: self._handle_speech_error(cancellation_event, error)
             )
+            if self.app_configuration.speak_acknowledgements:
+                acknowledgement_timer = threading.Timer(
+                    ACKNOWLEDGEMENT_DELAY_SECONDS,
+                    lambda: self._acknowledge_if_still_waiting(streaming_speech, cancellation_event),
+                )
+                acknowledgement_timer.daemon = True
+                acknowledgement_timer.start()
 
             def speak_piece(piece_text: str, is_final_piece: bool) -> None:
                 drawing_script = parse_drawing_script(piece_text)
@@ -552,7 +736,7 @@ class CompanionManager(QObject):
                     if cancellation_event.is_set():
                         return
                     self.main_thread_invoker.run_later(
-                        lambda: self._set_voice_state_if_current(cancellation_event, CompanionVoiceState.RESPONDING)
+                        lambda: self._handle_answer_started_speaking(cancellation_event)
                     )
                     if piece_drawing_commands:
                         planned_drawings = drawing_plan_session.plan_piece(
@@ -644,6 +828,14 @@ class CompanionManager(QObject):
                 streaming_speech.stop()
             if not cancellation_event.is_set():
                 self.main_thread_invoker.run_later(lambda: self._finish_response(cancellation_event))
+
+    def _acknowledge_if_still_waiting(self, streaming_speech: StreamingSpeech, cancellation_event: threading.Event) -> None:
+        """Timer thread: the answer hasn't started yet, so say "okay, one sec" (HeyClicky does the same)."""
+        if cancellation_event.is_set():
+            return
+        acknowledgement_speech = self.spoken_acknowledgements.pick()
+        if acknowledgement_speech is not None and streaming_speech.play_acknowledgement_if_nothing_queued(acknowledgement_speech):
+            logger.info("Spoken acknowledgement while Claude looks")
 
     def _handle_speech_error(self, cancellation_event: threading.Event, error: Exception) -> None:
         """Speech synthesis thread: ElevenLabs failed for a piece. Say so once with the Windows voice."""
@@ -756,9 +948,15 @@ class CompanionManager(QObject):
             self._set_voice_state(CompanionVoiceState.IDLE)
         self.buddy_overlay_window.navigate_to_screen_point(target_position, bubble_text=None)
 
-    def _set_voice_state_if_current(self, cancellation_event: threading.Event, voice_state: CompanionVoiceState) -> None:
-        if cancellation_event is self.current_response_cancellation_event:
-            self._set_voice_state(voice_state)
+    def _handle_answer_started_speaking(self, cancellation_event: threading.Event) -> None:
+        # Not "is it the current answer": Claude often finishes writing before the voice
+        # starts, and that finished answer is still the one being heard. Anything that
+        # interrupts an answer sets its event, and a new question is being listened to.
+        if cancellation_event.is_set() or self.active_transcription_session is not None:
+            return
+        # Spooky has started answering, so talking now interrupts it rather than continuing the question.
+        self.unanswered_hands_free_transcript = None
+        self._set_voice_state(CompanionVoiceState.RESPONDING)
 
     def _remember_exchange(self, transcript: str, spoken_text: str) -> None:
         # Store the reply without its [POINT] tag so it doesn't confuse later turns.
@@ -806,3 +1004,8 @@ class CompanionManager(QObject):
             return
         if not self.user_preferences.is_spooky_cursor_enabled:
             self.buddy_overlay_window.fade_out_and_hide()
+
+
+def _is_only_filler_words(transcript: str) -> bool:
+    spoken_words = re.findall(r"[a-z']+", transcript.lower())
+    return bool(spoken_words) and all(spoken_word in FILLER_WORDS for spoken_word in spoken_words)

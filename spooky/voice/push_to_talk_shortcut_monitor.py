@@ -11,11 +11,15 @@ Transitions:
   CANCELLED - another key was pressed while holding (for example
               ctrl + alt + T): that is someone else's shortcut, so stop
               listening and send nothing
+
+The same hook also spots ctrl tapped three times in a row on its own, which
+turns hands-free mode on or off (HeyClicky: "press Control three times").
 """
 
 import enum
 import logging
 import threading
+import time
 from typing import Callable
 
 from pynput import keyboard
@@ -30,10 +34,54 @@ PYNPUT_KEYS_BY_MODIFIER_NAME = {
 }
 
 
+# A tap is a quick press and release; three taps must follow each other closely.
+MAXIMUM_TAP_HOLD_SECONDS = 0.35
+MAXIMUM_SECONDS_BETWEEN_TAPS = 0.5
+TAPS_TO_TOGGLE = 3
+
+
 class ShortcutTransition(enum.Enum):
     PRESSED = "pressed"
     RELEASED = "released"
     CANCELLED = "cancelled"
+
+
+class TripleTapDetector:
+    """
+    Counts quick taps of one key with nothing else pressed in between, so
+    ctrl + C, ctrl + scroll-style holds and the push-to-talk combo never count
+    (HeyClicky had to fix exactly that). Pure logic: times are passed in.
+    """
+
+    def __init__(self) -> None:
+        self.tap_key_press_time: float | None = None
+        self.tap_release_times: list[float] = []
+
+    def handle_tap_key_pressed(self, current_time: float) -> None:
+        # Holding a key repeats its press event; only the first one starts a tap.
+        if self.tap_key_press_time is None:
+            self.tap_key_press_time = current_time
+
+    def handle_tap_key_released(self, current_time: float) -> bool:
+        """Returns True when this release completes the third tap."""
+        if self.tap_key_press_time is None:
+            return False
+        held_seconds = current_time - self.tap_key_press_time
+        self.tap_key_press_time = None
+        if held_seconds > MAXIMUM_TAP_HOLD_SECONDS:
+            self.tap_release_times = []
+            return False
+        if self.tap_release_times and current_time - self.tap_release_times[-1] > MAXIMUM_SECONDS_BETWEEN_TAPS + MAXIMUM_TAP_HOLD_SECONDS:
+            self.tap_release_times = []
+        self.tap_release_times.append(current_time)
+        if len(self.tap_release_times) >= TAPS_TO_TOGGLE:
+            self.tap_release_times = []
+            return True
+        return False
+
+    def handle_other_key_pressed(self) -> None:
+        self.tap_key_press_time = None
+        self.tap_release_times = []
 
 
 class PushToTalkShortcutMonitor:
@@ -41,11 +89,14 @@ class PushToTalkShortcutMonitor:
         self,
         modifier_key_names: tuple[str, ...],
         on_shortcut_transition: Callable[[ShortcutTransition], None],
+        on_triple_control_tap: Callable[[], None] | None = None,
     ) -> None:
         self.modifier_key_names = modifier_key_names
         self.on_shortcut_transition = on_shortcut_transition
+        self.on_triple_control_tap = on_triple_control_tap
         self.held_modifier_names: set[str] = set()
         self.is_shortcut_active = False
+        self.triple_tap_detector = TripleTapDetector()
         self.state_lock = threading.Lock()
         self.keyboard_listener: keyboard.Listener | None = None
 
@@ -74,6 +125,10 @@ class PushToTalkShortcutMonitor:
         transition_to_emit = None
         with self.state_lock:
             modifier_name = self._modifier_name_for_key(pressed_key)
+            if modifier_name == "ctrl":
+                self.triple_tap_detector.handle_tap_key_pressed(time.monotonic())
+            else:
+                self.triple_tap_detector.handle_other_key_pressed()
             if modifier_name is None or modifier_name not in self.modifier_key_names:
                 if self.is_shortcut_active:
                     self.is_shortcut_active = False
@@ -92,8 +147,11 @@ class PushToTalkShortcutMonitor:
 
     def _handle_key_release(self, released_key) -> None:
         transition_to_emit = None
+        was_triple_tap = False
         with self.state_lock:
             modifier_name = self._modifier_name_for_key(released_key)
+            if modifier_name == "ctrl":
+                was_triple_tap = self.triple_tap_detector.handle_tap_key_released(time.monotonic())
             if modifier_name is not None:
                 self.held_modifier_names.discard(modifier_name)
                 if self.is_shortcut_active and modifier_name in self.modifier_key_names:
@@ -102,3 +160,5 @@ class PushToTalkShortcutMonitor:
 
         if transition_to_emit is not None:
             self.on_shortcut_transition(transition_to_emit)
+        if was_triple_tap and self.on_triple_control_tap is not None:
+            self.on_triple_control_tap()

@@ -31,6 +31,9 @@ class WindowsSpeechTranscriptionError(Exception):
 class WindowsSpeechTranscriptionProvider:
     display_name = "Windows Speech"
 
+    def prepare_next_session_in_background(self) -> None:
+        pass  # nothing to prepare
+
     def create_session(
         self,
         keyterms: list[str],

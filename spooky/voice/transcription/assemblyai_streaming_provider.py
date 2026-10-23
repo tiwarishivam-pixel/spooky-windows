@@ -7,12 +7,25 @@ Flow for one push-to-talk press:
   holding   -> append_audio_chunk() for every 50 ms of microphone audio
   key up    -> request_final_transcript(): send ForceEndpoint, wait up to
                1.4 s for the final turn, then deliver whatever we have
+
+Two things to watch for, both seen with the u3-rt-pro model:
+- It sends formatted previews of a turn that is still going. Only a message
+  with end_of_turn ends a turn; a formatted preview never does.
+- When the connection opens late (hands-free mode starts it only once the
+  user is already talking), its replies lag behind the audio. An end of turn
+  that arrives after the final request may belong to an earlier pause ("hey
+  spooky, ..."). We only take it as final if its last word reaches near the
+  end of the audio we sent.
+
+The next session's short-lived token is fetched ahead of time, which takes
+a round trip off the start of every question.
 """
 
 import json
 import logging
 import queue
 import threading
+import time
 from typing import Callable
 from urllib.parse import urlencode
 
@@ -28,6 +41,12 @@ WEBSOCKET_BASE_URL = "wss://streaming.assemblyai.com/v3/ws"
 DIRECT_TOKEN_URL = "https://streaming.assemblyai.com/v3/token?expires_in_seconds=480"
 TARGET_SAMPLE_RATE = 16_000
 EXPLICIT_FINAL_TRANSCRIPT_GRACE_PERIOD_SECONDS = 1.4
+PCM16_BYTES_PER_MILLISECOND = TARGET_SAMPLE_RATE * 2 // 1000
+# The final turn's last word ends this close to the end of the audio (the
+# silence before a hands-free turn ends, or a late key release, sits between).
+FINAL_TURN_REACH_MILLISECONDS = 1500
+# Tokens are valid for 480 s; a prefetched one older than this is replaced.
+PREFETCHED_TOKEN_MAXIMUM_AGE_SECONDS = 300
 
 # Marker placed on the outgoing queue to stop the sender thread.
 _STOP_SENDING = object()
@@ -62,6 +81,42 @@ def fetch_temporary_assemblyai_token(app_configuration: AppConfiguration) -> str
     return token
 
 
+class _TokenPrefetcher:
+    """Keeps one unused token ready, so starting a session skips the token round trip."""
+
+    def __init__(self, app_configuration: AppConfiguration) -> None:
+        self.app_configuration = app_configuration
+        self.state_lock = threading.Lock()
+        self.ready_token: str | None = None
+        self.ready_token_fetched_at = 0.0
+        self.is_fetching = False
+
+    def take_token(self) -> str:
+        with self.state_lock:
+            is_fresh = time.monotonic() - self.ready_token_fetched_at < PREFETCHED_TOKEN_MAXIMUM_AGE_SECONDS
+            token, self.ready_token = (self.ready_token if is_fresh else None), None
+        return token or fetch_temporary_assemblyai_token(self.app_configuration)
+
+    def prefetch_in_background(self) -> None:
+        with self.state_lock:
+            if self.is_fetching or self.ready_token is not None:
+                return
+            self.is_fetching = True
+
+        def fetch() -> None:
+            try:
+                token = fetch_temporary_assemblyai_token(self.app_configuration)
+                with self.state_lock:
+                    self.ready_token, self.ready_token_fetched_at = token, time.monotonic()
+            except Exception as error:
+                logger.debug("AssemblyAI token prefetch failed: %s", error)
+            finally:
+                with self.state_lock:
+                    self.is_fetching = False
+
+        threading.Thread(target=fetch, name="assemblyai-token", daemon=True).start()
+
+
 def build_websocket_url(temporary_token: str, keyterms: list[str]) -> str:
     query_parameters = {
         "sample_rate": str(TARGET_SAMPLE_RATE),
@@ -80,6 +135,10 @@ class AssemblyAIStreamingTranscriptionProvider:
 
     def __init__(self, app_configuration: AppConfiguration) -> None:
         self.app_configuration = app_configuration
+        self.token_prefetcher = _TokenPrefetcher(app_configuration)
+
+    def prepare_next_session_in_background(self) -> None:
+        self.token_prefetcher.prefetch_in_background()
 
     def create_session(
         self,
@@ -89,7 +148,12 @@ class AssemblyAIStreamingTranscriptionProvider:
         on_error: Callable[[Exception], None],
     ) -> "AssemblyAIStreamingTranscriptionSession":
         return AssemblyAIStreamingTranscriptionSession(
-            self.app_configuration, keyterms, on_transcript_update, on_final_transcript_ready, on_error
+            self.app_configuration,
+            keyterms,
+            on_transcript_update,
+            on_final_transcript_ready,
+            on_error,
+            take_token=self.token_prefetcher.take_token,
         )
 
 
@@ -101,8 +165,10 @@ class AssemblyAIStreamingTranscriptionSession:
         on_transcript_update: Callable[[str], None],
         on_final_transcript_ready: Callable[[str], None],
         on_error: Callable[[Exception], None],
+        take_token: Callable[[], str] | None = None,
     ) -> None:
         self.app_configuration = app_configuration
+        self.take_token = take_token or (lambda: fetch_temporary_assemblyai_token(app_configuration))
         self.keyterms = keyterms
         self.on_transcript_update = on_transcript_update
         self.on_final_transcript_ready = on_final_transcript_ready
@@ -124,6 +190,9 @@ class AssemblyAIStreamingTranscriptionSession:
         # turn_order -> (transcript_text, is_formatted)
         self.stored_turn_transcripts_by_order: dict[int, tuple[str, bool]] = {}
         self.explicit_final_transcript_deadline_timer: threading.Timer | None = None
+        self.appended_audio_milliseconds = 0.0
+        self.audio_milliseconds_at_final_request: float | None = None
+        self.last_end_of_turn_word_end_milliseconds: float | None = None
 
     # MARK: - Public
 
@@ -134,6 +203,7 @@ class AssemblyAIStreamingTranscriptionSession:
 
     def append_audio_chunk(self, pcm16_audio_bytes: bytes) -> None:
         if not self.is_cancelled:
+            self.appended_audio_milliseconds += len(pcm16_audio_bytes) / PCM16_BYTES_PER_MILLISECOND
             self.outgoing_message_queue.put(pcm16_audio_bytes)
 
     def request_final_transcript(self) -> None:
@@ -141,7 +211,17 @@ class AssemblyAIStreamingTranscriptionSession:
             if self.has_delivered_final_transcript:
                 return
             self.is_awaiting_explicit_final_transcript = True
-            self._schedule_explicit_final_transcript_deadline()
+            self.audio_milliseconds_at_final_request = self.appended_audio_milliseconds
+            # AssemblyAI may already have ended the last turn by itself (it often hears the
+            # speaker finish before a hands-free turn's silence runs out): nothing to wait for.
+            has_finished_last_turn = bool(self.stored_turn_transcripts_by_order) and not self.active_turn_transcript_text
+            if has_finished_last_turn and self._reaches_end_of_requested_audio(self.last_end_of_turn_word_end_milliseconds):
+                self._deliver_final_transcript_if_needed(self._best_available_transcript_text())
+                return
+            # The grace period counts from when AssemblyAI is listening, not before:
+            # audio sent while connecting still has to be transcribed.
+            if self.websocket_ready_event.is_set():
+                self._schedule_explicit_final_transcript_deadline()
         self.outgoing_message_queue.put(json.dumps({"type": "ForceEndpoint"}))
 
     def cancel(self) -> None:
@@ -156,7 +236,7 @@ class AssemblyAIStreamingTranscriptionSession:
 
     def _connect_and_receive(self) -> None:
         try:
-            temporary_token = fetch_temporary_assemblyai_token(self.app_configuration)
+            temporary_token = self.take_token()
             if self.is_cancelled:
                 return
             self.websocket_connection = connect_websocket(
@@ -202,6 +282,9 @@ class AssemblyAIStreamingTranscriptionSession:
 
         if message_type == "begin":
             self.websocket_ready_event.set()
+            with self.state_lock:
+                if self.is_awaiting_explicit_final_transcript and self.explicit_final_transcript_deadline_timer is None:
+                    self._schedule_explicit_final_transcript_deadline()
         elif message_type == "turn":
             self._handle_turn_message(message_payload)
         elif message_type == "termination":
@@ -216,6 +299,8 @@ class AssemblyAIStreamingTranscriptionSession:
         transcript_text = (turn_message.get("transcript") or "").strip()
         is_end_of_turn = turn_message.get("end_of_turn") is True
         is_turn_formatted = turn_message.get("turn_is_formatted") is True
+        turn_words = turn_message.get("words") or []
+        last_word_end_milliseconds = turn_words[-1].get("end") if turn_words else None
 
         with self.state_lock:
             turn_order = turn_message.get("turn_order")
@@ -224,18 +309,28 @@ class AssemblyAIStreamingTranscriptionSession:
             if turn_order is None:
                 turn_order = max(self.stored_turn_transcripts_by_order, default=-1) + 1
 
-            if is_end_of_turn or is_turn_formatted:
+            if is_end_of_turn:
                 self.active_turn_order = None
                 self.active_turn_transcript_text = ""
                 self._store_turn_transcript(transcript_text, turn_order, is_turn_formatted)
+                if last_word_end_milliseconds is not None:
+                    self.last_end_of_turn_word_end_milliseconds = last_word_end_milliseconds
+            elif is_turn_formatted and turn_order in self.stored_turn_transcripts_by_order:
+                # A formatted copy of a turn that already ended.
+                self._store_turn_transcript(transcript_text, turn_order, is_turn_formatted)
             else:
+                # Still talking (formatted previews included).
                 self.active_turn_order = turn_order
                 self.active_turn_transcript_text = transcript_text
 
             full_transcript_text = self._compose_full_transcript()
             self.latest_transcript_text = full_transcript_text
 
-            if self.is_awaiting_explicit_final_transcript and (is_end_of_turn or is_turn_formatted):
+            if (
+                self.is_awaiting_explicit_final_transcript
+                and is_end_of_turn
+                and self._reaches_end_of_requested_audio(last_word_end_milliseconds)
+            ):
                 self._deliver_final_transcript_if_needed(self._best_available_transcript_text())
 
         if full_transcript_text:
@@ -259,6 +354,11 @@ class AssemblyAIStreamingTranscriptionSession:
         if self.active_turn_transcript_text.strip():
             transcript_segments.append(self.active_turn_transcript_text.strip())
         return " ".join(transcript_segments)
+
+    def _reaches_end_of_requested_audio(self, last_word_end_milliseconds) -> bool:
+        if last_word_end_milliseconds is None or self.audio_milliseconds_at_final_request is None:
+            return True
+        return last_word_end_milliseconds >= self.audio_milliseconds_at_final_request - FINAL_TURN_REACH_MILLISECONDS
 
     def _best_available_transcript_text(self) -> str:
         return self._compose_full_transcript().strip() or self.latest_transcript_text.strip()

@@ -18,7 +18,9 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Text to speech**: ElevenLabs `eleven_flash_v2_5` through its `with-timestamps` endpoint, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed. The per-character timings are what drawings are synced to. Replies are spoken while Claude is still writing them: `ai/speech_segmenter.py` hands out each finished sentence group (never cutting inside a `<draw>` tag), and `StreamingSpeech` fetches the next piece while the current one plays, so the first word comes after a few seconds however long the explanation is. Each piece's drawings start with its audio; a piece with only drawings waits its turn as a silent piece
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
 - **Hiding Spooky from its own screenshots**: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` on the overlay and video windows
-- **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook
+- **Voice input**: sounddevice `RawInputStream` (16 kHz mono PCM16, 50 ms chunks). The shortcut comes from a pynput low-level keyboard hook. Every chunk first goes through `voice/echo_canceller.py` (WebRTC AEC3 via the `livekit` package, run locally), fed with what the speakers are playing from `voice/playback_reference.py`, so Spooky never hears itself
+- **Hands-free mode (HeyClicky's always-on mode)**: ctrl tapped three times, or the tray menu / panel, toggles it; it is off at every launch. The mic stays open and `voice/speech_turn_detector.py` (energy above the room's background, voice band, pure numpy) spots when the user starts and stops talking; `voice/hands_free_listener.py` keeps 1.5 s of pre-roll and hands each turn to a fresh transcription session. Nothing leaves the PC until speech is detected. A turn ends after 0.7 s of silence (AssemblyAI's own end-of-turn cut questions at "hey spooky, ..."); a hands-free question Spooky hasn't started answering is joined to what the user says next. Talking over Spooky interrupts it (barge-in): while Spooky is audible a chunk counts as the user only if it lost less than 8 dB to echo cancelling, and only once the canceller has heard 8 s of Spooky (before that it both leaks echo and mutes the user, so Spooky doesn't listen while it talks). `ui/voice_status_pill.py` shows Always on / Listening / Thinking / Speaking at the top centre of the screen
+- **Faster first response**: if the answer hasn't started 0.9 s after the question, `voice/spoken_acknowledgements.py` plays a short "okay, one sec" (synthesized once in Spooky's voice, cached under `%LOCALAPPDATA%\SpookyWindows\acknowledgements`); `SPOOKY_ACKNOWLEDGEMENTS=off` turns it off. The Claude and ElevenLabs connections are warmed while the user is still talking, and the next AssemblyAI token is fetched ahead of time (it takes 1.5 to 2 s)
 - **Element pointing**: `ai/point_tag_parser.py` parses the tag and maps screenshot pixels to Qt global logical coordinates. `ai/pointing_refiner.py` then sharpens that guess while the reply is spoken: it snaps to the real control found by Windows UI Automation (`screen/ui_automation_lookup.py`) when its name matches the label, or to the nearby control with that name when the guess landed on a neighbour, otherwise asks Claude again on a zoomed-in full-resolution crop. The buddy flies a quadratic bezier arc there and lands with its tip on the spot
 - **Explaining visually (HeyClicky style)**: Claude puts `<draw>{...}</draw>` tags right before the words they illustrate, about one mark per sentence. Everything is drawn straight on the user's own content in one ink, the buddy's blue: thin lines, curves, arrows, snug rings, clean rounded boxes, dashed tinted regions, highlighter swipes that fade after 2 s, and small filled pill labels of one to three words. There is no board or window of Spooky's own; a diagram of something not on screen is drawn in empty space inside the app. `ai/drawing_script_parser.py` strips the tags and records where each sat; `ui/drawing_planner.py` maps and times them, one mark after another; `ui/drawing_board.py` paints them on one click-through canvas per monitor (excluded from screenshots) as each word is spoken, and reports the pen position so the buddy rides each stroke. Marks stay while Spooky is talking and fade 0.6 s after it stops; the next push-to-talk wipes them
 - **Keeping answers matched to the screen**: `screen/screen_change_watcher.py` watches the window in front from the moment of the screenshot, on a background thread. Scrolling (measured by phase correlation of small GDI snapshots) or dragging the window moves the drawings and pointer with the content; switching window or page stops an answer that draws or points, wipes its marks and says the screen changed
@@ -50,7 +52,9 @@ Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`,
 
 **Audio is buffered until the websocket is ready.** Mic chunks and control messages share one queue, so words spoken while the connection is opening are not lost, and `ForceEndpoint` is always sent after the last audio chunk.
 
-**Push-to-talk cancels on other keys.** If another key is pressed while ctrl + alt is held (for example ctrl + alt + T), that is someone else's shortcut. The session is cancelled and nothing is sent.
+**Push-to-talk cancels on other keys.** If another key is pressed while ctrl + alt is held (for example ctrl + alt + T), that is someone else's shortcut. The session is cancelled and nothing is sent. Likewise a ctrl tap only counts towards the triple tap when nothing else is pressed with it.
+
+**AssemblyAI's formatted previews are not turn ends.** `u3-rt-pro` sends formatted text for turns still in progress; only `end_of_turn` ends a turn, and after the final request an end of turn is only taken as final if its last word reaches within 1.5 s of the audio sent (replies lag when the connection opened late).
 
 **Spooky's overlays stay above the taskbar.** All always-on-top windows share one band ordered by which was raised last, and the taskbar re-raises itself. `ui/window_layering.py`'s TopLayerKeeper re-raises the visible overlays every 300 ms without activating them (canvases first, the buddy last).
 
@@ -76,8 +80,13 @@ spooky-windows/
 │   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
 │   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking
-│   │   ├── push_to_talk_shortcut_monitor.py  Global ctrl + alt hook
-│   │   ├── microphone_capture.py   16 kHz PCM16 mic stream + audio level
+│   │   ├── push_to_talk_shortcut_monitor.py  Global ctrl + alt hook + triple-tap ctrl for hands-free
+│   │   ├── microphone_capture.py   16 kHz PCM16 mic stream (echo-cancelled) + audio level
+│   │   ├── echo_canceller.py       WebRTC AEC3: takes Spooky's own voice out of the mic
+│   │   ├── playback_reference.py   What the speakers played and when, for the echo canceller
+│   │   ├── speech_turn_detector.py When the user starts and stops talking (pure numpy)
+│   │   ├── hands_free_listener.py  Always-on listening: pre-roll, turns, hand-over to transcription
+│   │   ├── spoken_acknowledgements.py  Cached "okay, one sec" clips for slow answers
 │   │   ├── elevenlabs_tts_client.py  Speech with timings; StreamingSpeech plays a reply piece by piece
 │   │   ├── system_speech_fallback.py  Windows SAPI voice for error messages
 │   │   └── transcription/          Pluggable speech-to-text
@@ -93,6 +102,7 @@ spooky-windows/
 │   │   ├── buddy_overlay_window.py The blue buddy: follow, waveform, spinner, flight, bubbles
 │   │   ├── drawing_board.py        Canvases per monitor: paints the marks in one ink, pen position, clears when speech stops
 │   │   ├── drawing_planner.py      Maps and times each mark (strokes, rings, boxes, regions, highlights, labels)
+│   │   ├── voice_status_pill.py    Hands-free status at the top of the screen (Always on, Listening, ...)
 │   │   ├── window_layering.py      Above-the-taskbar keeper + exclude-from-capture
 │   │   ├── hand_drawn_strokes.py   Wobbly strokes, loops, boxes, arrowheads (pure geometry)
 │   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)

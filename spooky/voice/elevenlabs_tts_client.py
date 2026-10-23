@@ -7,6 +7,9 @@ sounddevice directly, with no MP3 decoder (ffmpeg) to install on Windows.
 The request goes to the "with timestamps" endpoint, which also returns when
 each character is spoken. Drawings use that to appear exactly as their words
 are said.
+
+Everything played is also registered with the PlaybackReference, so the echo
+canceller can take Spooky's voice back out of the microphone.
 """
 
 import base64
@@ -21,12 +24,16 @@ import numpy
 import sounddevice
 
 from spooky.core.app_configuration import AppConfiguration
+from spooky.voice.playback_reference import PlaybackReference
 
 logger = logging.getLogger(__name__)
 
 ELEVENLABS_MODEL_ID = "eleven_flash_v2_5"
 PCM_SAMPLE_RATE = 22050
 PCM_OUTPUT_FORMAT = f"pcm_{PCM_SAMPLE_RATE}"
+# Pooled connections stay open this long, so a connection warmed while the user
+# is still talking is still there when the answer is ready to be spoken.
+CONNECTION_KEEPALIVE_SECONDS = 60.0
 
 
 class ElevenLabsTTSError(Exception):
@@ -59,9 +66,11 @@ class SpeechTiming:
 
 
 class ElevenLabsTTSClient:
-    def __init__(self, app_configuration: AppConfiguration) -> None:
+    def __init__(self, app_configuration: AppConfiguration, playback_reference: PlaybackReference | None = None) -> None:
         if app_configuration.is_using_worker_proxy:
             self.tts_url = f"{app_configuration.worker_base_url}/tts-with-timestamps"
+            # Any request to the worker opens the connection; it has no cheap route of its own.
+            self.warm_up_url = f"{app_configuration.worker_base_url}/"
             self.request_headers = {}
             if app_configuration.worker_app_secret:
                 self.request_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
@@ -69,18 +78,37 @@ class ElevenLabsTTSClient:
             self.tts_url = (
                 f"https://api.elevenlabs.io/v1/text-to-speech/{app_configuration.elevenlabs_voice_id}/with-timestamps"
             )
+            self.warm_up_url = "https://api.elevenlabs.io/v1/models"
             self.request_headers = {"xi-api-key": app_configuration.elevenlabs_api_key}
 
-        self.http_client = httpx.Client(timeout=httpx.Timeout(30.0, read=60.0))
+        self.http_client = httpx.Client(
+            timeout=httpx.Timeout(30.0, read=60.0), limits=httpx.Limits(keepalive_expiry=CONNECTION_KEEPALIVE_SECONDS)
+        )
+        self.playback_reference = playback_reference or PlaybackReference()
         # sounddevice.play is non-blocking, so we track when the clip should end ourselves.
         self.playback_expected_end_time = 0.0
         self.active_streaming_speech: StreamingSpeech | None = None
+
+    def warm_up_connection_in_background(self) -> None:
+        """
+        Opens the HTTPS connection while the user is still talking (HeyClicky warms
+        its paths before you speak), so the first piece of the answer skips the handshake.
+        """
+
+        def send_warmup_request() -> None:
+            try:
+                self.http_client.get(self.warm_up_url, headers=self.request_headers, timeout=10)
+            except Exception as error:
+                logger.debug("ElevenLabs connection warmup: %s", error)
+
+        threading.Thread(target=send_warmup_request, name="elevenlabs-warmup", daemon=True).start()
 
     def speak_text(self, text: str) -> SpeechTiming:
         """Fetches the audio and starts playing it. Returns as soon as playback begins."""
         synthesized_speech = self.synthesize(text)
         sounddevice.play(synthesized_speech.pcm_samples, samplerate=PCM_SAMPLE_RATE)
         playback_start_time = time.monotonic()
+        self.playback_reference.add_played_clip(playback_start_time, synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
         self.playback_expected_end_time = playback_start_time + synthesized_speech.duration_seconds
         logger.info(
             "ElevenLabs TTS: playing %.1f s of audio (%d character timings)",
@@ -131,6 +159,7 @@ class ElevenLabsTTSClient:
             self.active_streaming_speech = None
         if time.monotonic() < self.playback_expected_end_time:
             sounddevice.stop()
+            self.playback_reference.stop_playback_at(time.monotonic())
         self.playback_expected_end_time = 0.0
 
 
@@ -162,6 +191,9 @@ class StreamingSpeech:
     plays, the next one is already being fetched, so there is no wait between
     them. When a piece starts playing, its callback gets the piece's timing,
     which is what its drawings are scheduled against.
+
+    While nothing has been queued yet, a short spoken acknowledgement can be
+    slipped in ahead ("okay, one sec"), so a slow answer doesn't start in silence.
     """
 
     def __init__(self, tts_client: ElevenLabsTTSClient, on_speech_error) -> None:
@@ -172,6 +204,9 @@ class StreamingSpeech:
         self.stop_event = threading.Event()
         self.has_reported_error = False
         self.is_active = True
+        # Guards the play queue, so an acknowledgement can never land behind the first piece.
+        self.play_queue_lock = threading.Lock()
+        self.has_queued_any_piece = False
         threading.Thread(target=self._synthesize_pieces, name="speech-synthesis", daemon=True).start()
         threading.Thread(target=self._play_pieces, name="speech-playback", daemon=True).start()
 
@@ -185,6 +220,14 @@ class StreamingSpeech:
         """
         self.texts_to_synthesize.put((text, on_piece_started))
 
+    def play_acknowledgement_if_nothing_queued(self, acknowledgement_speech: "SynthesizedSpeech") -> bool:
+        """Plays the clip now if the answer hasn't started; returns whether it was queued."""
+        with self.play_queue_lock:
+            if self.has_queued_any_piece or self.stop_event.is_set():
+                return False
+            self.speech_ready_to_play.put((acknowledgement_speech, None))
+            return True
+
     def finish(self) -> None:
         """No more pieces are coming; playback ends after the last one."""
         self.texts_to_synthesize.put(None)
@@ -193,6 +236,12 @@ class StreamingSpeech:
         self.stop_event.set()
         self.texts_to_synthesize.put(None)
         self.speech_ready_to_play.put(None)
+        self.tts_client.playback_reference.stop_playback_at(time.monotonic())
+
+    def _queue_for_playback(self, queued_item) -> None:
+        with self.play_queue_lock:
+            self.has_queued_any_piece = True
+            self.speech_ready_to_play.put(queued_item)
 
     def _synthesize_pieces(self) -> None:
         while True:
@@ -203,10 +252,10 @@ class StreamingSpeech:
             text, on_piece_started = queued_item
             if not text.strip():
                 silence = SynthesizedSpeech(pcm_samples=numpy.zeros(0, dtype=numpy.int16), text_length=0, character_start_seconds=())
-                self.speech_ready_to_play.put((silence, on_piece_started))
+                self._queue_for_playback((silence, on_piece_started))
                 continue
             try:
-                self.speech_ready_to_play.put((self.tts_client.synthesize(text), on_piece_started))
+                self._queue_for_playback((self.tts_client.synthesize(text), on_piece_started))
             except Exception as error:
                 logger.error("ElevenLabs TTS error: %s", error)
                 if not self.has_reported_error:
@@ -226,6 +275,9 @@ class StreamingSpeech:
                 playback_start_time = time.monotonic()
                 piece_end_time = playback_start_time + synthesized_speech.duration_seconds
                 if not is_silent_piece:
+                    self.tts_client.playback_reference.add_played_clip(
+                        playback_start_time, synthesized_speech.pcm_samples, PCM_SAMPLE_RATE
+                    )
                     self.tts_client.playback_expected_end_time = piece_end_time
                     logger.info(
                         "ElevenLabs TTS: playing a %.1f s piece (%d character timings)",
@@ -233,7 +285,9 @@ class StreamingSpeech:
                         len(synthesized_speech.character_start_seconds),
                     )
                 try:
-                    on_piece_started(synthesized_speech.timing_from(playback_start_time))
+                    # An acknowledgement has no callback: nothing is drawn with it.
+                    if on_piece_started is not None:
+                        on_piece_started(synthesized_speech.timing_from(playback_start_time))
                 except Exception:
                     logger.exception("Starting a speech piece's visuals failed")
                 while time.monotonic() < piece_end_time:

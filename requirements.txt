@@ -6,6 +6,7 @@ httpx==0.28.1
 websockets==17.3
 sounddevice==0.5.6
 numpy==2.5.4
+livekit==1.1.21                # WebRTC echo cancellation, so hands-free mode can be interrupted over speakers
 pynput==1.8.2
 comtypes==1.4.17                 # Windows SAPI voice for error messages
 python-dotenv==1.2.4

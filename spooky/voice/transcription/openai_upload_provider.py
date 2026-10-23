@@ -43,6 +43,9 @@ class OpenAIUploadTranscriptionProvider:
     def __init__(self, app_configuration: AppConfiguration) -> None:
         self.app_configuration = app_configuration
 
+    def prepare_next_session_in_background(self) -> None:
+        pass  # nothing to prepare
+
     def create_session(
         self,
         keyterms: list[str],

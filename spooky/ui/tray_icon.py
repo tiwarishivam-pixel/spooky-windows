@@ -54,6 +54,13 @@ class SpookyTrayIcon(QSystemTrayIcon):
         open_panel_action.triggered.connect(self.show_panel)
         tray_menu.addAction(open_panel_action)
 
+        hands_free_action = QAction("Hands-free listening (tap ctrl 3 times)", tray_menu)
+        hands_free_action.setCheckable(True)
+        hands_free_action.setChecked(companion_manager.is_hands_free_enabled)
+        hands_free_action.toggled.connect(companion_manager.set_hands_free_enabled)
+        companion_manager.hands_free_mode_changed.connect(hands_free_action.setChecked)
+        tray_menu.addAction(hands_free_action)
+
         open_logs_action = QAction("Open log folder", tray_menu)
         open_logs_action.triggered.connect(lambda: os.startfile(APP_DATA_DIRECTORY))
         tray_menu.addAction(open_logs_action)
