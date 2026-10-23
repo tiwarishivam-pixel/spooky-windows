@@ -112,7 +112,7 @@ spooky-windows/
 │   └── actions/                    (next phase) letting Spooky click and type for you
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
 ├── tests/                          pytest
-├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md
+├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md, HEYCLICKY_FEATURE_MATCH.md (gap list + build order)
 ├── .env.example                    Every setting, documented
 └── run_spooky.bat                  Double-click launcher
 ```

@@ -4,6 +4,8 @@ Phase 1, the Windows port of open-source Clicky, is done: Spooky hears you, sees
 
 The open-source Clicky is only a small part of today's HeyClicky. Everything below comes from the six feature videos on heyclicky.com and its public changelog (v1.0.40 to v1.0.53), checked on 2026-10-22. HeyClicky is Mac-only and closed-source, so each feature is rebuilt here from what it visibly does, not from their code.
 
+**The detailed, up-to-date comparison is [HEYCLICKY_FEATURE_MATCH.md](HEYCLICKY_FEATURE_MATCH.md)** (checked 2026-10-24, covers the whole changelog up to v1.1.1). It goes area by area with HeyClicky's behaviour and release, Spooky's status, effort and priority, and holds the current build order. Where the two documents disagree, follow that one.
+
 ## Feature gap
 
 | # | Feature | What it does in HeyClicky | Spooky today |
@@ -29,7 +31,7 @@ The open-source Clicky is only a small part of today's HeyClicky. Everything bel
 | 19 | Shortcut choice | Any held combination or a double-tap for each shortcut | Modifier keys only, set in `.env` |
 | 20 | Skills | App-specific know-how (Blender, After Effects); currently paused in HeyClicky | No |
 
-Not planned: the Mac notch, the paid plans and usage limits, teams billing, referrals. Their "proactive agents" (watching your activity unprompted) were removed after privacy complaints, so Spooky won't copy that either.
+Not planned: the Mac notch, teams billing, referrals. Paid plans and usage limits are now planned (subscription credits); see section 16 of [HEYCLICKY_FEATURE_MATCH.md](HEYCLICKY_FEATURE_MATCH.md). Their "proactive agents" (watching your activity unprompted) were removed after privacy complaints, so Spooky won't copy that either.
 
 ## Build order
 
