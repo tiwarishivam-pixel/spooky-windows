@@ -1,7 +1,10 @@
 import json
 import threading
 
-from spooky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionSession
+from spooky.voice.transcription.assemblyai_streaming_provider import (
+    LATE_CONNECTION_GRACE_PERIOD_SECONDS,
+    AssemblyAIStreamingTranscriptionSession,
+)
 
 
 def make_session():
@@ -74,7 +77,8 @@ def test_the_grace_period_starts_once_assemblyai_is_listening():
     # Still connecting: no deadline yet, so nothing is delivered early.
     assert session.explicit_final_transcript_deadline_timer is None
     session._handle_incoming_text_message(json.dumps({"type": "Begin"}))
-    assert session.explicit_final_transcript_deadline_timer is not None
+    # And it is longer: everything said so far is still to be transcribed.
+    assert session.explicit_final_transcript_deadline_timer.interval == LATE_CONNECTION_GRACE_PERIOD_SECONDS
     session.cancel()
 
 

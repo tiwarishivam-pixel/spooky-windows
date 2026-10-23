@@ -1,60 +1,127 @@
 """
-Hands-free listening, HeyClicky's always-on mode: no key to hold.
+Hands-free listening: no key to hold, and Spooky only answers when it's
+spoken to with "hey spooky".
 
-The microphone stays open (echo-cancelled) and every chunk comes through
-here on the audio thread. Nothing is sent anywhere until the user actually
-talks: the SpeechTurnDetector spots the start of speech, and only then does
-the manager open a transcription session for that turn.
+The microphone stays open (echo-cancelled) and every chunk passes through
+here, in three stages:
 
-Opening the session takes a moment, so the audio is never lost: the second
-and a half before speech was detected (the pre-roll, which holds the
-first words) and everything said since are buffered until the session is
-attached, then handed over in order, and later chunks go straight to it.
+  WAITING   nobody is talking. The last 1.5 s is kept (the pre-roll).
+  CHECKING  the SpeechTurnDetector heard someone talk. The audio stays on the
+            PC and goes only to the offline WakeWordSpotter, starting with the
+            pre-roll. If the talking stops without "hey spooky" (a TV, people
+            nearby), it is dropped and nothing is sent anywhere.
+  IN_TURN   "hey spooky" was heard. The manager opens a transcription session
+            and gets the last 2.5 s (the wake phrase and the words right
+            after it) and then everything said until the speaker stops. Only
+            the person who said it keeps the turn going: see
+            SpeechTurnDetector.start_turn_at_level.
 
-on_speech_started and on_turn_ended run on the audio thread; the manager
-hands them to the main thread.
+The spotter costs about 15 ms of CPU per 50 ms chunk, too much for the audio
+callback, so chunks are handed to a worker thread (submit_chunk) and all of
+the above runs there, in order. on_wake_word_heard and on_turn_ended are
+called on that thread; the manager hands them to the main thread.
 """
 
+import enum
+import logging
+import queue
 import threading
 from collections import deque
 from typing import Callable
 
-from spooky.voice.speech_turn_detector import DEFAULT_TURN_END_SILENCE_SECONDS, SpeechTurnDetector, TurnEvent
+import numpy
 
-# 1.5 s of 50 ms chunks: talking over Spooky takes about a second to be sure of,
-# and the words said meanwhile must still reach the transcriber.
+from spooky.voice.speech_turn_detector import DEFAULT_TURN_END_SILENCE_SECONDS, SpeechTurnDetector, TurnEvent
+from spooky.voice.wake_word_spotter import WakeWordSpotter
+
+logger = logging.getLogger(__name__)
+
+# In 50 ms chunks.
+# Talking over Spooky takes about a second to be sure of; its first words are still in here.
 PRE_ROLL_CHUNK_COUNT = 30
+# While checking, at most the last 6 s are kept: only the end can hold the wake phrase.
+MOST_CHECKED_CHUNK_COUNT = 120
+# Handed to the transcriber when the wake phrase is heard: the phrase and what follows it.
+CHUNKS_BEFORE_WAKE_WORD_TO_SEND = 50
+# The wake phrase's loudness is taken over this last stretch (it was just said).
+WAKE_PHRASE_LEVEL_CHUNK_COUNT = 30
+# If the worker falls this far behind (10 s), old chunks are dropped rather than piling up.
+MOST_WAITING_CHUNKS = 200
+
+
+class ListeningStage(enum.Enum):
+    WAITING = "waiting"
+    CHECKING = "checking"
+    IN_TURN = "in_turn"
+
+
+def _chunk_level(pcm16_audio_bytes: bytes) -> float:
+    samples = numpy.frombuffer(pcm16_audio_bytes, dtype=numpy.int16).astype(numpy.float32) / 32768.0
+    return float(numpy.sqrt(numpy.mean(samples * samples))) if len(samples) else 0.0
 
 
 class HandsFreeListener:
     def __init__(
         self,
-        on_speech_started: Callable[[], None],
+        wake_word_spotter: WakeWordSpotter,
+        on_wake_word_heard: Callable[[], None],
         on_turn_ended: Callable[[], None],
         turn_end_silence_seconds: float = DEFAULT_TURN_END_SILENCE_SECONDS,
     ) -> None:
-        self.on_speech_started = on_speech_started
+        self.wake_word_spotter = wake_word_spotter
+        self.on_wake_word_heard = on_wake_word_heard
         self.on_turn_ended = on_turn_ended
         self.turn_detector = SpeechTurnDetector(turn_end_silence_seconds)
         self.state_lock = threading.Lock()
+        self.stage = ListeningStage.WAITING
         self.pre_roll_chunks: deque[bytes] = deque(maxlen=PRE_ROLL_CHUNK_COUNT)
-        self.is_in_turn = False
-        # This turn's audio, held until a session is attached.
+        self.checked_chunks: deque[bytes] = deque(maxlen=MOST_CHECKED_CHUNK_COUNT)
+        # The turn's audio, held until a session is attached.
         self.buffered_turn_chunks: list[bytes] = []
         self.turn_audio_sink: Callable[[bytes], None] | None = None
+        self.waiting_chunks: queue.Queue = queue.Queue()
+        self.worker_thread: threading.Thread | None = None
+
+    # MARK: Feeding audio
+
+    def submit_chunk(self, pcm16_audio_bytes: bytes, is_spooky_audible: bool, level_before_echo_cancelling: float) -> None:
+        """Audio thread: queue one echo-cancelled chunk for the worker thread."""
+        if self.worker_thread is None:
+            self.worker_thread = threading.Thread(target=self._process_waiting_chunks, name="hands-free", daemon=True)
+            self.worker_thread.start()
+        if self.waiting_chunks.qsize() >= MOST_WAITING_CHUNKS:
+            logger.warning("Hands-free: falling behind, dropping old audio")
+            try:
+                self.waiting_chunks.get_nowait()
+            except queue.Empty:
+                pass
+        self.waiting_chunks.put((pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling))
+
+    def _process_waiting_chunks(self) -> None:
+        while True:
+            pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling = self.waiting_chunks.get()
+            try:
+                self.process_chunk(pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling)
+            except Exception:
+                logger.exception("Hands-free: a chunk failed")
 
     def process_chunk(self, pcm16_audio_bytes: bytes, is_spooky_audible: bool, level_before_echo_cancelling: float) -> None:
-        """Audio thread: one echo-cancelled microphone chunk, and how loud it was before cancelling."""
+        """One echo-cancelled microphone chunk, and how loud it was before cancelling. One thread only."""
         event_to_report = None
         with self.state_lock:
             turn_event = self.turn_detector.process_chunk(pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling)
-            if not self.is_in_turn:
+            if self.stage == ListeningStage.WAITING:
                 self.pre_roll_chunks.append(pcm16_audio_bytes)
                 if turn_event == TurnEvent.SPEECH_STARTED:
-                    self.is_in_turn = True
-                    self.buffered_turn_chunks = list(self.pre_roll_chunks)
-                    self.pre_roll_chunks.clear()
-                    event_to_report = TurnEvent.SPEECH_STARTED
+                    event_to_report = self._start_checking()
+            elif self.stage == ListeningStage.CHECKING:
+                self.checked_chunks.append(pcm16_audio_bytes)
+                if self.wake_word_spotter.accept_chunk(pcm16_audio_bytes):
+                    event_to_report = self._hear_wake_word()
+                elif turn_event == TurnEvent.TURN_ENDED:
+                    # Talking stopped and nobody said "hey spooky": forget it.
+                    self.stage = ListeningStage.WAITING
+                    self.checked_chunks.clear()
             else:
                 if self.turn_audio_sink is not None:
                     self.turn_audio_sink(pcm16_audio_bytes)
@@ -65,14 +132,52 @@ class HandsFreeListener:
                     event_to_report = TurnEvent.TURN_ENDED
         # Reported outside the lock, so a callback can call back into this object.
         if event_to_report == TurnEvent.SPEECH_STARTED:
-            self.on_speech_started()
+            self.on_wake_word_heard()
         elif event_to_report == TurnEvent.TURN_ENDED:
             self.on_turn_ended()
+
+    # MARK: Stages (call with state_lock held)
+
+    def _start_checking(self) -> TurnEvent | None:
+        if not self.wake_word_spotter.is_ready:
+            # The "hey spooky" model is still downloading or loading: nobody can start a turn yet.
+            self.turn_detector.end_turn()
+            return None
+        self.stage = ListeningStage.CHECKING
+        self.checked_chunks.clear()
+        self.checked_chunks.extend(self.pre_roll_chunks)
+        self.pre_roll_chunks.clear()
+        # The pre-roll ends with the speech that was just detected: its loudest chunk tells
+        # the spotter how much a quiet microphone needs boosting.
+        self.wake_word_spotter.reset(speech_level_hint=max(_chunk_level(chunk) for chunk in self.checked_chunks))
+        was_heard = False
+        for checked_chunk in self.checked_chunks:
+            # Every chunk goes in, even after a hit, so the recognizer has the whole utterance.
+            was_heard = self.wake_word_spotter.accept_chunk(checked_chunk) or was_heard
+        return self._hear_wake_word() if was_heard else None
+
+    def _hear_wake_word(self) -> TurnEvent:
+        chunks_to_send = list(self.checked_chunks)[-CHUNKS_BEFORE_WAKE_WORD_TO_SEND:]
+        wake_phrase_level = max(_chunk_level(chunk) for chunk in chunks_to_send[-WAKE_PHRASE_LEVEL_CHUNK_COUNT:])
+        self.turn_detector.start_turn_at_level(wake_phrase_level)
+        self.stage = ListeningStage.IN_TURN
+        self.buffered_turn_chunks = chunks_to_send
+        self.checked_chunks.clear()
+        self.wake_word_spotter.reset()
+        return TurnEvent.SPEECH_STARTED
+
+    def _finish_turn(self) -> None:
+        self.stage = ListeningStage.WAITING
+        self.checked_chunks.clear()
+        self.buffered_turn_chunks = []
+        self.turn_audio_sink = None
+
+    # MARK: Manager side
 
     def attach_turn_audio_sink(self, turn_audio_sink: Callable[[bytes], None]) -> None:
         """Hands the turn so far to the sink, then sends it every new chunk until the turn ends."""
         with self.state_lock:
-            if not self.is_in_turn:
+            if self.stage != ListeningStage.IN_TURN:
                 return
             for buffered_chunk in self.buffered_turn_chunks:
                 turn_audio_sink(buffered_chunk)
@@ -89,8 +194,3 @@ class HandsFreeListener:
         with self.state_lock:
             self._finish_turn()
             self.turn_detector.end_turn()
-
-    def _finish_turn(self) -> None:
-        self.is_in_turn = False
-        self.buffered_turn_chunks = []
-        self.turn_audio_sink = None

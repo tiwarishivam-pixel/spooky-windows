@@ -7,9 +7,10 @@ Owns the whole push-to-talk pipeline:
               -> speak the reply with ElevenLabs -> fly to [POINT:x,y] if given
 
 and hands-free mode (HeyClicky's always-on mode, ctrl tapped three times):
-  the echo-cancelled microphone stays open; when the user starts talking a
-  turn begins (interrupting Spooky if it is talking), and when they finish
-  the same pipeline runs. A short spoken acknowledgement fills the wait.
+  the echo-cancelled microphone stays open; when the user says "hey spooky"
+  (heard offline, on the PC) a turn begins, interrupting Spooky if it is
+  talking, and when they finish the same pipeline runs. Talk without the wake
+  phrase is never sent. A short spoken acknowledgement fills the wait.
 
 and the first-run onboarding:
   Start -> music -> "hey! i'm spooky" -> intro video -> at 40 s Spooky points
@@ -63,6 +64,8 @@ from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE, MicrophoneCa
 from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
 from spooky.voice.spoken_acknowledgements import SpokenAcknowledgements
+from spooky.voice.wake_word_model import DEFAULT_WAKE_WORD_MODEL_URL, ensure_wake_word_model
+from spooky.voice.wake_word_spotter import WakeWordSpotter, text_from_wake_phrase
 from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
 from spooky.voice.transcription.transcription_provider import (
     StreamingTranscriptionSession,
@@ -167,9 +170,12 @@ class CompanionManager(QObject):
             on_triple_control_tap=lambda: self.main_thread_invoker.run_later(self.toggle_hands_free_mode),
         )
 
-        # Hands-free mode: always listening, no key to hold.
+        # Hands-free mode: always listening, no key to hold, answers only after "hey spooky".
+        self.wake_word_spotter = WakeWordSpotter()
+        self.wake_word_model_url = app_configuration.wake_word_model_url or DEFAULT_WAKE_WORD_MODEL_URL
         self.hands_free_listener = HandsFreeListener(
-            on_speech_started=lambda: self.main_thread_invoker.run_later(self._begin_hands_free_turn),
+            wake_word_spotter=self.wake_word_spotter,
+            on_wake_word_heard=lambda: self.main_thread_invoker.run_later(self._begin_hands_free_turn),
             on_turn_ended=lambda: self.main_thread_invoker.run_later(self._end_hands_free_turn),
             turn_end_silence_seconds=HANDS_FREE_TURN_END_SILENCE_SECONDS,
         )
@@ -215,6 +221,8 @@ class CompanionManager(QObject):
         self.transcription_provider.prepare_next_session_in_background()
         if self.app_configuration.speak_acknowledgements:
             self.spoken_acknowledgements.prepare_in_background()
+        # Fetch the offline "hey spooky" model now (once, 41 MB), so hands-free is ready when wanted.
+        threading.Thread(target=self._download_wake_word_model_if_missing, name="wake-word-download", daemon=True).start()
         # Returning users get the cursor straight away; first-time users meet it via Start.
         if self.has_completed_onboarding and has_microphone_permission() and self.is_spooky_cursor_enabled:
             self.buddy_overlay_window.show_buddy(play_welcome_message=False)
@@ -411,14 +419,22 @@ class CompanionManager(QObject):
         if enabled:
             if not self._update_microphone():
                 return
-            self.voice_status_pill.show_hands_free_on(self.voice_state)
+            self.voice_status_pill.show_hands_free_on(self.voice_state, is_wake_word_ready=self.wake_word_spotter.is_ready)
             self.microphone_chunks_since_report = 0
             self.hearing_report_timer.start()
+            if not self.wake_word_spotter.is_ready:
+                self.wake_word_spotter.prepare_in_background(
+                    find_or_download_model=lambda: ensure_wake_word_model(self.wake_word_model_url),
+                    on_ready=lambda: self.main_thread_invoker.run_later(self._handle_wake_word_spotter_ready),
+                    on_failed=lambda error: self.main_thread_invoker.run_later(
+                        lambda: self._handle_wake_word_spotter_failed(error)
+                    ),
+                )
             logger.info(
                 "Hands-free mode on (%s)",
-                "you can talk over Spooky"
+                "say \"hey spooky\"; you can talk over Spooky"
                 if self.echo_canceller.is_available
-                else "no echo cancellation: Spooky stops listening while it talks",
+                else "say \"hey spooky\"; no echo cancellation, so Spooky stops listening while it talks",
             )
         else:
             if self.active_transcription_session is not None and self.is_active_session_hands_free:
@@ -449,6 +465,23 @@ class CompanionManager(QObject):
                 self.hearing_report_timer.stop()
                 self.hands_free_mode_changed.emit(False)
             return False
+
+    def _download_wake_word_model_if_missing(self) -> None:
+        """Background thread at startup. Failing here is fine: turning hands-free on tries again."""
+        try:
+            ensure_wake_word_model(self.wake_word_model_url)
+        except Exception as error:
+            logger.warning("Couldn't download the \"hey spooky\" model yet: %s", error)
+
+    def _handle_wake_word_spotter_ready(self) -> None:
+        self.voice_status_pill.set_wake_word_ready(True)
+
+    def _handle_wake_word_spotter_failed(self, error: Exception) -> None:
+        self.user_facing_error.emit(
+            "Hands-free couldn't get ready: its offline \"hey spooky\" model needs the internet once to download. "
+            f"({error})"
+        )
+        self.set_hands_free_enabled(False)
 
     def _log_what_hands_free_hears(self) -> None:
         chunk_count, self.microphone_chunks_since_report = self.microphone_chunks_since_report, 0
@@ -481,10 +514,11 @@ class CompanionManager(QObject):
         if is_spooky_audible and not self.echo_canceller.can_hear_the_user_over_spooky:
             # Without (or before it has learned) echo cancellation, Spooky's own voice would sound like the user.
             return
-        self.hands_free_listener.process_chunk(pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling)
+        # Onto the listener's own thread: checking for "hey spooky" is too heavy for the audio callback.
+        self.hands_free_listener.submit_chunk(pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling)
 
     def _begin_hands_free_turn(self) -> None:
-        """The user started talking with hands-free on: interrupt Spooky if needed and transcribe the turn."""
+        """The user said "hey spooky" with hands-free on: interrupt Spooky if needed and transcribe the turn."""
         if not self.is_hands_free_enabled or self.is_push_to_talk_held or self.is_onboarding_video_playing:
             self.hands_free_listener.end_turn()
             return
@@ -495,9 +529,9 @@ class CompanionManager(QObject):
             self.hands_free_transcript_to_continue = self.unanswered_hands_free_transcript
             logger.info("Hands-free: you kept talking, so the last question continues")
         elif self.current_response_cancellation_event is not None or self.elevenlabs_tts_client.is_playing:
-            logger.info("Barge-in: you talked over Spooky, so it stopped")
+            logger.info("Barge-in: you said \"hey spooky\" over Spooky, so it stopped")
         else:
-            logger.info("Hands-free: heard you start talking")
+            logger.info("Hands-free: heard \"hey spooky\"")
         self.unanswered_hands_free_transcript = None
         self._prepare_for_new_question()
 
@@ -634,6 +668,8 @@ class CompanionManager(QObject):
         if was_hands_free_turn:
             # Listen for the next turn straight away, even while Spooky thinks and talks.
             self.hands_free_listener.end_turn()
+            # Words caught before "hey spooky" (someone else, the TV) aren't part of the question.
+            final_transcript = text_from_wake_phrase(final_transcript)
             if _is_only_filler_words(final_transcript):
                 final_transcript = ""
             if self.hands_free_transcript_to_continue:

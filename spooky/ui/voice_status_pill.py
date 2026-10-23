@@ -1,6 +1,7 @@
 """
 A small status pill at the top centre of the screen while hands-free mode is
-on: Always on, Listening, Thinking or Speaking. HeyClicky shows the same
+on: Say "hey spooky", Listening, Thinking or Speaking (and "Getting ready…"
+while the offline "hey spooky" model downloads or loads). HeyClicky shows its
 states in the Mac's notch; Windows has no notch, so the pill sits where it
 would be.
 
@@ -33,8 +34,10 @@ PILL_TEXT_COLOR = QColor("#FFFFFF")
 TURNED_OFF_TEXT = "Hands-free off"
 TURNED_OFF_HOLD_SECONDS = 1.2
 
+GETTING_READY_TEXT = "Getting ready…"
+
 STATUS_TEXT_BY_VOICE_STATE = {
-    CompanionVoiceState.IDLE: "Always on",
+    CompanionVoiceState.IDLE: 'Say "hey spooky"',
     CompanionVoiceState.LISTENING: "Listening",
     CompanionVoiceState.PROCESSING: "Thinking",
     CompanionVoiceState.RESPONDING: "Speaking",
@@ -58,6 +61,7 @@ class VoiceStatusPill(QWidget):
         self.voice_state = CompanionVoiceState.IDLE
         self.audio_power_level = 0.0
         self.is_turned_off = False
+        self.is_wake_word_ready = True
         self.fade_start_time = 0.0
         self.is_fading_in = True
         self.has_applied_capture_exclusion = False
@@ -73,9 +77,10 @@ class VoiceStatusPill(QWidget):
 
     # MARK: Public API
 
-    def show_hands_free_on(self, voice_state: CompanionVoiceState) -> None:
+    def show_hands_free_on(self, voice_state: CompanionVoiceState, is_wake_word_ready: bool) -> None:
         self.hide_timer.stop()
         self.is_turned_off = False
+        self.is_wake_word_ready = is_wake_word_ready
         self.set_voice_state(voice_state)
         if not self.isVisible() or not self.is_fading_in:
             self.is_fading_in = True
@@ -98,8 +103,13 @@ class VoiceStatusPill(QWidget):
         if self.is_turned_off:
             return
         self.voice_state = voice_state
-        self._set_text(STATUS_TEXT_BY_VOICE_STATE[voice_state])
+        is_waiting_for_the_model = voice_state == CompanionVoiceState.IDLE and not self.is_wake_word_ready
+        self._set_text(GETTING_READY_TEXT if is_waiting_for_the_model else STATUS_TEXT_BY_VOICE_STATE[voice_state])
         self.frame_timer.start()
+
+    def set_wake_word_ready(self, is_wake_word_ready: bool) -> None:
+        self.is_wake_word_ready = is_wake_word_ready
+        self.set_voice_state(self.voice_state)
 
     def set_audio_power_level(self, audio_power_level: float) -> None:
         self.audio_power_level = audio_power_level

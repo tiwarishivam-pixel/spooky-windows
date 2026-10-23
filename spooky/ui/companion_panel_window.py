@@ -282,7 +282,7 @@ class CompanionPanelWindow(QWidget):
         show_spooky_checkbox.toggled.connect(self.companion_manager.set_spooky_cursor_enabled)
         self.panel_layout.addWidget(show_spooky_checkbox)
 
-        hands_free_checkbox = QCheckBox("Hands-free: always listening (tap ctrl 3 times)")
+        hands_free_checkbox = QCheckBox("Hands-free: answers \"hey spooky\" (tap ctrl 3 times)")
         hands_free_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         hands_free_checkbox.setChecked(self.companion_manager.is_hands_free_enabled)
         hands_free_checkbox.toggled.connect(self.companion_manager.set_hands_free_enabled)
