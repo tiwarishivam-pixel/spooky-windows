@@ -111,6 +111,7 @@ spooky-windows/
 │   │   └── design_system.py        Colors and sizes
 │   └── actions/                    (next phase) letting Spooky click and type for you
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
+├── website/                        hellospooky landing page with the Download for Windows button (static, see its README)
 ├── tests/                          pytest
 ├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md
 ├── .env.example                    Every setting, documented
