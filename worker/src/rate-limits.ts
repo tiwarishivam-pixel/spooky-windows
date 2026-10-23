@@ -1,0 +1,66 @@
+/**
+ * Fixed-window rate limits kept in D1: one row per limit and subject (a
+ * user, an IP address or an email). Cloudflare's own rate limiting binding
+ * is per data centre and approximate; this is exact, and the tests can run it.
+ */
+
+import type { D1Database } from "./environment.ts";
+
+export interface RateLimit {
+  name: string;
+  limit: number;
+  windowSeconds: number;
+}
+
+export const RATE_LIMITS = {
+  // Sign-in: each code request sends an email, and codes must not be guessable by brute force.
+  signInCodeRequestsPerEmail: { name: "sign-in-code-email", limit: 5, windowSeconds: 3600 },
+  signInCodeRequestsPerIp: { name: "sign-in-code-ip", limit: 20, windowSeconds: 3600 },
+  signInAttemptsPerIp: { name: "sign-in-attempt-ip", limit: 30, windowSeconds: 3600 },
+  // A person asks a question every few seconds at most, even in hands-free mode.
+  questionsPerUser: { name: "question", limit: 20, windowSeconds: 300 },
+  helperRequestsPerUser: { name: "helper", limit: 40, windowSeconds: 300 },
+  // One answer is spoken in several pieces, so speech needs a much higher limit.
+  speechRequestsPerUser: { name: "speech", limit: 300, windowSeconds: 300 },
+  transcriptionTokensPerUser: { name: "transcription-token", limit: 60, windowSeconds: 300 },
+  accountRequestsPerUser: { name: "account", limit: 120, windowSeconds: 300 },
+  billingRequestsPerUser: { name: "billing", limit: 20, windowSeconds: 3600 },
+} satisfies Record<string, RateLimit>;
+
+export interface RateLimitResult {
+  isAllowed: boolean;
+  retryAfterSeconds: number;
+}
+
+/** Counts this request against the limit and says whether it is still within it. */
+export async function checkRateLimit(
+  database: D1Database,
+  rateLimit: RateLimit,
+  subject: string,
+  nowSeconds: number
+): Promise<RateLimitResult> {
+  const windowStart = Math.floor(nowSeconds / rateLimit.windowSeconds) * rateLimit.windowSeconds;
+  // One statement, so two requests at the same moment can't both read the old count.
+  const counterRow = await database
+    .prepare(
+      `INSERT INTO rate_limit_windows (bucket, window_start, request_count) VALUES (?1, ?2, 1)
+       ON CONFLICT(bucket) DO UPDATE SET
+         request_count = CASE WHEN rate_limit_windows.window_start = excluded.window_start
+                              THEN rate_limit_windows.request_count + 1 ELSE 1 END,
+         window_start = excluded.window_start
+       RETURNING request_count`
+    )
+    .bind(`${rateLimit.name}:${subject}`, windowStart)
+    .first<{ request_count: number }>();
+  const requestCount = counterRow?.request_count ?? 1;
+  return {
+    isAllowed: requestCount <= rateLimit.limit,
+    retryAfterSeconds: Math.max(1, windowStart + rateLimit.windowSeconds - nowSeconds),
+  };
+}
+
+/** Run daily: windows older than a day and expired sign-in codes are of no use any more. */
+export async function deleteExpiredRows(database: D1Database, nowSeconds: number): Promise<void> {
+  await database.prepare("DELETE FROM rate_limit_windows WHERE window_start < ?1").bind(nowSeconds - 86_400).run();
+  await database.prepare("DELETE FROM sign_in_codes WHERE expires_at < ?1").bind(nowSeconds).run();
+}
