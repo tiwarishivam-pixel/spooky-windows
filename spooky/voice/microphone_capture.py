@@ -31,12 +31,12 @@ class MicrophoneUnavailableError(Exception):
 class MicrophoneCapture:
     def __init__(
         self,
-        on_audio_chunk: Callable[[bytes, float, float], None],
+        on_audio_chunk: Callable[[bytes, float, float, bytes], None],
         on_audio_power_level: Callable[[float], None],
         echo_canceller: EchoCanceller | None = None,
     ) -> None:
         # on_audio_chunk(echo-cancelled pcm16 bytes, time.monotonic() of the chunk's first
-        # sample, RMS level before echo cancelling on a -1..1 scale).
+        # sample, RMS level before echo cancelling on a -1..1 scale, the raw pcm16 bytes).
         self.on_audio_chunk = on_audio_chunk
         self.on_audio_power_level = on_audio_power_level
         self.echo_canceller = echo_canceller
@@ -80,11 +80,12 @@ class MicrophoneCapture:
         # The callback runs just after the block was recorded; labelling the block
         # by this moment (slightly late) keeps the echo canceller's reference ahead of its echo.
         capture_start_time = time.monotonic() - frame_count / MICROPHONE_SAMPLE_RATE
-        audio_chunk_bytes = bytes(input_data)
-        level_before_echo_cancelling = _root_mean_square_level(audio_chunk_bytes)
+        raw_audio_chunk_bytes = bytes(input_data)
+        level_before_echo_cancelling = _root_mean_square_level(raw_audio_chunk_bytes)
+        audio_chunk_bytes = raw_audio_chunk_bytes
         if self.echo_canceller is not None:
-            audio_chunk_bytes = self.echo_canceller.clean_chunk(audio_chunk_bytes, capture_start_time)
-        self.on_audio_chunk(audio_chunk_bytes, capture_start_time, level_before_echo_cancelling)
+            audio_chunk_bytes = self.echo_canceller.clean_chunk(raw_audio_chunk_bytes, capture_start_time)
+        self.on_audio_chunk(audio_chunk_bytes, capture_start_time, level_before_echo_cancelling, raw_audio_chunk_bytes)
         # The waveform follows the user's voice, not Spooky's echo.
         self.on_audio_power_level(_root_mean_square_level(audio_chunk_bytes))
 

@@ -178,6 +178,9 @@ class CompanionManager(QObject):
             on_wake_word_heard=lambda: self.main_thread_invoker.run_later(self._begin_hands_free_turn),
             on_turn_ended=lambda: self.main_thread_invoker.run_later(self._end_hands_free_turn),
             turn_end_silence_seconds=HANDS_FREE_TURN_END_SILENCE_SECONDS,
+            # Straight from the listener's thread: Spooky has to quieten within a few
+            # hundredths of a second, before the rest of "hey spooky" is said.
+            on_talking_over_spooky=self.elevenlabs_tts_client.speaker_output.duck,
         )
         self.voice_status_pill = VoiceStatusPill()
         self.top_layer_keeper.keep_on_top(self.voice_status_pill)
@@ -505,7 +508,11 @@ class CompanionManager(QObject):
         )
 
     def _handle_microphone_chunk(
-        self, pcm16_audio_bytes: bytes, capture_start_time: float, level_before_echo_cancelling: float
+        self,
+        pcm16_audio_bytes: bytes,
+        capture_start_time: float,
+        level_before_echo_cancelling: float,
+        raw_pcm16_audio_bytes: bytes | None = None,
     ) -> None:
         # Runs on the audio thread. Each attribute is read once, which keeps this race-free enough.
         self.microphone_chunks_since_report += 1
@@ -524,7 +531,10 @@ class CompanionManager(QObject):
             # Without (or before it has learned) echo cancellation, Spooky's own voice would sound like the user.
             return
         # Onto the listener's own thread: checking for "hey spooky" is too heavy for the audio callback.
-        self.hands_free_listener.submit_chunk(pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling)
+        # The raw chunk goes too: over Spooky, the spotter hears the user better in it (see HandsFreeListener).
+        self.hands_free_listener.submit_chunk(
+            pcm16_audio_bytes, is_spooky_audible, level_before_echo_cancelling, raw_pcm16_audio_bytes
+        )
 
     def _begin_hands_free_turn(self) -> None:
         """The user said "hey spooky" with hands-free on: interrupt Spooky if needed and transcribe the turn."""

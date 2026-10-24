@@ -8,8 +8,9 @@ The request goes to the "with timestamps" endpoint, which also returns when
 each character is spoken. Drawings use that to appear exactly as their words
 are said.
 
-Everything played is also registered with the PlaybackReference, so the echo
-canceller can take Spooky's voice back out of the microphone.
+Audio is played through SpeakerOutput, which registers everything with the
+PlaybackReference (so the echo canceller can take Spooky's voice back out of
+the microphone) and can turn Spooky down while the user talks over it.
 """
 
 import base64
@@ -21,10 +22,10 @@ from dataclasses import dataclass
 
 import httpx
 import numpy
-import sounddevice
 
 from spooky.core.app_configuration import AppConfiguration
 from spooky.voice.playback_reference import PlaybackReference
+from spooky.voice.speaker_output import SpeakerOutput
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,8 @@ class ElevenLabsTTSClient:
             timeout=httpx.Timeout(30.0, read=60.0), limits=httpx.Limits(keepalive_expiry=CONNECTION_KEEPALIVE_SECONDS)
         )
         self.playback_reference = playback_reference or PlaybackReference()
-        # sounddevice.play is non-blocking, so we track when the clip should end ourselves.
+        self.speaker_output = SpeakerOutput(self.playback_reference)
+        # Playback is non-blocking, so we track when the clip should end ourselves.
         self.playback_expected_end_time = 0.0
         self.active_streaming_speech: StreamingSpeech | None = None
 
@@ -106,9 +108,7 @@ class ElevenLabsTTSClient:
     def speak_text(self, text: str) -> SpeechTiming:
         """Fetches the audio and starts playing it. Returns as soon as playback begins."""
         synthesized_speech = self.synthesize(text)
-        sounddevice.play(synthesized_speech.pcm_samples, samplerate=PCM_SAMPLE_RATE)
-        playback_start_time = time.monotonic()
-        self.playback_reference.add_played_clip(playback_start_time, synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
+        playback_start_time = self.speaker_output.play(synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
         self.playback_expected_end_time = playback_start_time + synthesized_speech.duration_seconds
         logger.info(
             "ElevenLabs TTS: playing %.1f s of audio (%d character timings)",
@@ -158,8 +158,7 @@ class ElevenLabsTTSClient:
             self.active_streaming_speech.stop()
             self.active_streaming_speech = None
         if time.monotonic() < self.playback_expected_end_time:
-            sounddevice.stop()
-            self.playback_reference.stop_playback_at(time.monotonic())
+            self.speaker_output.stop()
         self.playback_expected_end_time = 0.0
 
 
@@ -270,14 +269,12 @@ class StreamingSpeech:
                     return
                 synthesized_speech, on_piece_started = queued_item
                 is_silent_piece = synthesized_speech.duration_seconds == 0
-                if not is_silent_piece:
-                    sounddevice.play(synthesized_speech.pcm_samples, samplerate=PCM_SAMPLE_RATE)
-                playback_start_time = time.monotonic()
+                if is_silent_piece:
+                    playback_start_time = time.monotonic()
+                else:
+                    playback_start_time = self.tts_client.speaker_output.play(synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
                 piece_end_time = playback_start_time + synthesized_speech.duration_seconds
                 if not is_silent_piece:
-                    self.tts_client.playback_reference.add_played_clip(
-                        playback_start_time, synthesized_speech.pcm_samples, PCM_SAMPLE_RATE
-                    )
                     self.tts_client.playback_expected_end_time = piece_end_time
                     logger.info(
                         "ElevenLabs TTS: playing a %.1f s piece (%d character timings)",
@@ -292,7 +289,7 @@ class StreamingSpeech:
                     logger.exception("Starting a speech piece's visuals failed")
                 while time.monotonic() < piece_end_time:
                     if self.stop_event.wait(0.02):
-                        sounddevice.stop()
+                        self.tts_client.speaker_output.stop()
                         return
         finally:
             self.is_active = False

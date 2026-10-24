@@ -2,10 +2,20 @@ import numpy
 import pytest
 
 from spooky.core.companion_manager import _is_only_filler_words
-from spooky.voice.hands_free_listener import CHUNKS_BEFORE_WAKE_WORD_TO_SEND, HandsFreeListener, ListeningStage
+from spooky.voice.hands_free_listener import (
+    CHUNKS_BEFORE_TALK_OVER_ONSET,
+    CHUNKS_BEFORE_WAKE_WORD_TO_SEND,
+    HandsFreeListener,
+    ListeningStage,
+)
 from spooky.voice.playback_reference import REFERENCE_SAMPLE_RATE, PlaybackReference, resample_to_reference_rate
 from spooky.voice.push_to_talk_shortcut_monitor import TripleTapDetector
-from spooky.voice.speech_turn_detector import MAXIMUM_SPOKEN_TO_TURN_SECONDS, SpeechTurnDetector, TurnEvent
+from spooky.voice.speech_turn_detector import (
+    CHUNKS_IN_A_ROW_TO_DUCK,
+    MAXIMUM_SPOKEN_TO_TURN_SECONDS,
+    SpeechTurnDetector,
+    TurnEvent,
+)
 
 CHUNK_SAMPLES = 800  # 50 ms at 16 kHz
 
@@ -107,6 +117,16 @@ def test_while_spooky_talks_only_sound_that_survives_echo_cancelling_counts():
     assert events.index(TurnEvent.SPEECH_STARTED) * 0.05 <= 0.2
 
 
+def test_a_fainter_hint_of_the_user_over_spooky_ducks_it_but_starts_no_turn():
+    # 15 dB lost to cancelling: too much to be sure it's the user, enough to turn Spooky down.
+    detector = SpeechTurnDetector()
+    events = []
+    for chunk in voice_like_chunks(1.0):
+        events.append(detector.process_chunk(chunk, True, level_before_echo_cancelling=chunk_level(chunk) * 5.6))
+    assert detector.is_someone_talking_over_spooky
+    assert TurnEvent.SPEECH_STARTED not in events
+
+
 # MARK: Hands-free listener
 
 
@@ -189,6 +209,91 @@ def test_ending_the_turn_stops_sending_audio():
     listener.end_turn()
     feed(listener, voice_like_chunks(0.2))
     assert len(received) == count_before
+
+
+def test_spooky_ducks_as_soon_as_the_user_talks_over_it():
+    talked_over_at_chunks = []
+    chunk_number = [0]
+    listener = HandsFreeListener(
+        wake_word_spotter=FakeWakeWordSpotter(hears_at_chunk_number=None),
+        on_wake_word_heard=lambda: None,
+        on_turn_ended=lambda: None,
+        on_talking_over_spooky=lambda: talked_over_at_chunks.append(chunk_number[0]),
+    )
+    # Spooky's own echo, which the canceller takes 25 to 40 dB out of, never ducks it.
+    for chunk in voice_like_chunks(3.0, level=0.01):
+        listener.process_chunk(chunk, True, chunk_level(chunk) * 30)
+    assert talked_over_at_chunks == []
+    # The user's voice survives cancelling: Spooky ducks within its first chunks.
+    for chunk_number[0], chunk in enumerate(voice_like_chunks(1.0)):
+        listener.process_chunk(chunk, True, chunk_level(chunk) * 1.5)
+    assert talked_over_at_chunks and talked_over_at_chunks[0] == CHUNKS_IN_A_ROW_TO_DUCK - 1
+
+
+class RecordingWakeWordSpotter(FakeWakeWordSpotter):
+    def __init__(self, hears_at_chunk_number: int | None) -> None:
+        super().__init__(hears_at_chunk_number)
+        self.heard_chunks: list[bytes] = []
+
+    def accept_chunk(self, pcm16_audio_bytes: bytes) -> bool:
+        self.heard_chunks.append(pcm16_audio_bytes)
+        return super().accept_chunk(pcm16_audio_bytes)
+
+
+def test_over_spooky_the_spotter_hears_the_raw_microphone_and_the_transcriber_the_cleaned_audio():
+    wake_word_spotter = RecordingWakeWordSpotter(hears_at_chunk_number=12)
+    listener, events = make_listener(wake_word_spotter)
+    cleaned_chunks = voice_like_chunks(1.5)
+    raw_chunks = voice_like_chunks(1.5, level=0.08)  # the user plus Spooky's (ducked) voice
+    received = []
+    for cleaned_chunk, raw_chunk in zip(cleaned_chunks, raw_chunks):
+        listener.process_chunk(cleaned_chunk, True, chunk_level(cleaned_chunk) * 1.5, raw_chunk)
+        if events["wake_word_heard"] and not received:
+            listener.attach_turn_audio_sink(received.append)
+    assert events["wake_word_heard"] == 1
+    assert wake_word_spotter.heard_chunks and set(wake_word_spotter.heard_chunks) <= set(raw_chunks)
+    assert received and set(received) <= set(cleaned_chunks)
+
+
+def test_over_spooky_the_spotter_starts_just_before_the_users_first_word():
+    wake_word_spotter = RecordingWakeWordSpotter(hears_at_chunk_number=None)
+    listener, _ = make_listener(wake_word_spotter)
+    # Spooky talking alone: the canceller removes it, but it's loud in the raw microphone.
+    spooky_raw_chunks = voice_like_chunks(1.5, level=0.05)
+    for cleaned_chunk, raw_chunk in zip(silent_chunks(1.5), spooky_raw_chunks):
+        listener.process_chunk(cleaned_chunk, True, chunk_level(raw_chunk), raw_chunk)
+    # Then the user talks over it.
+    user_cleaned_chunks = voice_like_chunks(0.5)
+    user_raw_chunks = voice_like_chunks(0.5, level=0.08)
+    for cleaned_chunk, raw_chunk in zip(user_cleaned_chunks, user_raw_chunks):
+        listener.process_chunk(cleaned_chunk, True, chunk_level(cleaned_chunk) * 1.5, raw_chunk)
+    assert listener.stage == ListeningStage.CHECKING
+    first_user_chunk_number = next(
+        chunk_number for chunk_number, chunk in enumerate(wake_word_spotter.heard_chunks) if chunk in set(user_raw_chunks)
+    )
+    # Spooky's own words before the user's would run into "hey spooky" and hide it.
+    assert first_user_chunk_number <= CHUNKS_BEFORE_TALK_OVER_ONSET
+
+
+def test_without_spooky_talking_the_spotter_hears_the_cleaned_audio():
+    wake_word_spotter = RecordingWakeWordSpotter(hears_at_chunk_number=None)
+    listener, _ = make_listener(wake_word_spotter)
+    cleaned_chunks = voice_like_chunks(1.0)
+    for cleaned_chunk, raw_chunk in zip(cleaned_chunks, voice_like_chunks(1.0, level=0.08)):
+        listener.process_chunk(cleaned_chunk, False, chunk_level(cleaned_chunk), raw_chunk)
+    assert wake_word_spotter.heard_chunks and set(wake_word_spotter.heard_chunks) <= set(cleaned_chunks)
+
+
+def test_nothing_ducks_when_spooky_is_quiet():
+    talked_over = []
+    listener = HandsFreeListener(
+        wake_word_spotter=FakeWakeWordSpotter(hears_at_chunk_number=None),
+        on_wake_word_heard=lambda: None,
+        on_turn_ended=lambda: None,
+        on_talking_over_spooky=lambda: talked_over.append(True),
+    )
+    feed(listener, voice_like_chunks(2.0))
+    assert talked_over == []
 
 
 def test_quieter_voices_do_not_keep_a_turn_going():

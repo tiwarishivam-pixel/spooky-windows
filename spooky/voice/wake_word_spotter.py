@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 SAMPLE_RATE = 16_000
 # Words that come before "spooky" in the wake phrase, as the recognizer writes them.
 WAKE_GREETINGS = {"hey", "hi", "hay", "okay", "ok"}
+# What a clipped or blurred "hey" comes out as at the very start ("a spooky", "he a spooky").
+# Only allowed there: "what a spooky coincidence" must not wake Spooky.
+CLIPPED_GREETINGS = WAKE_GREETINGS | {"a", "he"}
+MOST_WORDS_BEFORE_SPOOKY_AT_THE_START = 2
 # Speech is boosted towards this RMS level (-1..1), by at most MAXIMUM_GAIN, and never turned down.
 TARGET_SPEECH_LEVEL = 0.05
 MAXIMUM_GAIN = 40.0
@@ -42,14 +46,19 @@ WAKE_PHRASE_IN_TRANSCRIPT = re.compile(r"\b(?:hey|hi|hay|okay|ok)\b[\s,.!?-]*spo
 def contains_wake_phrase(recognized_text: str) -> bool:
     """
     "hey spooky" (or hi, hay, okay, ok, and any word starting with "spook")
-    anywhere in the utterance. "a spooky" only counts as its first two words,
-    where it is usually a clipped "hey": "what a spooky coincidence" must not.
+    anywhere in the utterance. At its very start, "a spooky", "he spooky" and
+    "he a spooky" count too: that is how a clipped "hey" comes out, above all
+    when the user talks over Spooky. Further in, "what a spooky coincidence"
+    must not count.
     """
     words = recognized_text.lower().split()
     for word_index in range(1, len(words)):
         if words[word_index].startswith("spook") and words[word_index - 1] in WAKE_GREETINGS:
             return True
-    return len(words) >= 2 and words[0] == "a" and words[1].startswith("spook")
+    for word_index in range(1, min(len(words), MOST_WORDS_BEFORE_SPOOKY_AT_THE_START + 1)):
+        if words[word_index].startswith("spook"):
+            return all(word in CLIPPED_GREETINGS for word in words[:word_index])
+    return False
 
 
 def text_from_wake_phrase(transcript: str) -> str:

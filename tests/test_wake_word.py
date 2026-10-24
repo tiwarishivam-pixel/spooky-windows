@@ -20,6 +20,9 @@ RECOGNIZED_WITH_THE_WAKE_PHRASE = [
     "okay so hey spooky explain this graph",
     "hi spooky",
     "a spooky where is the settings button",
+    # Said over Spooky through speakers, with "hey" blurred.
+    "he a spooky where is the settings button on this page",
+    "he spooky where is the settings button",
 ]
 RECOGNIZED_NEAR_MISSES = [
     "it's a little spooky outside tonight",
@@ -34,6 +37,10 @@ RECOGNIZED_NEAR_MISSES = [
     "hey it's pretty cool",
     "hey there how is your day",
     "scooby doo where are you",
+    "he's a spooky guy",
+    "a very spooky night",
+    "he said a spooky thing",
+    "the spooky house is down the road",
 ]
 
 
