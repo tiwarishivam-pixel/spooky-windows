@@ -33,6 +33,8 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 | Direct | Your own PC, development | Keys in `.env`. The app calls Anthropic, AssemblyAI and ElevenLabs itself |
 | Proxy | Shipping to other people | `SPOOKY_WORKER_URL` set. Every call goes through `worker/` (Cloudflare), which holds the keys |
 
+The installed app (`SpookySetup.exe`, see `docs/RELEASING.md`) is always in proxy mode. It never reads a `.env`: `load_settings_into_environment` applies the public settings baked into the build from `release.env` (`build_settings.json` in the bundle), and real environment variables still win over them.
+
 | Worker route | Upstream | Purpose |
 |-------|----------|---------|
 | `POST /v1/messages` (and `/chat`) | `api.anthropic.com/v1/messages` | Claude vision + streaming (the SDK calls `/v1/messages`) |
@@ -111,9 +113,16 @@ spooky-windows/
 │   │   └── design_system.py        Colors and sizes
 │   └── actions/                    (next phase) letting Spooky click and type for you
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
+├── scripts/                        The installer build
+│   ├── build_installer.ps1         One script: build venv, PyInstaller, key check, licences, Inno Setup
+│   ├── spooky.spec                 PyInstaller one-folder build (build\dist\Spooky\Spooky.exe)
+│   ├── spooky_installer.iss        Inno Setup: per-user SpookySetup.exe, Start menu, start at sign-in
+│   ├── build_steps.py              Bake settings, comtypes wrappers, icon, key check, licence notices
+│   └── licenses/                   GPL/LGPL texts the Qt and FFmpeg notices refer to
 ├── tests/                          pytest
-├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md
+├── docs/                           PORTING_NOTES.md (Swift→Python map), ROADMAP.md, RELEASING.md
 ├── .env.example                    Every setting, documented
+├── release.env.example             Public settings baked into the installer build (worker URL, ...)
 └── run_spooky.bat                  Double-click launcher
 ```
 
@@ -138,6 +147,12 @@ npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler secret put ASSEMBLYAI_API_KEY
 npx wrangler secret put ELEVENLABS_API_KEY
 npx wrangler deploy
+```
+
+Installer (`dist\SpookySetup.exe`; needs Inno Setup 6 and a `release.env` with the worker URL, see `docs/RELEASING.md`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -FreshVenv
 ```
 
 ## Code style & conventions

@@ -12,6 +12,7 @@ Two ways to reach the AI services:
 import json
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,8 +77,34 @@ def _read_environment_value(variable_name: str) -> str | None:
     return os.environ.get(variable_name, "").strip() or None
 
 
+# Written by the installer build. In a frozen (PyInstaller) app PROJECT_ROOT_DIRECTORY
+# is the bundle folder, Spooky\_internal, which is where the build puts this file.
+BAKED_BUILD_SETTINGS_FILE_NAME = "build_settings.json"
+
+
+def load_settings_into_environment() -> None:
+    """Puts Spooky's settings into os.environ. Real environment variables always win.
+
+    From source that is the developer's .env. An installed build never reads a
+    .env: it only has the public settings baked in at build time (the worker URL
+    and the like), so it reaches the AI services through the worker, with no key
+    on the user's PC.
+    """
+    if not getattr(sys, "frozen", False):
+        load_dotenv(PROJECT_ROOT_DIRECTORY / ".env")
+        return
+    baked_settings_path = PROJECT_ROOT_DIRECTORY / BAKED_BUILD_SETTINGS_FILE_NAME
+    try:
+        baked_settings = json.loads(baked_settings_path.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        logger.error("Could not read the settings baked into this build: %s", error)
+        return
+    for setting_name, setting_value in baked_settings.items():
+        os.environ.setdefault(setting_name, setting_value)
+
+
 def load_app_configuration() -> AppConfiguration:
-    load_dotenv(PROJECT_ROOT_DIRECTORY / ".env")
+    load_settings_into_environment()
 
     worker_base_url = (_read_environment_value("SPOOKY_WORKER_URL") or "").rstrip("/") or None
 

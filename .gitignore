@@ -7,3 +7,8 @@ worker/node_modules/
 worker/.dev.vars
 worker/.wrangler/
 scratch_*
+
+# Installer build (scripts/build_installer.ps1)
+build/
+dist/
+release.env
