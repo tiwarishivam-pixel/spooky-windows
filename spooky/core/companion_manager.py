@@ -12,6 +12,10 @@ and hands-free mode (HeyClicky's always-on mode, ctrl tapped three times):
   talking, and when they finish the same pipeline runs. Talk without the wake
   phrase is never sent. A short spoken acknowledgement fills the wait.
 
+and step-by-step walkthroughs (see core/walkthrough_controller.py): an answer
+to "how do I ..." can start one; each later step is asked for with the task
+ledger and a fresh screenshot once the user has clicked where Spooky pointed.
+
 and the first-run onboarding:
   Start -> music -> "hey! i'm spooky" -> intro video -> at 40 s Spooky points
   at something on screen -> video ends -> "press ctrl + alt and introduce yourself"
@@ -40,14 +44,17 @@ from spooky.ai.companion_prompts import (
     ONBOARDING_DEMO_SYSTEM_PROMPT,
     ONBOARDING_DEMO_USER_PROMPT,
     TRANSCRIPTION_KEYTERMS,
+    WALKTHROUGH_STEP_SYSTEM_PROMPT,
 )
 from spooky.ai.drawing_script_parser import parse_drawing_script
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.speech_segmenter import SpeechSegmenter
+from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
 from spooky.core.analytics import SpookyAnalytics
-from spooky.core.app_configuration import AppConfiguration, UserPreferences
+from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences
 from spooky.core.main_thread_invoker import MainThreadInvoker
+from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
@@ -89,6 +96,8 @@ HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
 # While hands-free is on, the log says this often how loud the microphone is
 # against what counts as speech, so "it doesn't hear me" can be diagnosed.
 HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
+# The walkthrough in progress, saved after every step so "continue" survives a restart.
+WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
 # A hands-free "turn" that is only these sounds (a cough heard as "um") is ignored.
 FILLER_WORDS = {"um", "umm", "uh", "uhh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm"}
 
@@ -145,6 +154,19 @@ class CompanionManager(QObject):
         self.drawing_board.became_empty.connect(self._stop_watching_if_answer_finished)
         # True once the current answer turned out to draw or point (main thread only).
         self.is_current_answer_about_screen = False
+        # Step-by-step walkthroughs: guided one click at a time, with the task ledger.
+        self.walkthrough_controller = WalkthroughController(
+            main_thread_invoker=self.main_thread_invoker,
+            ledger_file_path=WALKTHROUGH_LEDGER_FILE_PATH,
+            request_step=self._request_walkthrough_step,
+            show_target_marker=self.drawing_board.show_target_marker,
+            clear_target_marker=self.drawing_board.clear_target_marker,
+            nudge_towards=lambda target_position, bubble_text: self.buddy_overlay_window.navigate_to_screen_point(
+                target_position, bubble_text=bubble_text
+            ),
+            stop_speaking=self._stop_answer_for_walkthrough,
+            say_short_line=self._say_short_line,
+        )
 
         self.claude_vision_client = ClaudeVisionClient(
             app_configuration, model=user_preferences.selected_claude_model
@@ -229,6 +251,7 @@ class CompanionManager(QObject):
 
     def stop(self) -> None:
         self.push_to_talk_shortcut_monitor.stop()
+        self.walkthrough_controller.stop(announce=False)
         self.is_hands_free_enabled = False
         self._cancel_current_dictation()
         self._cancel_current_response()
@@ -685,6 +708,15 @@ class CompanionManager(QObject):
         logger.info("Companion received transcript: %s", final_transcript)
         self.unanswered_hands_free_transcript = final_transcript if was_hands_free_turn else None
         self.analytics.track_user_message_sent(final_transcript)
+        if self.walkthrough_controller.is_active:
+            # During a walkthrough, words are about the task: "stop", "i can't find it", a side question.
+            self.walkthrough_controller.handle_user_words(final_transcript)
+            if not self.walkthrough_controller.is_active:
+                self._set_voice_state(CompanionVoiceState.IDLE)
+                self._schedule_transient_hide_if_needed()
+            return
+        if is_resume_request(final_transcript) and self.walkthrough_controller.resume_saved():
+            return
         self._send_transcript_to_claude_with_screenshot(final_transcript)
 
     def _handle_transcription_error(self, transcription_session: StreamingTranscriptionSession, error: Exception) -> None:
@@ -702,19 +734,75 @@ class CompanionManager(QObject):
             self.current_response_cancellation_event.set()
             self.current_response_cancellation_event = None
 
-    def _send_transcript_to_claude_with_screenshot(self, transcript: str) -> None:
+    def _send_transcript_to_claude_with_screenshot(self, transcript: str, is_walkthrough_step: bool = False) -> None:
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
         cancellation_event = threading.Event()
         self.current_response_cancellation_event = cancellation_event
         self._set_voice_state(CompanionVoiceState.PROCESSING)
+        # A walkthrough step carries its own ledger instead of the conversation, so step 50 costs what step 5 does.
+        conversation_history_snapshot = [] if is_walkthrough_step else list(self.conversation_history)
 
         threading.Thread(
             target=self._run_response_pipeline,
-            args=(transcript, cancellation_event, list(self.conversation_history)),
+            args=(transcript, cancellation_event, conversation_history_snapshot, is_walkthrough_step),
             name="claude-response",
             daemon=True,
         ).start()
+
+    # MARK: - Walkthroughs
+
+    def _request_walkthrough_step(self, event_description: str) -> None:
+        """The walkthrough wants its next step: Claude gets the ledger, what just happened and a fresh screenshot."""
+        ledger = self.walkthrough_controller.ledger
+        if ledger is None:
+            return
+        self.transient_hide_timer.stop()
+        if not self.buddy_overlay_window.is_showing:
+            self.buddy_overlay_window.show_buddy(play_welcome_message=False)
+        self.buddy_overlay_window.cancel_navigation()
+        self.drawing_board.clear_now()
+        logger.info("Walkthrough: asking for the next step (%s)", event_description)
+        step_message = f"task ledger:\n{ledger.to_prompt_text()}\n\nwhat just happened: {event_description}"
+        self._send_transcript_to_claude_with_screenshot(step_message, is_walkthrough_step=True)
+
+    def _stop_answer_for_walkthrough(self) -> None:
+        """The user already did the step: whatever Spooky was still saying about it can stop."""
+        self._cancel_current_response()
+        self.elevenlabs_tts_client.stop_playback()
+        self._set_voice_state(CompanionVoiceState.IDLE)
+
+    def _say_short_line(self, utterance: str) -> None:
+        def speak() -> None:
+            try:
+                self.elevenlabs_tts_client.speak_text(utterance)
+            except Exception as error:
+                logger.error("ElevenLabs TTS error: %s", error)
+
+        threading.Thread(target=speak, name="short-line", daemon=True).start()
+
+    def _give_walkthrough_its_target(
+        self,
+        cancellation_event: threading.Event,
+        refined_target,
+        element_label: str | None,
+        target_screen_capture: ScreenCapture,
+    ) -> None:
+        """Pointing found the control for this step: the walkthrough rings it and checks clicks against it."""
+        if cancellation_event.is_set() or not self.walkthrough_controller.is_active:
+            return
+        target_position = refined_target.position
+        if refined_target.control is None:
+            # Placed on the screenshot: follow the content if it scrolled since.
+            target_position = target_position + self.screen_change_watcher.total_content_offset
+        self.walkthrough_controller.set_target(
+            WalkthroughTarget(
+                label=element_label or "",
+                position=target_position,
+                control=refined_target.control,
+                screen_capture=target_screen_capture,
+            )
+        )
 
     @staticmethod
     def _build_labeled_image(screen_capture: ScreenCapture) -> LabeledImage:
@@ -746,6 +834,7 @@ class CompanionManager(QObject):
         transcript: str,
         cancellation_event: threading.Event,
         conversation_history_snapshot: list[ConversationExchange],
+        is_walkthrough_step: bool = False,
     ) -> None:
         """
         Runs on a background thread. Every UI change goes through the main-thread invoker.
@@ -771,7 +860,8 @@ class CompanionManager(QObject):
             streaming_speech = self.elevenlabs_tts_client.start_streaming_speech(
                 on_speech_error=lambda error: self._handle_speech_error(cancellation_event, error)
             )
-            if self.app_configuration.speak_acknowledgements:
+            # Each walkthrough step comes right after the user's click: no "okay, one sec" every time.
+            if self.app_configuration.speak_acknowledgements and not is_walkthrough_step:
                 acknowledgement_timer = threading.Timer(
                     ACKNOWLEDGEMENT_DELAY_SECONDS,
                     lambda: self._acknowledge_if_still_waiting(streaming_speech, cancellation_event),
@@ -780,6 +870,8 @@ class CompanionManager(QObject):
                 acknowledgement_timer.start()
 
             def speak_piece(piece_text: str, is_final_piece: bool) -> None:
+                # A walkthrough's <step> record is for Spooky, never spoken.
+                piece_text, _ = extract_step_report(piece_text)
                 drawing_script = parse_drawing_script(piece_text)
                 piece_spoken_text = drawing_script.spoken_text
                 if is_final_piece:
@@ -788,7 +880,8 @@ class CompanionManager(QObject):
                     piece_spoken_text = answer_so_far.pointing.spoken_text
                 piece_drawing_commands = drawing_script.drawing_commands
                 if piece_drawing_commands and not answer_so_far.has_visuals:
-                    if self.screen_change_watcher.has_page_changed:
+                    # (A walkthrough handles screen changes itself: the user may already be on the next page.)
+                    if self.screen_change_watcher.has_page_changed and not is_walkthrough_step:
                         # The user moved to another page while Claude was looking at the old one.
                         raise _PageChangedBeforeVisuals()
                     answer_so_far.has_visuals = True
@@ -822,7 +915,7 @@ class CompanionManager(QObject):
 
             full_response_text = self.claude_vision_client.analyze_images_streaming(
                 labeled_images=[self._build_labeled_image(screen_capture) for screen_capture in screen_captures],
-                system_prompt=COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
+                system_prompt=WALKTHROUGH_STEP_SYSTEM_PROMPT if is_walkthrough_step else COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
                 conversation_history=conversation_history_snapshot,
                 user_prompt=transcript,
                 on_text_chunk=speak_ready_pieces,
@@ -837,6 +930,12 @@ class CompanionManager(QObject):
                 logger.info("Explained visually in %d spoken piece(s)", speech_segmenter.handed_out_segment_count)
 
             spoken_text = " ".join(answer_so_far.spoken_pieces)
+            # Before the pointing below starts, so the walkthrough exists when its target arrives.
+            _, step_report = extract_step_report(full_response_text)
+            if is_walkthrough_step:
+                self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.handle_step_reply(step_report))
+            elif step_report is not None and step_report.step is not None:
+                self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.start(step_report, transcript))
             pointing = answer_so_far.pointing
             if pointing is not None and pointing.coordinate_in_screenshot_pixels is not None:
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, pointing.screen_number)
@@ -868,7 +967,8 @@ class CompanionManager(QObject):
                     # A plain spoken answer still fits if the user moves on, so nothing to watch.
                     self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
 
-            self.main_thread_invoker.run_later(lambda: self._remember_exchange(transcript, spoken_text))
+            if not is_walkthrough_step:
+                self.main_thread_invoker.run_later(lambda: self._remember_exchange(transcript, spoken_text))
             self.analytics.track_ai_response_received(spoken_text)
         except _PageChangedBeforeVisuals:
             logger.info("Screen changed while thinking; not giving the answer about the old screen")
@@ -927,6 +1027,10 @@ class CompanionManager(QObject):
         and say so. (While Claude is still thinking this only sets the watcher's
         flag; the response pipeline checks it before answering.)
         """
+        if self.walkthrough_controller.is_active:
+            # During a walkthrough a new page is usually the user doing the step.
+            self.walkthrough_controller.handle_screen_changed()
+            return
         if not self.is_current_answer_about_screen:
             return
         self.is_current_answer_about_screen = False
@@ -945,6 +1049,8 @@ class CompanionManager(QObject):
             or self.buddy_overlay_window.is_busy_navigating
             or self.pending_pointing_refinement_count > 0
             or self.current_response_cancellation_event is not None
+            # A walkthrough keeps watching while it waits: a new page may be the user doing the step.
+            or self.walkthrough_controller.is_waiting_for_action
         )
         if not answer_still_showing:
             self.screen_change_watcher.stop_watching()
@@ -993,6 +1099,11 @@ class CompanionManager(QObject):
                 )
                 self.main_thread_invoker.run_later(
                     lambda: self._point_at_screen_location(cancellation_event, refined_target.position)
+                )
+                self.main_thread_invoker.run_later(
+                    lambda: self._give_walkthrough_its_target(
+                        cancellation_event, refined_target, element_label, target_screen_capture
+                    )
                 )
             finally:
                 self.main_thread_invoker.run_later(self._finish_pointing_refinement)

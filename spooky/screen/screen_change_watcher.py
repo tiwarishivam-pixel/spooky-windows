@@ -224,6 +224,57 @@ def changed_tile_share(previous_snapshot: numpy.ndarray, current_snapshot: numpy
     return changed_tile_count / (CHANGED_TILE_GRID_SIZE * CHANGED_TILE_GRID_SIZE)
 
 
+# MARK: - Waiting for the screen to settle
+
+# Walkthroughs look again only once the screen has stopped changing for this
+# long (a page finished loading, a menu finished opening), but never wait longer
+# than the timeout: some pages animate forever.
+SETTLE_CHECK_INTERVAL_SECONDS = 0.12
+SETTLE_QUIET_SECONDS = 0.5
+SETTLE_TIMEOUT_SECONDS = 6.0
+SETTLE_SNAPSHOT_WIDTH_IN_PIXELS = 240
+# Average change (0-255) below which two snapshots count as the same: a blinking
+# text cursor or a spinner's last frames stay under it.
+SETTLED_MEAN_DIFFERENCE = 1.5
+
+
+def is_settled_difference(previous_snapshot: numpy.ndarray, current_snapshot: numpy.ndarray) -> bool:
+    if previous_snapshot.shape != current_snapshot.shape:
+        return False
+    mean_difference = numpy.mean(numpy.abs(previous_snapshot.astype(numpy.float32) - current_snapshot.astype(numpy.float32)))
+    return float(mean_difference) < SETTLED_MEAN_DIFFERENCE
+
+
+def wait_for_screen_to_settle(physical_screen_area: QRect, stop_event: threading.Event) -> bool:
+    """
+    Blocks (run it on a background thread) until the screen area has looked the
+    same for SETTLE_QUIET_SECONDS. Returns False on the timeout or when stopped.
+    """
+    snapshot_height = max(16, round(SETTLE_SNAPSHOT_WIDTH_IN_PIXELS * physical_screen_area.height() / max(1, physical_screen_area.width())))
+    previous_snapshot = None
+    quiet_seconds = 0.0
+    waited_seconds = 0.0
+    while waited_seconds < SETTLE_TIMEOUT_SECONDS:
+        if stop_event.wait(SETTLE_CHECK_INTERVAL_SECONDS):
+            return False
+        waited_seconds += SETTLE_CHECK_INTERVAL_SECONDS
+        current_snapshot = grab_grey_snapshot(
+            physical_screen_area.x(), physical_screen_area.y(), physical_screen_area.width(), physical_screen_area.height(),
+            SETTLE_SNAPSHOT_WIDTH_IN_PIXELS, snapshot_height,
+        )
+        if current_snapshot is None:
+            continue
+        if previous_snapshot is not None and is_settled_difference(previous_snapshot, current_snapshot):
+            quiet_seconds += SETTLE_CHECK_INTERVAL_SECONDS
+            if quiet_seconds >= SETTLE_QUIET_SECONDS:
+                return True
+        else:
+            quiet_seconds = 0.0
+        previous_snapshot = current_snapshot
+    logger.info("Screen still changing after %.0f s; looking anyway", SETTLE_TIMEOUT_SECONDS)
+    return False
+
+
 # MARK: - Watcher
 
 
