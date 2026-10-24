@@ -56,7 +56,8 @@ def main() -> int:
 
     companion_manager.start()
     # First launch: open the panel so the user sees the intro and the Start button.
-    if not companion_manager.has_completed_onboarding:
+    # Through the worker, also whenever nobody is signed in, since nothing works until they are.
+    if not companion_manager.has_completed_onboarding or companion_manager.needs_sign_in:
         tray_icon.show_panel()
     application.aboutToQuit.connect(companion_manager.stop)
     logging.getLogger(__name__).info(

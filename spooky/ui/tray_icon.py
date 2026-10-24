@@ -77,6 +77,8 @@ class SpookyTrayIcon(QSystemTrayIcon):
         self.activated.connect(self._handle_tray_activated)
         companion_manager.voice_state_changed.connect(self._handle_voice_state_changed)
         companion_manager.user_facing_error.connect(self._show_error_balloon)
+        # Proxy mode: asking before signing in (or after the session ended) opens the panel to sign in.
+        companion_manager.sign_in_requested.connect(self.show_panel)
 
     def show_panel(self) -> None:
         self.companion_panel_window.show_near(self.geometry())

@@ -3,7 +3,9 @@ Claude vision client with streaming. Port of ClaudeAPI.swift, using the
 official Anthropic Python SDK instead of hand-written HTTP + SSE parsing.
 
 In proxy mode the SDK's base_url points at the Cloudflare Worker, which
-swaps in the real API key before forwarding to api.anthropic.com.
+swaps in the real API key before forwarding to api.anthropic.com. Each
+request then also carries the user's session token and says what kind of
+request it is, because only voice questions use up the user's credits.
 """
 
 import base64
@@ -16,6 +18,7 @@ from typing import Callable
 import anthropic
 
 from spooky.core.app_configuration import AppConfiguration
+from spooky.core.spooky_account import SpookyAccount, account_error_from_worker_response, build_worker_request_headers
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,11 @@ LOCATE_ELEMENT_MAX_TOKENS = 1024
 # Models that support the server-side refusal fallback ("default" mode).
 MODELS_WITH_SERVER_SIDE_FALLBACK = {"claude-sonnet-5-5"}
 SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+# What the worker is told each request is (x-spooky-request-kind). Only a question uses a credit.
+REQUEST_KIND_QUESTION = "question"
+REQUEST_KIND_POINTING_CHECK = "pointing-check"
+REQUEST_KIND_ONBOARDING_DEMO = "onboarding-demo"
 
 
 @dataclass(frozen=True)
@@ -58,19 +66,20 @@ def detect_image_media_type(image_bytes: bytes) -> str:
 
 
 class ClaudeVisionClient:
-    def __init__(self, app_configuration: AppConfiguration, model: str) -> None:
+    def __init__(
+        self, app_configuration: AppConfiguration, model: str, spooky_account: SpookyAccount | None = None
+    ) -> None:
         self.model = model
         self.claude_effort = app_configuration.claude_effort
+        self.app_configuration = app_configuration
+        self.spooky_account = spooky_account
 
         if app_configuration.is_using_worker_proxy:
-            extra_headers = {}
-            if app_configuration.worker_app_secret:
-                extra_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
             # The worker overwrites x-api-key with the real secret, so this value is a placeholder.
+            # The worker's own headers (session token) are added per request: the user may sign in later.
             self.anthropic_client = anthropic.Anthropic(
                 api_key="key-lives-on-the-worker",
                 base_url=app_configuration.worker_base_url,
-                default_headers=extra_headers,
                 timeout=120.0,
             )
         else:
@@ -78,6 +87,25 @@ class ClaudeVisionClient:
                 api_key=app_configuration.anthropic_api_key,
                 timeout=120.0,
             )
+
+    def _worker_request_headers(self, request_kind: str) -> dict:
+        """Empty in direct mode, so requests to api.anthropic.com are exactly as before."""
+        if not self.app_configuration.is_using_worker_proxy:
+            return {}
+        request_headers = build_worker_request_headers(self.app_configuration, self.spooky_account)
+        request_headers["x-spooky-request-kind"] = request_kind
+        return request_headers
+
+    def _raise_account_error_if_any(self, error: anthropic.APIStatusError) -> None:
+        """Out of questions, signed out, too fast: the worker's own refusals, raised as account errors."""
+        if not self.app_configuration.is_using_worker_proxy:
+            return
+        account_error = account_error_from_worker_response(error.status_code, error.body)
+        if account_error is None:
+            return
+        if self.spooky_account is not None:
+            self.spooky_account.handle_worker_error(account_error)
+        raise account_error from error
 
     def warm_up_connection_in_background(self) -> None:
         """
@@ -102,11 +130,13 @@ class ClaudeVisionClient:
         user_prompt: str,
         on_text_chunk: Callable[[str], None],
         cancellation_event: threading.Event,
+        request_kind: str = REQUEST_KIND_QUESTION,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
         Calls on_text_chunk with the accumulated text so far after every chunk.
-        Returns the full reply text.
+        Returns the full reply text. Raises an account error (core/spooky_account.py)
+        when the worker refuses the request.
         """
         request_start_time = time.monotonic()
 
@@ -146,6 +176,7 @@ class ClaudeVisionClient:
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
             "output_config": {"effort": self.claude_effort},
+            "extra_headers": self._worker_request_headers(request_kind),
         }
         if self.model in MODELS_WITH_SERVER_SIDE_FALLBACK:
             # If a safety classifier declines, the API retries on a fallback model in the same call.
@@ -153,13 +184,17 @@ class ClaudeVisionClient:
             stream_arguments["fallbacks"] = "default"
 
         accumulated_response_text = ""
-        with self.anthropic_client.beta.messages.stream(**stream_arguments) as response_stream:
-            for text_chunk in response_stream.text_stream:
-                if cancellation_event.is_set():
-                    raise ClaudeResponseCancelled()
-                accumulated_response_text += text_chunk
-                on_text_chunk(accumulated_response_text)
-            final_message = response_stream.get_final_message()
+        try:
+            with self.anthropic_client.beta.messages.stream(**stream_arguments) as response_stream:
+                for text_chunk in response_stream.text_stream:
+                    if cancellation_event.is_set():
+                        raise ClaudeResponseCancelled()
+                    accumulated_response_text += text_chunk
+                    on_text_chunk(accumulated_response_text)
+                final_message = response_stream.get_final_message()
+        except anthropic.APIStatusError as error:
+            self._raise_account_error_if_any(error)
+            raise
 
         if final_message.stop_reason == "refusal":
             raise ClaudeRefusedError(f"Claude declined the request: {final_message.stop_details}")
@@ -178,7 +213,23 @@ class ClaudeVisionClient:
         zoomed-in pointing check. Returns the reply text (a [POINT] tag).
         """
         request_start_time = time.monotonic()
-        response_message = self.anthropic_client.beta.messages.create(
+        try:
+            response_message = self._create_pointing_check_message(image_bytes, system_prompt, user_prompt)
+        except anthropic.APIStatusError as error:
+            self._raise_account_error_if_any(error)
+            raise
+        reply_text = "".join(block.text for block in response_message.content if block.type == "text")
+        logger.info(
+            "Zoomed pointing check in %.1fs (%d input / %d output tokens): %s",
+            time.monotonic() - request_start_time,
+            response_message.usage.input_tokens,
+            response_message.usage.output_tokens,
+            reply_text.strip()[:60],
+        )
+        return reply_text
+
+    def _create_pointing_check_message(self, image_bytes: bytes, system_prompt: str, user_prompt: str):
+        return self.anthropic_client.beta.messages.create(
             model=self.model,
             max_tokens=LOCATE_ELEMENT_MAX_TOKENS,
             system=system_prompt,
@@ -200,13 +251,6 @@ class ClaudeVisionClient:
             ],
             # Finding one element in a close-up is a quick look, not a reasoning task.
             output_config={"effort": "low"},
+            # Uses no question credit (the worker caps how many a question may have).
+            extra_headers=self._worker_request_headers(REQUEST_KIND_POINTING_CHECK),
         )
-        reply_text = "".join(block.text for block in response_message.content if block.type == "text")
-        logger.info(
-            "Zoomed pointing check in %.1fs (%d input / %d output tokens): %s",
-            time.monotonic() - request_start_time,
-            response_message.usage.input_tokens,
-            response_message.usage.output_tokens,
-            reply_text.strip()[:60],
-        )
-        return reply_text
