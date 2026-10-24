@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spooky: ask about anything on your screen</title>
+  <meta name="description" content="Spooky is a little AI buddy for Windows. Ask out loud and it answers by voice, points at the right button and draws on your screen to explain.">
+  <meta property="og:title" content="Spooky: ask about anything on your screen">
+  <meta property="og:description" content="A little AI buddy for Windows that answers out loud, points and draws on your screen to explain.">
+  <meta name="theme-color" content="#3380FF">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Gabarito:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="Spooky home">
+      <svg class="brand-mark" viewBox="-14 -14 28 28" aria-hidden="true"><path d="M0 -11 L9.5 7.5 L-9.5 7.5 Z" transform="rotate(-35)"/></svg>
+      <span>hellospooky</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="#how-it-works">How it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#questions">Questions</a>
+      <a class="nav-download download-link" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe">Download</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-text">
+        <h1>Ask about anything on your screen.</h1>
+        <p class="hero-lead">Spooky is a little buddy that lives on your Windows PC. Ask out loud and it answers by voice, points at the right button and draws on your screen to explain.</p>
+        <div class="download-block">
+          <a class="download-button download-link" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>
+            Download for Windows
+          </a>
+          <p class="download-note">Free to start. For Windows 10 and 11.</p>
+          <p class="other-device-note" hidden>Spooky runs on Windows PCs. Open this page on your Windows computer to install it.</p>
+        </div>
+      </div>
+
+      <figure class="demo" aria-label="Spooky explaining an equation on a worksheet: it frames y = 2x + 3, circles the 2 and labels it the slope, then circles the 3 and draws an arrow to where the line crosses the y axis, while saying each part out loud.">
+        <div class="demo-window">
+          <div class="window-titlebar" aria-hidden="true">
+            <span class="window-title">Lesson 4: straight lines</span>
+            <span class="window-controls"><i></i><i></i><i></i></span>
+          </div>
+          <svg class="demo-canvas" viewBox="0 0 640 400" aria-hidden="true">
+            <defs>
+              <mask id="region-reveal">
+                <path id="region-reveal-path" d="M46 112 H282 Q294 112 294 124 V184 Q294 196 282 196 H46 Q34 196 34 184 V124 Q34 112 46 112 Z" fill="none" stroke="#fff" stroke-width="8"/>
+              </mask>
+            </defs>
+
+            <text class="sheet-heading" x="34" y="44">What do the numbers in this equation mean?</text>
+            <text class="sheet-muted" x="34" y="66">Use the graph to check your answer.</text>
+
+            <text class="equation" y="168">
+              <tspan x="46">y</tspan><tspan x="82">=</tspan><tspan x="124">2x</tspan><tspan x="204">+</tspan><tspan x="244">3</tspan>
+            </text>
+
+            <g class="graph">
+              <rect class="graph-paper" x="352" y="96" width="256" height="264" rx="6"/>
+              <path class="graph-grid" d="M376 96V360M400 96V360M424 96V360M448 96V360M472 96V360M496 96V360M520 96V360M544 96V360M568 96V360M592 96V360M352 108H608M352 132H608M352 156H608M352 180H608M352 204H608M352 228H608M352 252H608M352 276H608M352 324H608M352 348H608"/>
+              <path class="graph-axis" d="M352 300H608M420 96V360"/>
+              <path class="graph-line" d="M362 344L482 104"/>
+              <circle class="graph-point" cx="420" cy="228" r="4"/>
+            </g>
+
+            <g class="ink">
+              <rect class="ink-tint" x="34" y="112" width="260" height="84" rx="12"/>
+              <path class="ink-dashed" d="M46 112 H282 Q294 112 294 124 V184 Q294 196 282 196 H46 Q34 196 34 184 V124 Q34 112 46 112 Z" mask="url(#region-reveal)"/>
+              <path class="ink-stroke" id="ring-slope"/>
+              <path class="ink-stroke" id="ring-intercept"/>
+              <path class="ink-stroke" id="arrow-intercept" d="M266 180 Q332 262 410 234"/>
+              <path class="ink-stroke" id="arrow-head" d="M397 232 L410 234 L401 244"/>
+              <g class="ink-pill" id="pill-slope" transform="translate(146 94)">
+                <rect x="-30" y="-13" width="60" height="26" rx="13"/>
+                <text y="5">slope</text>
+              </g>
+              <g class="ink-pill" id="pill-intercept" transform="translate(506 252)">
+                <rect x="-60" y="-13" width="120" height="26" rx="13"/>
+                <text y="5">crosses y at 3</text>
+              </g>
+            </g>
+
+            <g class="mouse-pointer" transform="translate(548 362)">
+              <path d="M0 0 L0 17 L4.5 13 L7.5 20 L10 19 L7 12.5 L13 12.5 Z"/>
+            </g>
+            <g id="buddy" transform="translate(583 387)">
+              <path class="buddy-triangle" d="M0 -9 L7.8 6.2 L-7.8 6.2 Z" transform="rotate(-35)"/>
+            </g>
+          </svg>
+          <div class="demo-captions" aria-hidden="true">
+            <p class="caption caption-user"><span class="caption-speaker">You</span>Hey Spooky, what do the numbers in this equation mean?</p>
+            <p class="caption caption-spooky" data-step="1"><span class="caption-speaker">Spooky</span>This is a straight line, written as y equals m x plus c.</p>
+            <p class="caption caption-spooky" data-step="2"><span class="caption-speaker">Spooky</span>The 2 in front of x is the slope: the line goes up 2 for every 1 across.</p>
+            <p class="caption caption-spooky" data-step="3"><span class="caption-speaker">Spooky</span>And the 3 is where it crosses the y axis.</p>
+          </div>
+        </div>
+      </figure>
+    </section>
+
+    <section class="features" aria-labelledby="features-heading">
+      <h2 id="features-heading">It doesn't just answer. It shows you.</h2>
+      <p class="section-lead">Excel, Photoshop, DaVinci Resolve, a PDF of your homework: if it's on your screen, Spooky can see it and help.</p>
+      <ul class="feature-list">
+        <li>
+          <svg class="feature-mark" viewBox="0 0 72 56" aria-hidden="true"><path d="M8 46 Q30 40 52 14"/><path d="M40 15 L52 14 L51 26"/></svg>
+          <h3>Points at the thing</h3>
+          <p>Ask where something is and Spooky flies over and points right at it.</p>
+        </li>
+        <li>
+          <svg class="feature-mark" viewBox="0 0 72 56" aria-hidden="true"><path d="M20 12 C40 4 64 14 62 30 C60 46 30 52 14 42 C2 34 8 16 26 11"/></svg>
+          <h3>Draws to explain</h3>
+          <p>Equations, charts, code and maps get circled, framed and labelled on your screen as it talks.</p>
+        </li>
+        <li>
+          <svg class="feature-mark" viewBox="0 0 72 56" aria-hidden="true"><path d="M10 28V28M20 20V36M30 12V44M40 18V38M50 24V32M60 27V29"/></svg>
+          <h3>Talks you through it</h3>
+          <p>Answers out loud in a natural voice, so your eyes stay on your work.</p>
+        </li>
+        <li>
+          <svg class="feature-mark feature-mark-pill" viewBox="0 0 112 56" aria-hidden="true"><rect x="4" y="15" width="104" height="26" rx="13"/><text x="56" y="33">hey spooky</text></svg>
+          <h3>Hands-free</h3>
+          <p>Tap Ctrl three times, then just say "hey spooky". Talk over it any time to ask something else.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="how" id="how-it-works" aria-labelledby="how-heading">
+      <h2 id="how-heading">How it works</h2>
+      <ol class="steps">
+        <li>
+          <span class="step-number" aria-hidden="true">1<svg viewBox="0 0 64 56"><path d="M18 10 C38 2 60 12 58 28 C56 46 26 52 12 42 C0 32 8 14 24 9"/></svg></span>
+          <div>
+            <h3>Download and open Spooky</h3>
+            <p>It sits in your system tray, next to the clock, and its blue triangle follows your mouse.</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">2<svg viewBox="0 0 64 56"><path d="M18 10 C38 2 60 12 58 28 C56 46 26 52 12 42 C0 32 8 14 24 9"/></svg></span>
+          <div>
+            <h3>Ask your question</h3>
+            <p>Hold Ctrl + Alt while you talk, or turn on hands-free and start with "hey spooky".</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">3<svg viewBox="0 0 64 56"><path d="M18 10 C38 2 60 12 58 28 C56 46 26 52 12 42 C0 32 8 14 24 9"/></svg></span>
+          <div>
+            <h3>Watch it explain</h3>
+            <p>Spooky looks at your screen, answers out loud and points or draws to show you exactly where.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="pricing" id="pricing" aria-labelledby="pricing-heading">
+      <h2 id="pricing-heading">Start free</h2>
+      <p class="section-lead">Every plan includes voice answers, pointing, drawing and hands-free mode.</p>
+      <div class="plans">
+        <article class="plan">
+          <h3>Free</h3>
+          <p class="plan-price"><span>$0</span></p>
+          <p class="plan-summary">For trying Spooky out.</p>
+          <ul>
+            <li>30 questions a month</li>
+            <li>Voice, pointing and drawing</li>
+            <li>Hands-free mode</li>
+          </ul>
+          <a class="plan-button download-link" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe">Download for Windows</a>
+        </article>
+        <article class="plan plan-featured">
+          <h3>Pro</h3>
+          <p class="plan-price"><span>$20</span> a month</p>
+          <p class="plan-summary">For learning a new tool every day.</p>
+          <ul>
+            <li>Unlimited questions</li>
+            <li>Our smartest model for every answer</li>
+            <li>Everything in Free</li>
+          </ul>
+          <span class="plan-button plan-button-soon">Coming soon</span>
+        </article>
+      </div>
+    </section>
+
+    <section class="questions" id="questions" aria-labelledby="questions-heading">
+      <h2 id="questions-heading">Questions</h2>
+      <div class="question-list">
+        <details>
+          <summary>Does Spooky watch my screen all the time?</summary>
+          <p>No. Spooky takes a screenshot only when you ask it something, uses it to answer, and doesn't keep it.</p>
+        </details>
+        <details>
+          <summary>Is the microphone always on in hands-free mode?</summary>
+          <p>In hands-free mode Spooky listens for "hey spooky" on your own PC. Nothing you say leaves your computer until you say it. Tap Ctrl three times to turn hands-free off, and Spooky only listens while you hold Ctrl + Alt.</p>
+        </details>
+        <details>
+          <summary>Which computers does it work on?</summary>
+          <p>Windows 10 (version 2004 or newer) and Windows 11, with a microphone and speakers or headphones.</p>
+        </details>
+        <details>
+          <summary>Windows says it protected my PC. Is Spooky safe?</summary>
+          <p>Windows shows that message for new apps it hasn't seen often yet. Click "More info", check that the publisher is Spooky, then click "Run anyway".</p>
+        </details>
+        <details>
+          <summary>How do I uninstall Spooky?</summary>
+          <p>Open Settings, go to Apps, then Installed apps, find Spooky and choose Uninstall.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-heading">
+      <h2 id="closing-heading">Your next question has an answer on screen.</h2>
+      <a class="download-button download-link" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>
+        Download for Windows
+      </a>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <a class="brand" href="#top" aria-label="Spooky home">
+      <svg class="brand-mark" viewBox="-14 -14 28 28" aria-hidden="true"><path d="M0 -11 L9.5 7.5 L-9.5 7.5 Z" transform="rotate(-35)"/></svg>
+      <span>hellospooky</span>
+    </a>
+    <p>&copy; 2026 Spooky. Made for Windows.</p>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>

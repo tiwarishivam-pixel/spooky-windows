@@ -64,6 +64,9 @@ class AppConfiguration:
     posthog_host: str
     # "okay, one sec" while Claude looks, when the answer takes a moment to start.
     speak_acknowledgements: bool = True
+    # Where the offline "hey spooky" model is downloaded from on first launch. None = the
+    # model's official address. Point it at your own copy (same file) to host it yourself.
+    wake_word_model_url: str | None = None
 
     @property
     def is_using_worker_proxy(self) -> bool:
@@ -133,6 +136,7 @@ def load_app_configuration() -> AppConfiguration:
         posthog_host=(_read_environment_value("POSTHOG_HOST") or "https://us.i.posthog.com").rstrip("/"),
         speak_acknowledgements=(_read_environment_value("SPOOKY_ACKNOWLEDGEMENTS") or "on").lower()
         not in ("off", "false", "0", "no"),
+        wake_word_model_url=_read_environment_value("SPOOKY_WAKE_WORD_MODEL_URL"),
     )
 
     if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):

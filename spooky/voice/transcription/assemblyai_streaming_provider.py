@@ -41,6 +41,11 @@ WEBSOCKET_BASE_URL = "wss://streaming.assemblyai.com/v3/ws"
 DIRECT_TOKEN_URL = "https://streaming.assemblyai.com/v3/token?expires_in_seconds=480"
 TARGET_SAMPLE_RATE = 16_000
 EXPLICIT_FINAL_TRANSCRIPT_GRACE_PERIOD_SECONDS = 1.4
+# When the connection only opened after the final request (a hands-free turn
+# starts it at "hey spooky"), the whole question arrives in one burst, and
+# AssemblyAI needed about 2.3 s to catch up; 1.4 s cut "hey spooky, explain..."
+# to "Hey,". The full turn ends the wait early, so this only caps it.
+LATE_CONNECTION_GRACE_PERIOD_SECONDS = 4.0
 PCM16_BYTES_PER_MILLISECOND = TARGET_SAMPLE_RATE * 2 // 1000
 # The final turn's last word ends this close to the end of the audio (the
 # silence before a hands-free turn ends, or a late key release, sits between).
@@ -284,7 +289,7 @@ class AssemblyAIStreamingTranscriptionSession:
             self.websocket_ready_event.set()
             with self.state_lock:
                 if self.is_awaiting_explicit_final_transcript and self.explicit_final_transcript_deadline_timer is None:
-                    self._schedule_explicit_final_transcript_deadline()
+                    self._schedule_explicit_final_transcript_deadline(LATE_CONNECTION_GRACE_PERIOD_SECONDS)
         elif message_type == "turn":
             self._handle_turn_message(message_payload)
         elif message_type == "termination":
@@ -365,7 +370,9 @@ class AssemblyAIStreamingTranscriptionSession:
 
     # MARK: - Final transcript delivery (call with state_lock held)
 
-    def _schedule_explicit_final_transcript_deadline(self) -> None:
+    def _schedule_explicit_final_transcript_deadline(
+        self, grace_period_seconds: float = EXPLICIT_FINAL_TRANSCRIPT_GRACE_PERIOD_SECONDS
+    ) -> None:
         self._cancel_deadline_timer()
 
         def deliver_when_deadline_passes() -> None:
@@ -373,7 +380,7 @@ class AssemblyAIStreamingTranscriptionSession:
                 self._deliver_final_transcript_if_needed(self._best_available_transcript_text())
 
         self.explicit_final_transcript_deadline_timer = threading.Timer(
-            EXPLICIT_FINAL_TRANSCRIPT_GRACE_PERIOD_SECONDS, deliver_when_deadline_passes
+            grace_period_seconds, deliver_when_deadline_passes
         )
         self.explicit_final_transcript_deadline_timer.daemon = True
         self.explicit_final_transcript_deadline_timer.start()

@@ -4,6 +4,8 @@ Phase 1, the Windows port of open-source Clicky, is done: Spooky hears you, sees
 
 The open-source Clicky is only a small part of today's HeyClicky. Everything below comes from the six feature videos on heyclicky.com and its public changelog (v1.0.40 to v1.0.53), checked on 2026-10-22. HeyClicky is Mac-only and closed-source, so each feature is rebuilt here from what it visibly does, not from their code.
 
+**The detailed, up-to-date comparison is [HEYCLICKY_FEATURE_MATCH.md](HEYCLICKY_FEATURE_MATCH.md)** (checked 2026-10-24, covers the whole changelog up to v1.1.1). It goes area by area with HeyClicky's behaviour and release, Spooky's status, effort and priority, and holds the current build order. Where the two documents disagree, follow that one.
+
 ## Feature gap
 
 | # | Feature | What it does in HeyClicky | Spooky today |
@@ -11,7 +13,7 @@ The open-source Clicky is only a small part of today's HeyClicky. Everything bel
 | 1 | Draw on screen, like a teacher at a whiteboard | Explains anything in depth by drawing freely over any app, the way a teacher sketches on a board: free-hand lines and curves, diagrams built up piece by piece, handwritten notes and formulas, underlines and circles, and connectors that link different points into one picture. Not limited to a fixed set of shapes. Each stroke appears while it talks about it. Seen in the videos: proving a² + b² = c² over a Khan Academy video, drawing a walking route between places on a map, marking a measure in sheet music, labelling a 3D app's panels **Done, HeyClicky style** (`ui/drawing_board.py`): drawn straight on the content in one blue ink (lines, curves, arrows, rings, boxes, dashed regions, fading highlights, pill labels), one mark per sentence, each timed to its words, cleared when Spooky stops talking. No board of its own |
 | 2 | Step-by-step walkthroughs, any length | Guides you through a whole task in any app (first beat in FL Studio), watching for each click and waiting for the page to load. HeyClicky caps this at 15 steps. Spooky has no cap: instead of carrying every past step in the conversation, it keeps a small task ledger (the goal, a plan of stages, a checklist of finished steps, the current step and what to look for next). Each step sends only that ledger plus a fresh screenshot, so a 50-step task costs the same per step as a 5-step one and the goal is never lost. The ledger is saved to disk, so "continue" works after a pause, a correction or a restart | One answer per question |
 | 3 | You draw to show it | Hold a shortcut and glide the cursor to draw on the screen yourself ("what is this?"); the drawing goes into the screenshot as context | No |
-| 4 | Hands-free mode | Triple-tap ctrl to turn on always-listening conversation, no key to hold. Status shows Listening / Thinking / Speaking | **Done** (`voice/hands_free_listener.py`): triple-tap ctrl or the tray menu; talk over Spooky to interrupt it (WebRTC echo cancellation); status pill at the top of the screen; a short spoken acknowledgement while Claude looks |
+| 4 | Hands-free mode | Triple-tap ctrl to turn on always-listening conversation, no key to hold. Status shows Listening / Thinking / Speaking | **Done** (`voice/hands_free_listener.py`): triple-tap ctrl or the tray menu; answers only after "hey spooky", heard offline on the PC, so background talk is never sent; say "hey spooky" over Spooky to interrupt it (WebRTC echo cancellation); status pill at the top of the screen; a short spoken acknowledgement while Claude looks |
 | 5 | Do things on the PC (computer use) | Opens apps and sites, plays a song in Spotify, changes volume, switches light mode, sets a reminder, opens sites on a chosen monitor. Asks first: Allow once / Always allow / Not now, by voice or click. Never moves your real cursor for background clicks | No (`spooky/actions/` is empty) |
 | 6 | Background agents | "Start an agent and go work on it in the background": long tasks run while you keep working, shown as cards in a corner with live progress, stop, retry and voice follow-ups. Says out loud when done | No |
 | 7 | Connected apps | Gmail, Calendar, Stripe, Google Ads and more, several accounts per app, plus your own MCP servers by URL or local command | No |
@@ -29,7 +31,7 @@ The open-source Clicky is only a small part of today's HeyClicky. Everything bel
 | 19 | Shortcut choice | Any held combination or a double-tap for each shortcut | Modifier keys only, set in `.env` |
 | 20 | Skills | App-specific know-how (Blender, After Effects); currently paused in HeyClicky | No |
 
-Not planned: the Mac notch, the paid plans and usage limits, teams billing, referrals. Their "proactive agents" (watching your activity unprompted) were removed after privacy complaints, so Spooky won't copy that either.
+Not planned: the Mac notch, teams billing, referrals. Paid plans and usage limits are now planned (subscription credits); see section 16 of [HEYCLICKY_FEATURE_MATCH.md](HEYCLICKY_FEATURE_MATCH.md). Their "proactive agents" (watching your activity unprompted) were removed after privacy complaints, so Spooky won't copy that either.
 
 ## Build order
 

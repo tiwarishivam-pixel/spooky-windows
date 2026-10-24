@@ -12,3 +12,6 @@ scratch_*
 build/
 dist/
 release.env
+
+# Offline "hey spooky" model: bundled here by an installer build, never committed
+models/

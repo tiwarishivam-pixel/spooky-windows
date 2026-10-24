@@ -16,6 +16,11 @@ So a chunk counts as the user when it lost less than 8 dB to cancelling, and
 8 s of Spooky: no echo-only chunk passes, against 25 to 45% of chunks while
 the user talks over it, and over 80% with headphones.)
 
+Once "hey spooky" has been heard, start_turn_at_level remembers how loud the
+person who said it was. For the rest of that turn only sound within 12 dB of
+that counts as them still talking, so quieter voices further away (a TV,
+people across the room) are treated as silence and can't keep the turn going.
+
 Pure numpy, no audio devices, so it can be tested with made-up signals.
 """
 
@@ -30,8 +35,10 @@ SMALLEST_NOISE_FLOOR_LEVEL = 0.0002
 # RMS levels on a -1..1 scale. Speech mostly has to stand out from the room's
 # background (SPEECH_ABOVE_NOISE_RATIO); this floor only rules out near-silence.
 # It is low on purpose: some laptop microphone arrays (Intel Smart Sound, at a
-# low input volume) deliver speech at only about 0.001, with silence gated to 0.
-MINIMUM_SPEECH_LEVEL = 0.0008
+# low input volume) deliver speech at only about 0.001, with silence gated to 0;
+# at 0.0008 such speech was only noticed 1.3 s in. Hands-free only sends what
+# follows "hey spooky", so noticing other sounds too costs nothing but a check.
+MINIMUM_SPEECH_LEVEL = 0.0005
 SPEECH_ABOVE_NOISE_RATIO = 3.0  # about 10 dB over the background
 MINIMUM_SPEECH_LEVEL_WHILE_SPOOKY_TALKS = 0.002  # -54 dBFS
 # Chunks that lost less than this to echo cancelling are the user's voice, not Spooky's echo.
@@ -49,6 +56,9 @@ START_VOICED_SECONDS_WHILE_SPOOKY_TALKS = 0.15
 # A turn ends after this much silence, unless the transcriber ends it sooner.
 DEFAULT_TURN_END_SILENCE_SECONDS = 1.4
 MAXIMUM_TURN_SECONDS = 45.0
+# After the wake phrase: still the same speaker if no more than 12 dB quieter than they said it.
+NEAR_SPEAKER_LEVEL_FRACTION = 10 ** (-12 / 20)
+MAXIMUM_SPOKEN_TO_TURN_SECONDS = 20.0
 
 
 class TurnEvent(enum.Enum):
@@ -78,8 +88,20 @@ class SpeechTurnDetector:
         self.is_in_speech = False
         self.silence_seconds_in_turn = 0.0
         self.turn_seconds = 0.0
+        self.turn_limit_seconds = MAXIMUM_TURN_SECONDS
+        # Set by start_turn_at_level: how loud the person who said the wake phrase was.
+        self.near_speaker_level: float | None = None
         # For the log: the loudest chunk since the last report.
         self.loudest_level_since_report = 0.0
+
+    def start_turn_at_level(self, near_speaker_level: float) -> None:
+        """The wake phrase was just said at this level: a new turn, which only that speaker keeps going."""
+        self.is_in_speech = True
+        self.recent_chunks.clear()
+        self.silence_seconds_in_turn = 0.0
+        self.turn_seconds = 0.0
+        self.turn_limit_seconds = MAXIMUM_SPOKEN_TO_TURN_SECONDS
+        self.near_speaker_level = near_speaker_level
 
     def take_hearing_report(self) -> tuple[float, float, float]:
         """(loudest level heard since the last report, level speech needs, room background), all RMS -1..1."""
@@ -105,6 +127,8 @@ class SpeechTurnDetector:
             sounds_like_voice = self._sounds_like_voice_over_spooky(samples, level, level_before_echo_cancelling)
         else:
             sounds_like_voice = self._sounds_like_voice(samples, level)
+        if self.is_in_speech and self.near_speaker_level is not None:
+            sounds_like_voice = sounds_like_voice and level >= self.near_speaker_level * NEAR_SPEAKER_LEVEL_FRACTION
 
         if not self.is_in_speech:
             if not is_spooky_audible:
@@ -129,7 +153,7 @@ class SpeechTurnDetector:
 
         self.turn_seconds += chunk_seconds
         self.silence_seconds_in_turn = 0.0 if sounds_like_voice else self.silence_seconds_in_turn + chunk_seconds
-        if self.silence_seconds_in_turn >= self.turn_end_silence_seconds - 1e-9 or self.turn_seconds >= MAXIMUM_TURN_SECONDS:
+        if self.silence_seconds_in_turn >= self.turn_end_silence_seconds - 1e-9 or self.turn_seconds >= self.turn_limit_seconds:
             self.end_turn()
             return TurnEvent.TURN_ENDED
         return None
@@ -140,6 +164,8 @@ class SpeechTurnDetector:
         self.recent_chunks.clear()
         self.silence_seconds_in_turn = 0.0
         self.turn_seconds = 0.0
+        self.turn_limit_seconds = MAXIMUM_TURN_SECONDS
+        self.near_speaker_level = None
 
     def _sounds_like_voice(self, samples: numpy.ndarray, level: float) -> bool:
         if level < max(MINIMUM_SPEECH_LEVEL, self.noise_floor_level * SPEECH_ABOVE_NOISE_RATIO):
