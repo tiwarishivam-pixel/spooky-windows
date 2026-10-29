@@ -26,7 +26,10 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
 1. **Python 3.12** with the `py` launcher (the same one used for development).
 2. **Inno Setup 6**: `winget install --id JRSoftware.InnoSetup -e`, or the installer from
    https://jrsoftware.org/isdl.php. The build script finds it in the usual install folders.
-3. **Deploy the worker** and note its address (`https://spooky-proxy.<your-account>.workers.dev`):
+3. **Deploy the worker** and note its address (`https://spooky-proxy.<your-account>.workers.dev`).
+   The worker, not the app, picks Spooky's voice: `ELEVENLABS_VOICE_ID` in `worker/wrangler.toml`
+   is the original app's library voice, which needs a paid ElevenLabs plan. On the free plan, set it
+   to a premade voice first (for example `cgSgspJ2msm6clMCkdW9`, Jessica), or speech fails.
 
    ```bash
    cd worker
