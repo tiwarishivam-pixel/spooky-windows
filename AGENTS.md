@@ -13,7 +13,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **App type**: tray-only Qt app (`QApplication.setQuitOnLastWindowClosed(False)`)
 - **Language / UI**: Python 3.12 + PySide6 (Qt 6). QtMultimedia for the onboarding video and music
 - **Pattern**: one `CompanionManager` (QObject) state machine on the Qt main thread. Background threads (keyboard hook, audio callback, websocket, Claude request) hand work back through `MainThreadInvoker`
-- **AI chat**: Claude Sonnet 5.5 by default, Haiku 5.5 as the cheaper option, through the official `anthropic` SDK with streaming, `effort: low`, and the server-side refusal fallback on Sonnet
+- **AI chat**: Auto by default: `ai/model_router.py` sends short questions with no sign of the screen to Haiku 5.5 and everything else (screen questions, how-tos, explanations, walkthrough steps) to Sonnet 5.5; Sonnet or Haiku can also be picked by hand in the panel. Through the official `anthropic` SDK with streaming, `effort: low`, and the server-side refusal fallback on Sonnet. Every question carries the user's local date, time and time zone, and the previous question keeps its screenshots (labelled "earlier screen") so "the page I just left" works. The log records how long after the question ends the first word is spoken (`Latency: first word`)
 - **Speech to text**: AssemblyAI v3 real-time websocket (`u3-rt-pro`). Fallbacks are OpenAI upload (`gpt-4o-transcribe`) and the built-in Windows recogniser (WinRT)
 - **Text to speech**: ElevenLabs `eleven_flash_v2_5` through its `with-timestamps` endpoint, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed. The per-character timings are what drawings are synced to. Replies are spoken while Claude is still writing them: `ai/speech_segmenter.py` hands out each finished sentence group (never cutting inside a `<draw>` tag), and `StreamingSpeech` fetches the next piece while the current one plays, so the first word comes after a few seconds however long the explanation is. Each piece's drawings start with its audio; a piece with only drawings waits its turn as a silent piece
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
@@ -80,6 +80,7 @@ spooky-windows/
 │   │   ├── drawing_script_parser.py  <draw> tags: shapes + where in the speech each belongs
 │   │   ├── speech_segmenter.py     Cuts the streaming reply into speakable pieces
 │   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
+│   │   ├── model_router.py         Auto model choice: Haiku for quick questions, Sonnet for the screen
 │   │   ├── walkthrough_ledger.py   Walkthrough task ledger + the hidden <step> record Claude keeps it current with
 │   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking

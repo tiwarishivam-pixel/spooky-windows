@@ -160,13 +160,15 @@ class ClaudeVisionClient:
         user_prompt: str,
         on_text_chunk: Callable[[str], None],
         cancellation_event: threading.Event,
+        model: str | None = None,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
         Calls on_text_chunk with the accumulated text so far after every chunk.
-        Returns the full reply text.
+        Returns the full reply text. model overrides the client's model for this request.
         """
         request_start_time = time.monotonic()
+        request_model = model or self.model
 
         messages = build_request_messages(
             labeled_images,
@@ -179,21 +181,21 @@ class ClaudeVisionClient:
         payload_megabytes = sum(len(image.image_bytes) for image in labeled_images + earlier_screen_images) / 1_048_576
         logger.info(
             "Claude streaming request: model=%s, %.1fMB, %d image(s) + %d earlier screen(s)",
-            self.model,
+            request_model,
             payload_megabytes,
             len(labeled_images),
             len(earlier_screen_images),
         )
 
         stream_arguments: dict = {
-            "model": self.model,
+            "model": request_model,
             "max_tokens": RESPONSE_MAX_TOKENS,
             "system": system_prompt,
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
             "output_config": {"effort": self.claude_effort},
         }
-        if self.model in MODELS_WITH_SERVER_SIDE_FALLBACK:
+        if request_model in MODELS_WITH_SERVER_SIDE_FALLBACK:
             # If a safety classifier declines, the API retries on a fallback model in the same call.
             stream_arguments["betas"] = [SERVER_SIDE_FALLBACK_BETA]
             stream_arguments["fallbacks"] = "default"

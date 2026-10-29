@@ -29,6 +29,7 @@ import dataclasses
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -48,6 +49,7 @@ from spooky.ai.companion_prompts import (
     WALKTHROUGH_STEP_SYSTEM_PROMPT,
 )
 from spooky.ai.drawing_script_parser import parse_drawing_script
+from spooky.ai.model_router import AUTO_MODEL_CHOICE, DEEP_MODEL, choose_model_for_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.speech_segmenter import SpeechSegmenter
@@ -139,6 +141,8 @@ class CompanionManager(QObject):
 
         self.voice_state = CompanionVoiceState.IDLE
         self.conversation_history: list[ConversationExchange] = []
+        # When the user let go of the keys (or stopped talking), for the first-word latency log.
+        self.question_finished_at: float | None = None
 
         self.buddy_overlay_window = BuddyOverlayWindow()
         self.buddy_overlay_window.navigation_finished.connect(self._schedule_transient_hide_if_needed)
@@ -175,7 +179,7 @@ class CompanionManager(QObject):
         )
 
         self.claude_vision_client = ClaudeVisionClient(
-            app_configuration, model=user_preferences.selected_claude_model
+            app_configuration, model=self._default_model_for(user_preferences.selected_claude_model)
         )
         # Everything Spooky plays, so the echo canceller can take it back out of the microphone.
         self.playback_reference = PlaybackReference()
@@ -289,7 +293,12 @@ class CompanionManager(QObject):
 
     def set_selected_claude_model(self, model_id: str) -> None:
         self.user_preferences.selected_claude_model = model_id
-        self.claude_vision_client.model = model_id
+        self.claude_vision_client.model = self._default_model_for(model_id)
+
+    @staticmethod
+    def _default_model_for(selected_model_choice: str) -> str:
+        # The zoomed pointing check is about the screen, so with Auto it uses the smarter model.
+        return DEEP_MODEL if selected_model_choice == AUTO_MODEL_CHOICE else selected_model_choice
 
     @property
     def is_spooky_cursor_enabled(self) -> bool:
@@ -604,6 +613,7 @@ class CompanionManager(QObject):
         """The user has stopped talking: get the transcript, as letting go of the keys does."""
         if self.active_transcription_session is None or not self.is_active_session_hands_free:
             return
+        self.question_finished_at = time.monotonic()
         self._set_voice_state(CompanionVoiceState.PROCESSING)
         self.active_transcription_session.request_final_transcript()
 
@@ -698,6 +708,7 @@ class CompanionManager(QObject):
         if not self.is_push_to_talk_held or self.active_transcription_session is None:
             return
         self.is_push_to_talk_held = False
+        self.question_finished_at = time.monotonic()
         logger.info("Push-to-talk: loudest sound %.4f (raw microphone)", self.loudest_push_to_talk_level)
         # With hands-free on, the microphone stays open; the listener starts fresh after this question.
         self.hands_free_listener.end_turn()
@@ -953,7 +964,11 @@ class CompanionManager(QObject):
                     speak_piece(piece_text, is_final_piece=False)
 
             labeled_images = [self._build_labeled_image(screen_capture) for screen_capture in screen_captures]
+            answering_model = choose_model_for_question(
+                transcript, self.user_preferences.selected_claude_model, is_walkthrough_step
+            )
             full_response_text = self.claude_vision_client.analyze_images_streaming(
+                model=answering_model,
                 labeled_images=labeled_images,
                 system_prompt=WALKTHROUGH_STEP_SYSTEM_PROMPT if is_walkthrough_step else COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
                 conversation_history=conversation_history_snapshot,
@@ -1174,6 +1189,9 @@ class CompanionManager(QObject):
             return
         # Spooky has started answering, so talking now interrupts it rather than continuing the question.
         self.unanswered_hands_free_transcript = None
+        if self.question_finished_at is not None:
+            logger.info("Latency: first word %.1fs after the question ended", time.monotonic() - self.question_finished_at)
+            self.question_finished_at = None
         self._set_voice_state(CompanionVoiceState.RESPONDING)
 
     def _remember_exchange(

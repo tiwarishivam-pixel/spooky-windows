@@ -24,11 +24,13 @@ PROJECT_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent.parent
 # Per-user app data lives under %LOCALAPPDATA%\SpookyWindows (logs, preferences).
 APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SpookyWindows"
 
+# "auto" lets ai/model_router.py pick per question: Haiku for quick ones, Sonnet for the screen.
 AVAILABLE_CLAUDE_MODELS = {
+    "auto": "Auto (fast for quick questions, smart for the screen)",
     "claude-sonnet-5-5": "Sonnet 5.5 (smarter)",
     "claude-haiku-5-5": "Haiku 5.5 (cheaper, faster)",
 }
-DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
+DEFAULT_CLAUDE_MODEL = "auto"
 
 logger = logging.getLogger(__name__)
 
