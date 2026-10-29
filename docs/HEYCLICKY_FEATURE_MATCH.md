@@ -78,12 +78,12 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Step-by-step guidance | First guided walkthroughs with rings and narration (v1.0.21); a step-by-step teacher that notices when you click where it said and moves on (v1.0.26) | **Missing**: one answer per question | Walkthrough loop: plan → point and draw step → wait for the click → check → next step | L | P0 |
-| Click detection | Detects your click on the target (v1.0.26) | **Missing** | Low-level mouse hook plus UI Automation element under the click, compared with the target's name and bounds Spooky already finds | M (part of the loop) | P0 |
-| Length | Capped at 5 steps, raised to 15 (v1.0.48) | **Missing** | No cap: the task ledger from `docs/ROADMAP.md` feature 2 (goal, plan, done list, current step) sent with a fresh screenshot each step | – | P0 |
-| Keeps its place | Remembers the goal and finished steps across a "continue" pause (v1.0.48); a running log stops loops back to visited pages (v1.0.53) | **Missing** | The same ledger, saved to disk so it also survives a restart | – | P0 |
-| Waits for slow pages | Waits for a slow page to finish loading before looking again (v1.0.53) | **Partial**: `screen/screen_change_watcher.py` already sees page changes | Treat "screen stopped changing for 500 ms" as loaded | S | P0 |
-| Starts where you are | Asks what you already have instead of assuming a blank start; never repeats a step that just failed (v1.0.53) | **Missing** | Prompt rules plus a "failed steps" list in the ledger | S | P0 |
+| Step-by-step guidance | First guided walkthroughs with rings and narration (v1.0.21); a step-by-step teacher that notices when you click where it said and moves on (v1.0.26) | **Done**: `core/walkthrough_controller.py` points at each step, rings the target and moves on when the user clicks it | Try it with real apps | L | P0 |
+| Click detection | Detects your click on the target (v1.0.26) | **Done**: pynput mouse hook (`screen/click_watcher.py`) plus the target control's exact UI Automation edges | Try it with real apps | M (part of the loop) | P0 |
+| Length | Capped at 5 steps, raised to 15 (v1.0.48) | **Ahead**: no cap; each step sends only the task ledger (`ai/walkthrough_ledger.py`) and a fresh screenshot | Try it with real apps | – | P0 |
+| Keeps its place | Remembers the goal and finished steps across a "continue" pause (v1.0.48); a running log stops loops back to visited pages (v1.0.53) | **Ahead**: the ledger (goal, plan, done steps, failed attempts) is saved after every step; "continue" resumes even after a restart | Try it with real apps | – | P0 |
+| Waits for slow pages | Waits for a slow page to finish loading before looking again (v1.0.53) | **Done**: waits until the screen has stopped changing for 0.5 s (at most 6 s) before looking again | Try it with real apps | S | P0 |
+| Starts where you are | Asks what you already have instead of assuming a blank start; never repeats a step that just failed (v1.0.53) | **Done**: prompt rules (ask what they have, start where the screen shows they are) plus failed attempts in the ledger | Try it with real apps | S | P0 |
 | Lets go of the cursor | After an off-target click the cursor no longer stays stuck (v1.0.53) | **Done** in design: the buddy is its own window and never holds the real cursor | Keep it true inside walkthroughs | – | P0 |
 
 ## 6. Spatial context and screen highlight
@@ -268,7 +268,7 @@ Named helpers with faces, morning suggestions (paused by HeyClicky in v1.1.1), a
 
 In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 
-1. **Step-by-step walkthroughs** with click detection and the task ledger (P0, L).
+1. ~~**Step-by-step walkthroughs** with click detection and the task ledger~~ (done: `core/walkthrough_controller.py`).
 2. **Spatial context**: the user draws on the screen to show what they mean (P0, M).
 3. **Screen memory across the conversation**, including the page just left (P0, S).
 4. **Fast/deep model router and a measured first-word latency** (P0, M).

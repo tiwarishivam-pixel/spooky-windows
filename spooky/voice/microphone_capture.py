@@ -6,6 +6,14 @@ directly, which is exactly what AssemblyAI expects.
 
 Each chunk goes through the echo canceller first, so Spooky's own voice
 coming out of the speakers is removed before anything listens to it.
+
+A recording that stays open a long time can stop hearing anything without
+failing: on a laptop's Intel Smart Sound microphone it kept delivering chunks
+after the laptop slept, but silent ones, so neither hands-free nor
+push-to-talk heard the user, while a freshly opened recording heard normal
+levels. So the stream reports a pause in its audio (on_audio_paused, which
+is what sleep looks like from here), and the manager reopens it then, for
+every push-to-talk press, and now and then while hands-free waits.
 """
 
 import logging
@@ -22,6 +30,8 @@ logger = logging.getLogger(__name__)
 MICROPHONE_SAMPLE_RATE = 16_000
 # 50 ms chunks. AssemblyAI accepts 50-1000 ms per message.
 MICROPHONE_CHUNK_FRAME_COUNT = 800
+# Chunks arrive every 50 ms; a gap this long means the audio stopped (the laptop slept).
+AUDIO_PAUSE_SECONDS = 2.0
 
 
 class MicrophoneUnavailableError(Exception):
@@ -34,21 +44,32 @@ class MicrophoneCapture:
         on_audio_chunk: Callable[[bytes, float, float, bytes], None],
         on_audio_power_level: Callable[[float], None],
         echo_canceller: EchoCanceller | None = None,
+        on_audio_paused: Callable[[float], None] | None = None,
     ) -> None:
         # on_audio_chunk(echo-cancelled pcm16 bytes, time.monotonic() of the chunk's first
         # sample, RMS level before echo cancelling on a -1..1 scale, the raw pcm16 bytes).
         self.on_audio_chunk = on_audio_chunk
         self.on_audio_power_level = on_audio_power_level
         self.echo_canceller = echo_canceller
+        # on_audio_paused(seconds without audio), on the audio thread, when chunks resume after a gap.
+        self.on_audio_paused = on_audio_paused
         self.input_stream: sounddevice.RawInputStream | None = None
+        self.opened_at: float | None = None
+        self.last_chunk_time: float | None = None
 
     @property
     def is_running(self) -> bool:
         return self.input_stream is not None
 
+    @property
+    def seconds_open(self) -> float:
+        return 0.0 if self.opened_at is None else time.monotonic() - self.opened_at
+
     def start(self) -> None:
         if self.input_stream is not None:
             return
+        # A new recording: the time since the last chunk of an old one is not a pause.
+        self.last_chunk_time = None
         try:
             self.input_stream = sounddevice.RawInputStream(
                 samplerate=MICROPHONE_SAMPLE_RATE,
@@ -58,6 +79,7 @@ class MicrophoneCapture:
                 callback=self._handle_audio_block,
             )
             self.input_stream.start()
+            self.opened_at = time.monotonic()
         except sounddevice.PortAudioError as error:
             self.input_stream = None
             raise MicrophoneUnavailableError(
@@ -73,13 +95,19 @@ class MicrophoneCapture:
             self.input_stream.close()
         finally:
             self.input_stream = None
+            self.opened_at = None
             self.on_audio_power_level(0.0)
 
     def _handle_audio_block(self, input_data, frame_count, time_info, status_flags) -> None:
         # Runs on PortAudio's audio thread: keep it short, no UI work here.
         # The callback runs just after the block was recorded; labelling the block
         # by this moment (slightly late) keeps the echo canceller's reference ahead of its echo.
-        capture_start_time = time.monotonic() - frame_count / MICROPHONE_SAMPLE_RATE
+        current_time = time.monotonic()
+        capture_start_time = current_time - frame_count / MICROPHONE_SAMPLE_RATE
+        previous_chunk_time, self.last_chunk_time = self.last_chunk_time, current_time
+        if previous_chunk_time is not None and current_time - previous_chunk_time > AUDIO_PAUSE_SECONDS:
+            if self.on_audio_paused is not None:
+                self.on_audio_paused(current_time - previous_chunk_time)
         raw_audio_chunk_bytes = bytes(input_data)
         level_before_echo_cancelling = _root_mean_square_level(raw_audio_chunk_bytes)
         audio_chunk_bytes = raw_audio_chunk_bytes

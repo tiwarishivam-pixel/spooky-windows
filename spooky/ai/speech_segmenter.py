@@ -4,17 +4,17 @@ being written, so Spooky starts talking within a couple of seconds even when
 the full explanation takes ten seconds to write.
 
 A piece ends at the end of a sentence (". ", "! ", "? "), never inside a
-<draw> tag and never inside a number like 3.5. The first piece is short so
-the voice starts fast; later ones are longer so the speech flows naturally.
-A <draw> tag stays with the words after it, because that is what it
-illustrates.
+<draw> tag or a walkthrough's <step> record, and never inside a number like
+3.5. The first piece is short so the voice starts fast; later ones are longer
+so the speech flows naturally. A <draw> tag stays with the words after it,
+because that is what it illustrates.
 """
 
 FIRST_SEGMENT_MINIMUM_SPOKEN_CHARACTERS = 40
 LATER_SEGMENT_MINIMUM_SPOKEN_CHARACTERS = 140
 SENTENCE_ENDINGS = ".!?"
-DRAW_TAG_OPENING = "<draw>"
-DRAW_TAG_CLOSING = "</draw>"
+# Text between these is never spoken, so a piece never ends inside it.
+UNSPOKEN_TAGS = (("<draw>", "</draw>"), ("<step>", "</step>"))
 
 
 def find_segment_end(text: str, start_index: int, minimum_spoken_characters: int) -> int | None:
@@ -24,19 +24,21 @@ def find_segment_end(text: str, start_index: int, minimum_spoken_characters: int
     count). None if no such sentence end has arrived yet.
     """
     spoken_character_count = 0
-    is_inside_draw_tag = False
+    open_tag_closing: str | None = None
     index = start_index
     while index < len(text):
-        if text.startswith(DRAW_TAG_OPENING, index):
-            is_inside_draw_tag = True
-            index += len(DRAW_TAG_OPENING)
-            continue
-        if text.startswith(DRAW_TAG_CLOSING, index):
-            is_inside_draw_tag = False
-            index += len(DRAW_TAG_CLOSING)
+        if open_tag_closing is None:
+            opened_tag = next((tag_pair for tag_pair in UNSPOKEN_TAGS if text.startswith(tag_pair[0], index)), None)
+            if opened_tag is not None:
+                open_tag_closing = opened_tag[1]
+                index += len(opened_tag[0])
+                continue
+        elif text.startswith(open_tag_closing, index):
+            index += len(open_tag_closing)
+            open_tag_closing = None
             continue
         character = text[index]
-        if not is_inside_draw_tag:
+        if open_tag_closing is None:
             spoken_character_count += 1
             # A sentence has only really ended once whitespace follows; "3." might become "3.5".
             if (
