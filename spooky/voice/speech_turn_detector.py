@@ -18,8 +18,8 @@ So a chunk counts as the user when it lost less than 8 dB to cancelling, and
 short bursts of echo passed every few seconds; the spotter then only heard
 Spooky's own words, which never hold the wake phrase.)
 
-The first sign of someone talking over Spooky is looser: two chunks in a row
-that lost under 20 dB (is_someone_talking_over_spooky). It only ducks Spooky
+The first sign of someone talking over Spooky is looser: a chunk that lost
+under 20 dB (is_someone_talking_over_spooky). It only ducks Spooky
 for a moment, and it comes 0.1 to 1 s sooner, while "hey spooky" is still
 being said.
 
@@ -53,10 +53,10 @@ MOST_LOST_BY_THE_USERS_VOICE_DB = 8.0
 # Enough to duck Spooky (see SpeakerOutput): a duck only turns it down for a moment,
 # so it can follow a weaker hint, and the earlier it comes the more of "hey spooky" is clear.
 MOST_LOST_BY_THE_USERS_VOICE_DB_TO_DUCK = 20.0
-# Echo the canceller lets slip mostly comes one chunk at a time; a voice keeps going.
-# (Simulated rooms: as many talk-overs heard as with one chunk, a third of the ducks
-# from Spooky's echo alone. Three in a row heard fewer.)
-CHUNKS_IN_A_ROW_TO_DUCK = 2
+# How many chunks in a row must pass before Spooky ducks. One: in simulated rooms,
+# waiting for two heard 10 of 18 talk-overs through speakers instead of 13, while
+# saving only short dips (about 1 s each) in a room whose canceller let echo slip.
+CHUNKS_IN_A_ROW_TO_DUCK = 1
 MINIMUM_VOICE_BAND_FRACTION = 0.5
 VOICE_BAND_LOWEST_HZ = 100
 VOICE_BAND_HIGHEST_HZ = 4000
