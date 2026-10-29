@@ -25,10 +25,12 @@ PROJECT_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent.parent
 APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SpookyWindows"
 
 AVAILABLE_CLAUDE_MODELS = {
+    # "auto" lets ai/model_router.py pick Sonnet or Haiku for each question.
+    "auto": "Auto (picks per question)",
     "claude-sonnet-5-5": "Sonnet 5.5 (smarter)",
-    "claude-haiku-5-5": "Haiku 5.5 (cheaper, faster)",
+    "claude-haiku-5-5": "Haiku 5.5 (cheaper)",
 }
-DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
+DEFAULT_CLAUDE_MODEL = "auto"
 
 logger = logging.getLogger(__name__)
 

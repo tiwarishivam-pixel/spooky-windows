@@ -102,13 +102,18 @@ class ClaudeVisionClient:
         user_prompt: str,
         on_text_chunk: Callable[[str], None],
         cancellation_event: threading.Event,
+        model: str | None = None,
+        effort: str | None = None,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
         Calls on_text_chunk with the accumulated text so far after every chunk.
-        Returns the full reply text.
+        Returns the full reply text. model and effort default to the client's own
+        (the router in ai/model_router.py picks them per question).
         """
         request_start_time = time.monotonic()
+        model = model or self.model
+        effort = effort or self.claude_effort
 
         messages: list[dict] = []
         for exchange in conversation_history:
@@ -133,21 +138,24 @@ class ClaudeVisionClient:
 
         payload_megabytes = sum(len(image.image_bytes) for image in labeled_images) / 1_048_576
         logger.info(
-            "Claude streaming request: model=%s, %.1fMB, %d image(s)",
-            self.model,
+            "Claude streaming request: model=%s, effort=%s, %.1fMB, %d image(s)",
+            model,
+            effort,
             payload_megabytes,
             len(labeled_images),
         )
 
         stream_arguments: dict = {
-            "model": self.model,
+            "model": model,
             "max_tokens": RESPONSE_MAX_TOKENS,
-            "system": system_prompt,
+            # The system prompt (about 3,700 tokens) is the same every turn, so it is
+            # cached: later questions within 5 minutes read it at a tenth of the price.
+            "system": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
-            "output_config": {"effort": self.claude_effort},
+            "output_config": {"effort": effort},
         }
-        if self.model in MODELS_WITH_SERVER_SIDE_FALLBACK:
+        if model in MODELS_WITH_SERVER_SIDE_FALLBACK:
             # If a safety classifier declines, the API retries on a fallback model in the same call.
             stream_arguments["betas"] = [SERVER_SIDE_FALLBACK_BETA]
             stream_arguments["fallbacks"] = "default"
@@ -165,9 +173,10 @@ class ClaudeVisionClient:
             raise ClaudeRefusedError(f"Claude declined the request: {final_message.stop_details}")
 
         logger.info(
-            "Claude reply in %.1fs (%d input / %d output tokens)",
+            "Claude reply in %.1fs (%d input + %d cached / %d output tokens)",
             time.monotonic() - request_start_time,
             final_message.usage.input_tokens,
+            final_message.usage.cache_read_input_tokens or 0,
             final_message.usage.output_tokens,
         )
         return accumulated_response_text

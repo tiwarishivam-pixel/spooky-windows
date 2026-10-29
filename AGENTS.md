@@ -13,7 +13,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **App type**: tray-only Qt app (`QApplication.setQuitOnLastWindowClosed(False)`)
 - **Language / UI**: Python 3.12 + PySide6 (Qt 6). QtMultimedia for the onboarding video and music
 - **Pattern**: one `CompanionManager` (QObject) state machine on the Qt main thread. Background threads (keyboard hook, audio callback, websocket, Claude request) hand work back through `MainThreadInvoker`
-- **AI chat**: Claude Sonnet 5.5 by default, Haiku 5.5 as the cheaper option, through the official `anthropic` SDK with streaming, `effort: low`, and the server-side refusal fallback on Sonnet
+- **AI chat**: Claude Sonnet 5.5 and Haiku 5.5 through the official `anthropic` SDK with streaming, `effort: low`, the server-side refusal fallback on Sonnet, and the system prompt cached (`cache_control`, read at a tenth of the price for 5 minutes). The panel's model choice defaults to **Auto**: `ai/model_router.py` sends questions about the screen, how-to questions, asks for detail (at `medium` effort) and long questions to Sonnet, quick general ones to Haiku, with plain word rules so routing costs no time. Measured on the real prompt with a screenshot, Haiku was not faster to its first word than Sonnet (both 1 to 2.5 s), so routing is about cost (a Haiku answer costs about a twentieth). Walkthrough steps and zoomed pointing checks always use Sonnet on Auto. Every answer logs one line, `First word 2.30 s after the question (transcript, screenshot, Claude to first text, voice)` (`core/response_timing.py`)
 - **Speech to text**: AssemblyAI v3 real-time websocket (`u3-rt-pro`). Fallbacks are OpenAI upload (`gpt-4o-transcribe`) and the built-in Windows recogniser (WinRT)
 - **Text to speech**: ElevenLabs `eleven_flash_v2_5` through its `with-timestamps` endpoint, requested as raw PCM (`pcm_22050`) and played with sounddevice, so no MP3 decoder is needed. The per-character timings are what drawings are synced to. Replies are spoken while Claude is still writing them: `ai/speech_segmenter.py` hands out each finished sentence group (never cutting inside a `<draw>` tag), and `StreamingSpeech` fetches the next piece while the current one plays, so the first word comes after a few seconds however long the explanation is. Each piece's drawings start with its audio; a piece with only drawings waits its turn as a silent piece
 - **Screen capture**: `QScreen.grabWindow` per monitor, downscaled to 1280 px on the long edge and saved as JPEG
@@ -71,11 +71,13 @@ spooky-windows/
 │   │   ├── companion_manager.py    Central state machine: push-to-talk, response pipeline, onboarding
 │   │   ├── app_configuration.py    .env settings + persisted user preferences
 │   │   ├── main_thread_invoker.py  Run code on the Qt main thread from any thread
+│   │   ├── response_timing.py      When each stage of an answer happened, for the first-word log line
 │   │   ├── walkthrough_controller.py  Step-by-step walkthroughs: target ring, click check, settle, next step
 │   │   ├── analytics.py            Analytics events (PostHog optional)
 │   │   └── windows_permissions.py  Microphone privacy check + Settings deep links
 │   ├── ai/                         Talking to Claude
 │   │   ├── claude_vision_client.py Streaming vision requests via the Anthropic SDK
+│   │   ├── model_router.py         Auto model choice: Sonnet for screen, how-to and detail, Haiku for quick questions
 │   │   ├── companion_prompts.py    System prompts (voice companion, onboarding demo), keyterms
 │   │   ├── drawing_script_parser.py  <draw> tags: shapes + where in the speech each belongs
 │   │   ├── speech_segmenter.py     Cuts the streaming reply into speakable pieces

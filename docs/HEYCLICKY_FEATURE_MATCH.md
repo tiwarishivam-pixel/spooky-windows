@@ -2,11 +2,11 @@
 
 A feature-by-feature comparison of HeyClicky (the commercial macOS app grown from open-source Clicky) with Spooky for Windows, and the order to build the gaps in.
 
-**Sources, public only, checked on 2026-10-24:** the landing page and FAQ (heyclicky.com), the trust page (heyclicky.com/trust), and the full public changelog (heyclicky.com/changelog, v1.0 of Apr 6, 2026 to v1.1.1 of Oct 23, 2026). HeyClicky's app was not downloaded, installed or decompiled, and no reverse-engineering tools were used. Every HeyClicky behaviour below is described in our own words from what those pages say; the version in brackets is the release that shipped or changed it. Where HeyClicky's pages are silent, the row says so instead of guessing.
+**Sources, public only, checked on 2026-10-24 and again on 2026-10-29 (Windows v1.1.1 to v1.1.3):** the landing page and FAQ (heyclicky.com), the trust page (heyclicky.com/trust), and the full public changelog (heyclicky.com/changelog, v1.0 of Apr 6, 2026 to v1.1.1 of Oct 23, 2026). HeyClicky's app was not downloaded, installed or decompiled, and no reverse-engineering tools were used. Every HeyClicky behaviour below is described in our own words from what those pages say; the version in brackets is the release that shipped or changed it. Where HeyClicky's pages are silent, the row says so instead of guessing.
 
 **What HeyClicky says it runs on** (useful for latency and cost comparisons): a realtime speech-to-speech voice model (`gpt-realtime-2.1`, v1.0.33), a router between a fast model and a deeper one (v1.0.45, v1.0.47), Claude Fable 5 as the screen model for a while (v1.0.31), GPT-6 Luna for its helpers with GPT-6 Sol for deep answers (v1.0.52), a bundled Codex for agents (v1.0.31, v1.0.48), and a native computer-use driver (v1.0.48). Everything is processed in the cloud through Anthropic or OpenAI (trust page).
 
-**The market fact that matters most:** HeyClicky is Mac-only and its landing page has a **Windows waitlist** button. Being the good Windows option before they ship one is time-limited.
+**The market fact that matters most (updated 2026-10-29):** HeyClicky shipped its **first Windows release (v1.1.1) on Oct 23, 2026**, for Windows 10 and 11, with 2D and 3D drawings and background agents. On Oct 24, v1.1.2 and v1.1.3 added self-updating in the background, a small signed installer that is the same file every release (so Windows stops warning about it), and fixes for PCs whose system language writes numbers with commas. Spooky is no longer first on Windows, so a signed installer with auto-update is now a launch requirement, and the case for Spooky rests on what it does better (see the end of this file).
 
 ## How to read the tables
 
@@ -24,8 +24,8 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
 | Ask out loud, it sees the screen and answers aloud | The original product: hold the hotkey, talk, it looks at your screen and replies by voice (v1.0) | **Done**: `core/companion_manager.py`, `ai/claude_vision_client.py`, `voice/elevenlabs_tts_client.py` | None | – | – |
-| Fast first word | Realtime voice surface became the default for voice and typed input (v1.0.21); voice harness rewritten for speed (v1.0.45); sessions and network paths warmed before you speak (v1.0.46); answer starts a couple of seconds after you let go (v1.1.1) | **Partial**: replies are spoken sentence by sentence while Claude writes (`ai/speech_segmenter.py`); Claude and ElevenLabs connections warmed while you talk; "okay, one sec" after 0.9 s (`voice/spoken_acknowledgements.py`) | No measured number yet. Log time from key release to first audio on every turn and set a target (2 s) before changing the pipeline | S (measure) / M (tune) | P0 |
-| Automatic fast/deep model choice | A small router sends quick questions to a fast model and deep or screen-heavy ones to a frontier model; the user never picks (v1.0.26, v1.0.45, v1.0.47) | **Partial**: Sonnet 5.5 or Haiku 5.5 picked by hand in the panel (`core/app_configuration.py`) | Router: Haiku for short or general questions, Sonnet when the question is about the screen or asks to go deeper. Also the main lever on cost per subscriber | M | P0 |
+| Fast first word | Realtime voice surface became the default for voice and typed input (v1.0.21); voice harness rewritten for speed (v1.0.45); sessions and network paths warmed before you speak (v1.0.46); answer starts a couple of seconds after you let go (v1.1.1) | **Measured**: every answer logs `First word … after the question` split into transcript, screenshot, Claude and voice (`core/response_timing.py`); the system prompt is cached; replies are spoken sentence by sentence while Claude writes (`ai/speech_segmenter.py`); "okay, one sec" after 0.9 s (`voice/spoken_acknowledgements.py`). In a test with a made-up app: Claude's first text in 1.7 to 1.9 s, first word of a walkthrough step about 2.1 to 2.3 s after the request | Collect the log line from real use and tune the slowest stage; the target is 2 s | S (measure) / M (tune) | P0 |
+| Automatic fast/deep model choice | A small router sends quick questions to a fast model and deep or screen-heavy ones to a frontier model; the user never picks (v1.0.26, v1.0.45, v1.0.47) | **Done**: Auto in the panel (the default) routes with plain word rules (`ai/model_router.py`): screen, how-to, detail (at medium effort), long questions and short follow-ups to a deep answer go to Sonnet 5.5; quick general questions to Haiku 5.5. Measured: Haiku was not faster to its first word, so the gain is cost (about a twentieth per answer) | Check the routing from real transcripts; a misrouted screen question on Haiku still sees the screenshot | M | P0 |
 | Long answers not cut off | Removed a hard 60 s timeout so deep answers can take minutes (v1.0.47) | **Partial**: 120 s request timeout, 4096 output tokens (`ai/claude_vision_client.py`) | Fine for talk; raise or remove for walkthrough planning and agents | S | P2 |
 | Voice picker | Voice picker with spoken previews (v1.0.21); many new voices including kid-friendly ones (v1.0.15) | **Missing**: one voice from `ELEVENLABS_VOICE_ID` in `.env` | A short curated list of ElevenLabs voices in the panel, each with a preview button | S | P1 |
 | Voice speed | 0.5x to 1.5x in Settings → Voice (v1.0.45) | **Missing** | ElevenLabs `voice_settings.speed` (narrower range) or time-stretching the PCM; drawing timings must scale with it | S | P2 |
@@ -254,7 +254,7 @@ Named helpers with faces, morning suggestions (paused by HeyClicky in v1.1.1), a
 
 ## Where Spooky can beat HeyClicky
 
-1. **Windows first.** HeyClicky is Mac-only with a Windows waitlist on its home page. Shipping a good Windows app before they do is the biggest advantage available.
+1. ~~**Windows first.**~~ Gone: HeyClicky shipped on Windows on Oct 23, 2026. What remains is being the better Windows app: the points below, plus a signed installer and auto-update so it installs as cleanly as theirs.
 2. **Hands-free that works on laptop speakers.** HeyClicky has limited always-on mode to headphones since v1.0.31. Spooky cancels its own voice locally with WebRTC AEC3, so it listens and can be interrupted on plain speakers.
 3. **"Hey Spooky".** HeyClicky's public pages describe no wake word; it relies on the hotkey and triple-tap. Spooky's shipped: it is spotted offline, so talk without it never leaves the PC.
 4. **Pointing that lands on the real control.** Windows UI Automation gives exact names and edges, and Spooky snaps to them or takes a zoomed second look. The same data can check walkthrough clicks and drive computer use without guessing from pixels.
@@ -271,7 +271,7 @@ In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 1. ~~**Step-by-step walkthroughs** with click detection and the task ledger~~ (done: `core/walkthrough_controller.py`).
 2. **Spatial context**: the user draws on the screen to show what they mean (P0, M).
 3. **Screen memory across the conversation**, including the page just left (P0, S).
-4. **Fast/deep model router and a measured first-word latency** (P0, M).
+4. ~~**Fast/deep model router and a measured first-word latency**~~ (done: `ai/model_router.py`, `core/response_timing.py`).
 5. **Captions and typed questions** (P0, M).
 6. **Per-app teaching notes** for the most-used Windows apps (P0, M).
 7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
