@@ -66,7 +66,7 @@ from spooky.ui.voice_status_pill import VoiceStatusPill
 from spooky.ui.window_layering import TopLayerKeeper
 from spooky.voice.echo_canceller import EchoCanceller
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, SpeechTiming, StreamingSpeech
-from spooky.voice.hands_free_listener import HandsFreeListener
+from spooky.voice.hands_free_listener import HandsFreeListener, ListeningStage
 from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE, MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
@@ -98,6 +98,11 @@ HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
 HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # The walkthrough in progress, saved after every step so "continue" survives a restart.
 WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
+# A long-open recording can go silent without failing (seen after the laptop slept), so
+# hands-free reopens it this often while nobody is talking, and push-to-talk always
+# starts with a recording opened just now.
+HANDS_FREE_MICROPHONE_REFRESH_SECONDS = 60.0
+PUSH_TO_TALK_FRESH_MICROPHONE_SECONDS = 5.0
 # A hands-free "turn" that is only these sounds (a cough heard as "um") is ignored.
 FILLER_WORDS = {"um", "umm", "uh", "uhh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm"}
 
@@ -183,6 +188,9 @@ class CompanionManager(QObject):
             on_audio_chunk=self._handle_microphone_chunk,
             on_audio_power_level=self._forward_audio_power_level,
             echo_canceller=self.echo_canceller,
+            on_audio_paused=lambda paused_seconds: self.main_thread_invoker.run_later(
+                lambda: self._reopen_microphone(f"no audio for {paused_seconds:.0f} s, probably the laptop slept")
+            ),
         )
         self.push_to_talk_shortcut_monitor = PushToTalkShortcutMonitor(
             app_configuration.push_to_talk_modifier_keys,
@@ -511,10 +519,19 @@ class CompanionManager(QObject):
         )
         self.set_hands_free_enabled(False)
 
+    def _reopen_microphone(self, reason: str, log_level: int = logging.INFO) -> None:
+        """Main thread: closes and reopens the recording, which brings back one that went silent."""
+        if not self.microphone_capture.is_running:
+            return
+        logger.log(log_level, "Microphone: reopening (%s)", reason)
+        self.microphone_capture.stop()
+        self._update_microphone()
+
     def _log_what_hands_free_hears(self) -> None:
         chunk_count, self.microphone_chunks_since_report = self.microphone_chunks_since_report, 0
         if chunk_count == 0:
             logger.warning("Hands-free: the microphone sent no audio in the last %d s", HANDS_FREE_HEARING_REPORT_MILLISECONDS // 1000)
+            self._reopen_microphone("it sent no audio")
             return
         loudest_raw_level, self.loudest_raw_level_since_report = self.loudest_raw_level_since_report, 0.0
         loudest_level, speech_threshold, background_level = self.hands_free_listener.take_hearing_report()
@@ -526,6 +543,13 @@ class CompanionManager(QObject):
             background_level,
             chunk_count,
         )
+        is_nobody_talking = (
+            self.hands_free_listener.stage == ListeningStage.WAITING
+            and self.active_transcription_session is None
+            and not self.is_push_to_talk_held
+        )
+        if is_nobody_talking and self.microphone_capture.seconds_open > HANDS_FREE_MICROPHONE_REFRESH_SECONDS:
+            self._reopen_microphone("routine refresh", log_level=logging.DEBUG)
 
     def _handle_microphone_chunk(
         self, pcm16_audio_bytes: bytes, capture_start_time: float, level_before_echo_cancelling: float
@@ -619,6 +643,9 @@ class CompanionManager(QObject):
         transcription_session = self._create_transcription_session()
         self.active_transcription_session = transcription_session
         self.loudest_push_to_talk_level = 0.0
+        if self.microphone_capture.seconds_open > PUSH_TO_TALK_FRESH_MICROPHONE_SECONDS:
+            # Hands-free kept the recording open; start this question on a fresh one.
+            self.microphone_capture.stop()
         self.is_push_to_talk_held = True
         transcription_session.start()
 
