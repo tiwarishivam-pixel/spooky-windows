@@ -183,7 +183,7 @@ class CompanionManager(QObject):
         self.transcription_provider = create_transcription_provider(app_configuration)
         logger.info("Speech to text: %s", self.transcription_provider.display_name)
 
-        self.echo_canceller = EchoCanceller(self.playback_reference)
+        self.echo_canceller = EchoCanceller(self.playback_reference, enabled=app_configuration.echo_cancellation)
         self.microphone_capture = MicrophoneCapture(
             on_audio_chunk=self._handle_microphone_chunk,
             on_audio_power_level=self._forward_audio_power_level,

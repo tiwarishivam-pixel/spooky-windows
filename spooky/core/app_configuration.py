@@ -66,6 +66,8 @@ class AppConfiguration:
     # Where the offline "hey spooky" model is downloaded from on first launch. None = the
     # model's official address. Point it at your own copy (same file) to host it yourself.
     wake_word_model_url: str | None = None
+    # Removes Spooky's own voice from the microphone so you can talk over it. Off by default for now.
+    echo_cancellation: bool = False
 
     @property
     def is_using_worker_proxy(self) -> bool:
@@ -110,6 +112,7 @@ def load_app_configuration() -> AppConfiguration:
         speak_acknowledgements=(_read_environment_value("SPOOKY_ACKNOWLEDGEMENTS") or "on").lower()
         not in ("off", "false", "0", "no"),
         wake_word_model_url=_read_environment_value("SPOOKY_WAKE_WORD_MODEL_URL"),
+        echo_cancellation=(_read_environment_value("SPOOKY_ECHO_CANCELLATION") or "off").lower() in ("on", "true", "1", "yes"),
     )
 
     if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):

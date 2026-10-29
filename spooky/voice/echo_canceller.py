@@ -41,11 +41,14 @@ AUDIBLE_REFERENCE_LEVEL = 100.0
 class EchoCanceller:
     """Call clean_chunk from one thread only (the microphone's audio thread)."""
 
-    def __init__(self, playback_reference: PlaybackReference) -> None:
+    def __init__(self, playback_reference: PlaybackReference, enabled: bool = True) -> None:
         self.playback_reference = playback_reference
         self.seconds_of_spooky_heard = 0.0
         self.audio_processing = None
         self.audio_frame_class = None
+        if not enabled:
+            logger.info("Echo cancellation: off (SPOOKY_ECHO_CANCELLATION)")
+            return
         try:
             from livekit import rtc
 
