@@ -23,6 +23,7 @@ from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPainterPa
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -31,11 +32,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from spooky.core.app_configuration import AVAILABLE_CLAUDE_MODELS
+from spooky.core.app_configuration import (
+    AVAILABLE_CLAUDE_MODELS,
+    AVAILABLE_PUSH_TO_TALK_SHORTCUTS,
+    AVAILABLE_VOICE_SPEEDS,
+    AVAILABLE_VOICES,
+)
+from spooky.core.start_with_windows import can_start_with_windows, is_start_with_windows_enabled, set_start_with_windows
+from spooky.voice.microphone_capture import list_microphone_names
 from spooky.core.windows_permissions import has_microphone_permission, open_microphone_privacy_settings
 from spooky.ui.buddy_overlay_window import CompanionVoiceState
 
 PANEL_WIDTH = 320
+CHOICE_BOX_WIDTH = 170
 PANEL_CORNER_RADIUS = 14
 PANEL_BACKGROUND_COLOR = QColor(24, 24, 27)
 PERMISSION_POLL_INTERVAL_MILLISECONDS = 1500
@@ -60,6 +69,12 @@ QPushButton#closeButton { background: transparent; border: none; color: #A1A1AA;
 QPushButton#closeButton:hover { color: #FFFFFF; }
 QLineEdit { color: #FFFFFF; background: #18181B; border: 1px solid #3F3F46; border-radius: 8px; padding: 6px; }
 QCheckBox { color: #E4E4E7; font-family: 'Segoe UI'; font-size: 12px; }
+QComboBox { color: #FFFFFF; background: #27272A; border: 1px solid #3F3F46; border-radius: 8px;
+            padding: 4px 8px; font-family: 'Segoe UI'; font-size: 12px; }
+QComboBox:hover { background: #3F3F46; }
+QComboBox::drop-down { border: none; width: 16px; }
+QComboBox QAbstractItemView { color: #FFFFFF; background: #27272A; selection-background-color: #3380FF;
+                              border: 1px solid #3F3F46; outline: none; }
 """
 
 STATUS_TEXT_BY_VOICE_STATE = {
@@ -87,15 +102,20 @@ def _make_button(text: str, object_name: str | None = None) -> QPushButton:
     return button
 
 
+def tidy_microphone_name(microphone_name: str) -> str:
+    """Windows cuts these names at 31 characters, often inside the brackets: "Microphone Array (Intel® Smart "."""
+    name_before_bracket, bracket, rest = microphone_name.partition(" (")
+    return name_before_bracket if bracket and ")" not in rest else microphone_name.strip()
+
+
 class CompanionPanelWindow(QWidget):
-    def __init__(self, companion_manager, push_to_talk_shortcut_text: str) -> None:
+    def __init__(self, companion_manager) -> None:
         super().__init__(None, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedWidth(PANEL_WIDTH)
         self.setStyleSheet(PANEL_STYLE_SHEET)
 
         self.companion_manager = companion_manager
-        self.push_to_talk_shortcut_text = push_to_talk_shortcut_text
         self.has_microphone_permission = has_microphone_permission()
 
         self.panel_layout = QVBoxLayout(self)
@@ -209,7 +229,7 @@ class CompanionPanelWindow(QWidget):
             self.panel_layout.addWidget(
                 _make_label(
                     "Nothing runs in the background. Spooky only takes a screenshot while you hold "
-                    f"{self.push_to_talk_shortcut_text}.",
+                    f"{self.companion_manager.push_to_talk_shortcut_text}.",
                     "mutedText",
                 )
             )
@@ -219,7 +239,7 @@ class CompanionPanelWindow(QWidget):
                 _make_label("Microphone access was turned off. Grant it below to keep using Spooky.", "mutedText")
             )
         else:
-            self.panel_layout.addWidget(_make_label(f"Hold {self.push_to_talk_shortcut_text} to talk."))
+            self.panel_layout.addWidget(_make_label(f"Hold {self.companion_manager.push_to_talk_shortcut_text} to talk."))
 
     def _add_email_and_start_section(self) -> None:
         needs_email_step = (
@@ -253,6 +273,8 @@ class CompanionPanelWindow(QWidget):
         self.panel_layout.addWidget(start_button)
 
     def _add_permissions_section(self) -> None:
+        if self.has_microphone_permission:
+            return  # Nothing to do, so no room taken: only the microphone ever needs granting.
         self.panel_layout.addSpacing(4)
         self.panel_layout.addWidget(_make_label("PERMISSIONS", "sectionHeading"))
 
@@ -283,7 +305,7 @@ class CompanionPanelWindow(QWidget):
         show_spooky_checkbox.toggled.connect(self.companion_manager.set_spooky_cursor_enabled)
         self.panel_layout.addWidget(show_spooky_checkbox)
 
-        hands_free_checkbox = QCheckBox("Hands-free: answers \"hey spooky\" (tap ctrl 3 times)")
+        hands_free_checkbox = QCheckBox("Hands-free: answers \"hey spooky\"")
         hands_free_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         hands_free_checkbox.setChecked(self.companion_manager.is_hands_free_enabled)
         hands_free_checkbox.toggled.connect(self.companion_manager.set_hands_free_enabled)
@@ -295,7 +317,44 @@ class CompanionPanelWindow(QWidget):
         captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
         self.panel_layout.addWidget(captions_checkbox)
 
-        self.panel_layout.addWidget(_make_label("Tap ctrl twice to type a question instead.", "mutedText"))
+        self.panel_layout.addWidget(_make_label("Tap ctrl 3 times for hands-free, twice to type a question.", "mutedText"))
+
+        if can_start_with_windows():
+            start_with_windows_checkbox = QCheckBox("Start with Windows")
+            start_with_windows_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            start_with_windows_checkbox.setChecked(is_start_with_windows_enabled())
+            start_with_windows_checkbox.toggled.connect(set_start_with_windows)
+            self.panel_layout.addWidget(start_with_windows_checkbox)
+
+        self._add_choice_row(
+            "Voice",
+            [(voice_id, voice_name) for voice_id, voice_name in AVAILABLE_VOICES.items()],
+            self.companion_manager.user_preferences.selected_voice_id,
+            self.companion_manager.set_selected_voice,
+        )
+        self._add_choice_row(
+            "Speed",
+            [(speed, speed_name) for speed, speed_name in AVAILABLE_VOICE_SPEEDS.items()],
+            self.companion_manager.user_preferences.voice_speed,
+            self.companion_manager.set_voice_speed,
+        )
+        saved_microphone_name = self.companion_manager.user_preferences.selected_microphone_name
+        microphone_names = list_microphone_names()
+        if saved_microphone_name and saved_microphone_name not in microphone_names:
+            # Unplugged for now: keep it on the list so the choice isn't silently lost.
+            microphone_names.append(saved_microphone_name)
+        self._add_choice_row(
+            "Microphone",
+            [("", "Windows default")] + [(microphone_name, tidy_microphone_name(microphone_name)) for microphone_name in microphone_names],
+            saved_microphone_name,
+            self.companion_manager.set_selected_microphone,
+        )
+        self._add_choice_row(
+            "Talk shortcut",
+            [(shortcut, shortcut.replace("+", " + ")) for shortcut in AVAILABLE_PUSH_TO_TALK_SHORTCUTS],
+            self.companion_manager.push_to_talk_shortcut_text.replace(" ", ""),
+            self._select_shortcut,
+        )
 
         speech_row = QHBoxLayout()
         speech_row.addWidget(_make_label("Speech to Text", word_wrap=False))
@@ -317,6 +376,26 @@ class CompanionPanelWindow(QWidget):
             model_row.addWidget(model_button)
         self.panel_layout.addLayout(model_row)
         self._add_memory_row()
+
+    def _add_choice_row(self, label_text: str, choices: list, current_value, on_chosen) -> None:
+        choice_row = QHBoxLayout()
+        choice_row.addWidget(_make_label(label_text, word_wrap=False))
+        choice_row.addStretch(1)
+        choice_box = QComboBox()
+        choice_box.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        choice_box.setFixedWidth(CHOICE_BOX_WIDTH)
+        for value, display_name in choices:
+            choice_box.addItem(display_name, value)
+        current_index = next((index for index, (value, _) in enumerate(choices) if value == current_value), 0)
+        choice_box.setCurrentIndex(current_index)
+        # activated, not currentIndexChanged: only when the user picks, never while building.
+        choice_box.activated.connect(lambda index: on_chosen(choice_box.itemData(index)))
+        choice_row.addWidget(choice_box)
+        self.panel_layout.addLayout(choice_row)
+
+    def _select_shortcut(self, shortcut_text: str) -> None:
+        self.companion_manager.set_push_to_talk_shortcut(shortcut_text)
+        self._rebuild_contents()
 
     def _add_memory_row(self) -> None:
         memory_row = QHBoxLayout()

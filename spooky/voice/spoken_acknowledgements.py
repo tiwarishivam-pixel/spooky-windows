@@ -39,6 +39,10 @@ class SpokenAcknowledgements:
         self.last_picked_clip: SynthesizedSpeech | None = None
 
     def prepare_in_background(self) -> None:
+        # Starts over: after a voice change the old clips would be in the wrong voice.
+        with self.ready_clips_lock:
+            self.ready_clips = []
+            self.last_picked_clip = None
         threading.Thread(target=self._load_or_synthesize_all, name="acknowledgements", daemon=True).start()
 
     def pick(self) -> SynthesizedSpeech | None:
@@ -52,8 +56,8 @@ class SpokenAcknowledgements:
 
     def _load_or_synthesize_all(self) -> None:
         for phrase in ACKNOWLEDGEMENT_PHRASES:
-            # The voice is part of the TTS address, so changing voices makes new clips.
-            cache_key = hashlib.sha1(f"{self.tts_client.tts_url}|{ELEVENLABS_MODEL_ID}|{phrase}".encode()).hexdigest()[:20]
+            # The voice is part of the key, so changing voices makes new clips.
+            cache_key = hashlib.sha1(f"{self.tts_client.voice_identity}|{ELEVENLABS_MODEL_ID}|{phrase}".encode()).hexdigest()[:20]
             cache_file_path = CACHE_DIRECTORY / f"{cache_key}.npy"
             try:
                 if cache_file_path.exists():

@@ -121,6 +121,12 @@ class PushToTalkShortcutMonitor:
         self.state_lock = threading.Lock()
         self.keyboard_listener: keyboard.Listener | None = None
 
+    def set_modifier_key_names(self, modifier_key_names: tuple[str, ...]) -> None:
+        with self.state_lock:
+            self.modifier_key_names = modifier_key_names
+            self.held_modifier_names = set()
+            self.is_shortcut_active = False
+
     def start(self) -> None:
         if self.keyboard_listener is not None:
             return

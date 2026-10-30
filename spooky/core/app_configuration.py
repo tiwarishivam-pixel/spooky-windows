@@ -33,6 +33,21 @@ AVAILABLE_CLAUDE_MODELS = {
 }
 DEFAULT_CLAUDE_MODEL = "auto"
 
+# ElevenLabs' premade voices, open to every account. The first entry means the default voice.
+AVAILABLE_VOICES = {
+    "": "Default",
+    "cgSgspJ2msm6clMCkdW9": "Jessica (bright, warm)",
+    "bIHbv24MWmeRgasZH58o": "Will (relaxed)",
+    "SAz9YHcvj6GT2YYXdXww": "River (calm, neutral)",
+    "iP95p4xoKVk53GoZ742B": "Chris (down to earth)",
+    "EXAVITQu4vr4xnSDxMaL": "Sarah (reassuring)",
+    "Xb7hH8MSUJpSbSDYk0k2": "Alice (British, clear)",
+    "onwK4e9ZLuTAKqWW03F9": "Daniel (British, steady)",
+}
+# ElevenLabs accepts 0.7 to 1.2.
+AVAILABLE_VOICE_SPEEDS = {0.85: "Slower", 1.0: "Normal", 1.15: "Faster"}
+AVAILABLE_PUSH_TO_TALK_SHORTCUTS = ("ctrl+alt", "ctrl+shift", "alt+shift", "ctrl+win", "ctrl+alt+shift")
+
 logger = logging.getLogger(__name__)
 
 
@@ -201,6 +216,47 @@ class UserPreferences:
     @is_hands_free_mode_enabled.setter
     def is_hands_free_mode_enabled(self, enabled: bool) -> None:
         self.preference_values["isHandsFreeModeEnabled"] = enabled
+        self._save()
+
+    @property
+    def selected_voice_id(self) -> str:
+        selected_voice = self.preference_values.get("selectedVoiceId", "")
+        return selected_voice if selected_voice in AVAILABLE_VOICES else ""
+
+    @selected_voice_id.setter
+    def selected_voice_id(self, voice_id: str) -> None:
+        self.preference_values["selectedVoiceId"] = voice_id
+        self._save()
+
+    @property
+    def voice_speed(self) -> float:
+        saved_speed = self.preference_values.get("voiceSpeed", 1.0)
+        return saved_speed if saved_speed in AVAILABLE_VOICE_SPEEDS else 1.0
+
+    @voice_speed.setter
+    def voice_speed(self, speed: float) -> None:
+        self.preference_values["voiceSpeed"] = speed
+        self._save()
+
+    @property
+    def selected_microphone_name(self) -> str:
+        """Empty means the Windows default. A name, because device numbers change when things are plugged in."""
+        return str(self.preference_values.get("selectedMicrophoneName", ""))
+
+    @selected_microphone_name.setter
+    def selected_microphone_name(self, microphone_name: str) -> None:
+        self.preference_values["selectedMicrophoneName"] = microphone_name
+        self._save()
+
+    @property
+    def push_to_talk_shortcut(self) -> str | None:
+        """None until the user picks one; then it wins over SPOOKY_PUSH_TO_TALK in .env."""
+        saved_shortcut = self.preference_values.get("pushToTalkShortcut")
+        return saved_shortcut if saved_shortcut in AVAILABLE_PUSH_TO_TALK_SHORTCUTS else None
+
+    @push_to_talk_shortcut.setter
+    def push_to_talk_shortcut(self, shortcut_text: str) -> None:
+        self.preference_values["pushToTalkShortcut"] = shortcut_text
         self._save()
 
     @property

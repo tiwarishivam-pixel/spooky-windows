@@ -58,7 +58,7 @@ from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.ai.user_memory import UserMemory, split_memory_updates
 from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
 from spooky.core.analytics import SpookyAnalytics
-from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences
+from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
 from spooky.core.main_thread_invoker import MainThreadInvoker
 from spooky.core.response_timing import ResponseTiming
 from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
@@ -108,6 +108,7 @@ HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
 # against what counts as speech, so "it doesn't hear me" can be diagnosed.
 HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # The walkthrough in progress, saved after every step so "continue" survives a restart.
+VOICE_PREVIEW_LINE = "hey, this is how i'd sound helping you out."
 MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
 RECENT_CONVERSATION_FILE_PATH = APP_DATA_DIRECTORY / "recent_conversation.json"
 WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
@@ -205,6 +206,8 @@ class CompanionManager(QObject):
         # Everything Spooky plays, so the echo canceller can take it back out of the microphone.
         self.playback_reference = PlaybackReference()
         self.elevenlabs_tts_client = ElevenLabsTTSClient(app_configuration, self.playback_reference)
+        self.elevenlabs_tts_client.selected_voice_id = user_preferences.selected_voice_id
+        self.elevenlabs_tts_client.voice_speed = user_preferences.voice_speed
         self.spoken_acknowledgements = SpokenAcknowledgements(self.elevenlabs_tts_client)
         self.transcription_provider = create_transcription_provider(app_configuration)
         logger.info("Speech to text: %s", self.transcription_provider.display_name)
@@ -218,8 +221,13 @@ class CompanionManager(QObject):
                 lambda: self._reopen_microphone(f"no audio for {paused_seconds:.0f} s, probably the laptop slept")
             ),
         )
+        self.microphone_capture.selected_microphone_name = user_preferences.selected_microphone_name
+        saved_shortcut = user_preferences.push_to_talk_shortcut
+        self.push_to_talk_modifier_keys = (
+            parse_push_to_talk_modifier_keys(saved_shortcut) if saved_shortcut else app_configuration.push_to_talk_modifier_keys
+        )
         self.push_to_talk_shortcut_monitor = PushToTalkShortcutMonitor(
-            app_configuration.push_to_talk_modifier_keys,
+            self.push_to_talk_modifier_keys,
             on_shortcut_transition=lambda transition: self.main_thread_invoker.run_later(
                 lambda: self._handle_shortcut_transition(transition)
             ),
@@ -327,6 +335,38 @@ class CompanionManager(QObject):
         return self.user_preferences.is_spooky_cursor_enabled
 
     @property
+    def push_to_talk_shortcut_text(self) -> str:
+        return " + ".join(self.push_to_talk_modifier_keys)
+
+    def set_push_to_talk_shortcut(self, shortcut_text: str) -> None:
+        self.user_preferences.push_to_talk_shortcut = shortcut_text
+        self.push_to_talk_modifier_keys = parse_push_to_talk_modifier_keys(shortcut_text)
+        self.push_to_talk_shortcut_monitor.set_modifier_key_names(self.push_to_talk_modifier_keys)
+        logger.info("Push-to-talk shortcut is now %s", self.push_to_talk_shortcut_text)
+
+    def set_selected_voice(self, voice_id: str) -> None:
+        self.user_preferences.selected_voice_id = voice_id
+        self.elevenlabs_tts_client.selected_voice_id = voice_id
+        if self.app_configuration.speak_acknowledgements:
+            self.spoken_acknowledgements.prepare_in_background()
+        self._play_voice_preview()
+
+    def set_voice_speed(self, voice_speed: float) -> None:
+        self.user_preferences.voice_speed = voice_speed
+        self.elevenlabs_tts_client.voice_speed = voice_speed
+        self._play_voice_preview()
+
+    def _play_voice_preview(self) -> None:
+        self.elevenlabs_tts_client.stop_playback()
+        self._say_short_line(VOICE_PREVIEW_LINE)
+
+    def set_selected_microphone(self, microphone_name: str) -> None:
+        self.user_preferences.selected_microphone_name = microphone_name
+        self.microphone_capture.selected_microphone_name = microphone_name
+        if self.microphone_capture.is_running:
+            self._reopen_microphone("a different microphone was chosen")
+
+    @property
     def are_captions_enabled(self) -> bool:
         return self.user_preferences.are_captions_enabled
 
@@ -430,9 +470,8 @@ class CompanionManager(QObject):
         return self.onboarding_video_window is not None
 
     def _start_onboarding_prompt(self) -> None:
-        shortcut_text = " + ".join(self.app_configuration.push_to_talk_modifier_keys)
         self.is_onboarding_prompt_showing = True
-        self.buddy_overlay_window.show_onboarding_prompt(f"press {shortcut_text} and introduce yourself")
+        self.buddy_overlay_window.show_onboarding_prompt(f"press {self.push_to_talk_shortcut_text} and introduce yourself")
 
     def perform_onboarding_demo_interaction(self) -> None:
         """Screenshot the cursor's screen and have Claude fly the buddy to something fun on it."""
