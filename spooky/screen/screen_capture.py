@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRect, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 
+from spooky.ui.design_system import OVERLAY_CURSOR_BLUE
+from spooky.ui.pointer_trail import bounding_box, paint_trail_on_screenshot, trail_points_in_screenshot_pixels
+
 # Longest edge of the screenshot we send to Claude. Same as the macOS version.
 SCREENSHOT_MAX_DIMENSION_IN_PIXELS = 1280
 SCREENSHOT_JPEG_QUALITY = 80
@@ -32,6 +35,9 @@ class ScreenCapture:
     full_resolution_image: QImage
     # Physical pixels per logical pixel on this screen (1.5 at 150% scaling).
     device_pixel_ratio: float
+    # Where the user drew with the cursor while asking (left, top, right, bottom in
+    # screenshot pixels), if they did on this screen. The line is painted on the JPEG.
+    pointer_trail_box: tuple[int, int, int, int] | None = None
 
     def logical_to_physical(self, logical_point: QPointF) -> tuple[float, float]:
         """
@@ -57,7 +63,7 @@ class ScreenCaptureError(Exception):
     pass
 
 
-def capture_all_screens_as_jpeg() -> list[ScreenCapture]:
+def capture_all_screens_as_jpeg(pointer_trail_points: list[tuple[float, float]] | None = None) -> list[ScreenCapture]:
     all_screens = QGuiApplication.screens()
     if not all_screens:
         raise ScreenCaptureError("No display available for capture")
@@ -86,6 +92,15 @@ def capture_all_screens_as_jpeg() -> list[ScreenCapture]:
             Qt.TransformationMode.SmoothTransformation,
         )
 
+        # Only on this copy: zoomed pointing checks read the full-resolution one and need it clean.
+        pointer_trail_box = None
+        screenshot_trail_points = trail_points_in_screenshot_pixels(
+            pointer_trail_points or [], screen_geometry, downsized_image.width(), downsized_image.height()
+        )
+        if len(screenshot_trail_points) >= 2:
+            paint_trail_on_screenshot(downsized_image, screenshot_trail_points, OVERLAY_CURSOR_BLUE)
+            pointer_trail_box = bounding_box(screenshot_trail_points)
+
         jpeg_byte_array = QByteArray()
         jpeg_buffer = QBuffer(jpeg_byte_array)
         jpeg_buffer.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -113,6 +128,7 @@ def capture_all_screens_as_jpeg() -> list[ScreenCapture]:
                 # Measured from the capture itself rather than screen.devicePixelRatio(),
                 # so the crop math always matches the pixels we actually have.
                 device_pixel_ratio=full_resolution_image.width() / screen_geometry.width(),
+                pointer_trail_box=pointer_trail_box,
             )
         )
 

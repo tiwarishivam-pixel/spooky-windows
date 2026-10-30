@@ -7,6 +7,7 @@ swaps in the real API key before forwarding to api.anthropic.com.
 """
 
 import base64
+import dataclasses
 import datetime
 import logging
 import threading
@@ -25,6 +26,9 @@ logger = logging.getLogger(__name__)
 RESPONSE_MAX_TOKENS = 4096
 # The zoomed pointing check answers with one short tag; the headroom is for thinking tokens.
 LOCATE_ELEMENT_MAX_TOKENS = 1024
+
+# How long the previous question's screenshot keeps being sent with new questions.
+EARLIER_SCREEN_MAX_AGE_SECONDS = 600.0
 
 # Models that support the server-side refusal fallback ("default" mode).
 MODELS_WITH_SERVER_SIDE_FALLBACK = {"claude-sonnet-5-5"}
@@ -59,6 +63,19 @@ def detect_image_media_type(image_bytes: bytes) -> str:
     if image_bytes[:4] == b"\x89PNG":
         return "image/png"
     return "image/jpeg"
+
+
+def drop_stale_earlier_screens(
+    conversation_history: list[ConversationExchange], seconds_since_last_exchange: float | None
+) -> list[ConversationExchange]:
+    """
+    The previous question's screen is there for "the page I just left". After a
+    long gap it is rarely what the user means, and it costs as much as a fresh
+    screenshot on every question, so it stops being sent.
+    """
+    if seconds_since_last_exchange is None or seconds_since_last_exchange <= EARLIER_SCREEN_MAX_AGE_SECONDS:
+        return list(conversation_history)
+    return [dataclasses.replace(exchange, screenshot_images=()) for exchange in conversation_history]
 
 
 def describe_local_date_and_time(moment: datetime.datetime) -> str:

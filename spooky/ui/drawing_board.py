@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QWidget
 from spooky.ui.design_system import OVERLAY_CURSOR_BLUE
 from spooky.ui.drawing_planner import PlannedDrawing, move_planned_drawing
 from spooky.ui.hand_drawn_strokes import distance_between, stroke_length
+from spooky.ui.pointer_trail import smooth_path_through
 from spooky.ui.window_layering import TopLayerKeeper, exclude_from_screen_capture
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ HIGHLIGHT_FADE_SECONDS = 0.35
 TARGET_MARKER_PADDING_IN_PIXELS = 5.0
 TARGET_MARKER_CORNER_RADIUS = 9.0
 TARGET_MARKER_TINT_ALPHA = 22
+POINTER_TRAIL_WIDTH_IN_PIXELS = 3.0
 
 
 def _ease_out(progress: float) -> float:
@@ -88,6 +90,9 @@ class DrawingBoard(QObject):
         # the marks, it stays after Spooky stops talking, until the user clicks.
         self.target_marker_box: tuple[float, float, float, float] | None = None
         self.target_marker_screen_geometry: QRect | None = None
+        # What the user is drawing with the cursor while they talk (global logical points).
+        self.pointer_trail_points: list[tuple[float, float]] = []
+        self.pointer_trail_screen_geometries: set[QRect] = set()
         self.frame_timer = QTimer(self)
         self.frame_timer.setInterval(FRAME_INTERVAL_MILLISECONDS)
         self.frame_timer.timeout.connect(self._advance_frame)
@@ -111,10 +116,27 @@ class DrawingBoard(QObject):
         )
 
     def clear_now(self) -> None:
-        """Wipes everything, a walkthrough's target ring included."""
+        """Wipes everything, a walkthrough's target ring and the user's trail included."""
         self.target_marker_box = None
         self.target_marker_screen_geometry = None
+        self.pointer_trail_points = []
+        self.pointer_trail_screen_geometries = set()
         self._clear_drawings()
+
+    def set_pointer_trail(self, trail_points: list[tuple[float, float]], screen_geometries: set[QRect]) -> None:
+        self.pointer_trail_points = trail_points
+        self.pointer_trail_screen_geometries = screen_geometries
+        for screen_geometry in screen_geometries:
+            self._canvas_for(screen_geometry).show_canvas()
+        self._repaint_visible_canvases()
+
+    def clear_pointer_trail(self) -> None:
+        if not self.pointer_trail_points:
+            return
+        self.pointer_trail_points = []
+        self.pointer_trail_screen_geometries = set()
+        self._hide_unused_canvases()
+        self._repaint_visible_canvases()
 
     def show_target_marker(self, box: tuple[float, float, float, float], screen_geometry: QRect) -> None:
         """Rings the control a walkthrough step asks the user to click, until clear_target_marker."""
@@ -146,6 +168,7 @@ class DrawingBoard(QObject):
     def _hide_unused_canvases(self) -> None:
         screens_in_use = {self.target_marker_screen_geometry} if self.target_marker_screen_geometry is not None else set()
         screens_in_use.update(drawing.screen_geometry for drawing in self.planned_drawings)
+        screens_in_use.update(self.pointer_trail_screen_geometries)
         for canvas_window in self.canvas_windows_by_screen.values():
             if canvas_window.screen_geometry not in screens_in_use:
                 canvas_window.hide()
@@ -355,6 +378,8 @@ class DrawingCanvasWindow(QWidget):
         if self.drawing_board.target_marker_screen_geometry == self.screen_geometry:
             # Painted at full strength: it doesn't fade with the marks when Spooky stops talking.
             self._paint_target_marker(painter, self.drawing_board.target_marker_box)
+        if self.screen_geometry in self.drawing_board.pointer_trail_screen_geometries:
+            self._paint_pointer_trail(painter)
         painter.setOpacity(self.drawing_board.board_opacity)
         visible_drawings = self.drawing_board.drawings_visible_on(self.screen_geometry, current_time)
         # Highlighter and region tints go under the ink; labels sit on top of everything.
@@ -371,6 +396,14 @@ class DrawingCanvasWindow(QWidget):
             elif planned_drawing.kind == "label":
                 self._paint_label(painter, planned_drawing, progress)
         painter.end()
+
+    def _paint_pointer_trail(self, painter: QPainter) -> None:
+        trail_path = smooth_path_through(self.drawing_board.pointer_trail_points)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(_rounded_pen(INK_EDGE_COLOR, POINTER_TRAIL_WIDTH_IN_PIXELS + INK_EDGE_EXTRA_WIDTH_IN_PIXELS))
+        painter.drawPath(trail_path)
+        painter.setPen(_rounded_pen(INK_COLOR, POINTER_TRAIL_WIDTH_IN_PIXELS))
+        painter.drawPath(trail_path)
 
     def _paint_target_marker(self, painter: QPainter, box: tuple[float, float, float, float]) -> None:
         left, top, right, bottom = box

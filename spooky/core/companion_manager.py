@@ -40,6 +40,7 @@ from spooky.ai.claude_vision_client import (
     ClaudeVisionClient,
     ConversationExchange,
     LabeledImage,
+    drop_stale_earlier_screens,
 )
 from spooky.ai.companion_prompts import (
     COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
@@ -66,6 +67,7 @@ from spooky.screen.screen_change_watcher import ScreenChangeWatcher
 from spooky.ui.drawing_board import DrawingBoard
 from spooky.ui.drawing_planner import DrawingPlanSession, PlannedDrawing, move_planned_drawing
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
+from spooky.ui.pointer_trail import PointerTrailRecorder
 from spooky.ui.voice_status_pill import VoiceStatusPill
 from spooky.ui.window_layering import TopLayerKeeper
 from spooky.voice.echo_canceller import EchoCanceller
@@ -154,6 +156,7 @@ class CompanionManager(QObject):
         self.drawing_board = DrawingBoard(
             self.top_layer_keeper, is_speech_playing=lambda: self.elevenlabs_tts_client.is_playing
         )
+        self.pointer_trail_recorder = PointerTrailRecorder(self.drawing_board)
         # The buddy holds the pen: it moves with each stroke as it is drawn.
         self.buddy_overlay_window.set_pen_position_provider(self.drawing_board.pen_position)
         # Watches the window an answer is about: drawings follow scrolling, and
@@ -186,6 +189,8 @@ class CompanionManager(QObject):
         self.question_finished_time: float | None = None
         # When the last question went to the deeper model, so a short follow-up stays there (main thread only).
         self.last_deep_question_time: float | None = None
+        # When the last answer finished, so an old "earlier screen" stops riding along (main thread only).
+        self.last_exchange_time: float | None = None
         # Everything Spooky plays, so the echo canceller can take it back out of the microphone.
         self.playback_reference = PlaybackReference()
         self.elevenlabs_tts_client = ElevenLabsTTSClient(app_configuration, self.playback_reference)
@@ -448,6 +453,14 @@ class CompanionManager(QObject):
             return
         self.voice_state = voice_state
         self.buddy_overlay_window.set_voice_state(voice_state)
+        # "Circle and ask": the cursor paints while the user talks. The trail stays up
+        # until it has gone into the screenshot and the answer starts.
+        if voice_state == CompanionVoiceState.LISTENING:
+            self.pointer_trail_recorder.start()
+        elif voice_state == CompanionVoiceState.PROCESSING:
+            self.pointer_trail_recorder.stop()
+        else:
+            self.pointer_trail_recorder.clear()
         if self.is_hands_free_enabled:
             self.voice_status_pill.set_voice_state(voice_state)
         self.voice_state_changed.emit(voice_state)
@@ -798,7 +811,7 @@ class CompanionManager(QObject):
         self.current_response_cancellation_event = cancellation_event
         self._set_voice_state(CompanionVoiceState.PROCESSING)
         # A walkthrough step carries its own ledger instead of the conversation, so step 50 costs what step 5 does.
-        conversation_history_snapshot = [] if is_walkthrough_step else list(self.conversation_history)
+        conversation_history_snapshot = [] if is_walkthrough_step else self._conversation_history_for_request()
         model_route = self._pick_model_route(transcript, is_walkthrough_step)
         now = time.monotonic()
         response_timing = ResponseTiming(
@@ -814,6 +827,10 @@ class CompanionManager(QObject):
             daemon=True,
         ).start()
 
+    def _conversation_history_for_request(self) -> list[ConversationExchange]:
+        seconds_since_last_exchange = None if self.last_exchange_time is None else time.monotonic() - self.last_exchange_time
+        return drop_stale_earlier_screens(self.conversation_history, seconds_since_last_exchange)
+
     def _pick_model_route(self, transcript: str, is_walkthrough_step: bool) -> ModelRoute:
         selected_model = self.user_preferences.selected_claude_model
         if is_walkthrough_step:
@@ -828,7 +845,11 @@ class CompanionManager(QObject):
                 None if self.last_deep_question_time is None else time.monotonic() - self.last_deep_question_time
             )
             model_route = route_question(
-                transcript, selected_model, self.app_configuration.claude_effort, seconds_since_last_deep_question
+                transcript,
+                selected_model,
+                self.app_configuration.claude_effort,
+                seconds_since_last_deep_question,
+                user_drew_on_screen=bool(self.pointer_trail_recorder.trail_points),
             )
         if model_route.is_deep:
             self.last_deep_question_time = time.monotonic()
@@ -892,13 +913,14 @@ class CompanionManager(QObject):
     @staticmethod
     def _build_labeled_image(screen_capture: ScreenCapture) -> LabeledImage:
         # Label each image with its real pixel size so Claude's coordinates match the image.
-        return LabeledImage(
-            image_bytes=screen_capture.jpeg_image_bytes,
-            label=(
-                f"{screen_capture.label} (image dimensions: "
-                f"{screen_capture.screenshot_width_in_pixels}x{screen_capture.screenshot_height_in_pixels} pixels)"
-            ),
+        label = (
+            f"{screen_capture.label} (image dimensions: "
+            f"{screen_capture.screenshot_width_in_pixels}x{screen_capture.screenshot_height_in_pixels} pixels)"
         )
+        if screen_capture.pointer_trail_box is not None:
+            left, top, right, bottom = screen_capture.pointer_trail_box
+            label += f" - the user drew on this screen while asking: the bright blue line, from about ({left}, {top}) to ({right}, {bottom})"
+        return LabeledImage(image_bytes=screen_capture.jpeg_image_bytes, label=label)
 
     @staticmethod
     def _map_to_screen_point(screen_capture: ScreenCapture, coordinate_in_screenshot_pixels) -> QPointF:
@@ -1109,7 +1131,7 @@ class CompanionManager(QObject):
 
     def _capture_screens_and_start_watching(self) -> list[ScreenCapture]:
         """Main thread: the screenshot for the question, and the watch on what it shows."""
-        screen_captures = capture_all_screens_as_jpeg()
+        screen_captures = capture_all_screens_as_jpeg(pointer_trail_points=self.pointer_trail_recorder.trail_points)
         self.screen_change_watcher.start_watching(screen_captures)
         return screen_captures
 
@@ -1245,6 +1267,7 @@ class CompanionManager(QObject):
             )
         )
         del self.conversation_history[:-MAXIMUM_CONVERSATION_HISTORY_EXCHANGES]
+        self.last_exchange_time = time.monotonic()
         logger.info("Conversation history: %d exchanges", len(self.conversation_history))
 
     def _finish_response(self, cancellation_event: threading.Event) -> None:

@@ -77,6 +77,7 @@ def route_question(
     selected_model_choice: str,
     default_effort: str,
     seconds_since_last_deep_question: float | None = None,
+    user_drew_on_screen: bool = False,
 ) -> ModelRoute:
     """The model and effort to answer with. A specific model picked in the panel always wins over auto."""
     if selected_model_choice != AUTO_MODEL_CHOICE:
@@ -84,6 +85,9 @@ def route_question(
 
     lowercase_question = question.lower().replace("’", "'")
     words = _WORD_PATTERN.findall(lowercase_question)
+    if user_drew_on_screen:
+        # Whatever the words, they mean the thing they just circled.
+        return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="drew on the screen while asking")
     if DEEP_DIVE_PATTERN.search(lowercase_question):
         return ModelRoute(model=DEEP_MODEL, effort=DEEP_DIVE_EFFORT, reason="asked for detail")
     if HOW_TO_PATTERN.search(lowercase_question) or any(word in WORDS_THAT_NEED_THE_DEEP_MODEL for word in words):
