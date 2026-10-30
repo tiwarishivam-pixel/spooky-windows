@@ -14,6 +14,14 @@ push-to-talk heard the user, while a freshly opened recording heard normal
 levels. So the stream reports a pause in its audio (on_audio_paused, which
 is what sleep looks like from here), and the manager reopens it then, for
 every push-to-talk press, and now and then while hands-free waits.
+
+On that same microphone, Windows' audio processing can also remove everything
+before an app sees it. Windows' own level meter moves, but every normal route
+(MME, DirectSound, WASAPI) delivers silence or near-silence, which comes and goes
+for hours at a time. Raw mode skips that processing and always carried the sound,
+so it is tried first when no particular microphone was chosen. Raw audio needs the
+cleanup in raw_microphone_conditioner.py. If raw mode won't open, the normal route
+is used. SPOOKY_RAW_MICROPHONE=off turns raw mode off.
 """
 
 import logging
@@ -24,6 +32,7 @@ import numpy
 import sounddevice
 
 from spooky.voice.echo_canceller import EchoCanceller
+from spooky.voice.raw_microphone_conditioner import RawMicrophoneConditioner
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +41,8 @@ MICROPHONE_SAMPLE_RATE = 16_000
 MICROPHONE_CHUNK_FRAME_COUNT = 800
 # Chunks arrive every 50 ms; a gap this long means the audio stopped (the laptop slept).
 AUDIO_PAUSE_SECONDS = 2.0
+# PortAudio's eStreamOptionRaw. sounddevice's WasapiSettings has no argument for it.
+WASAPI_STREAM_OPTION_RAW = 1
 
 
 class MicrophoneUnavailableError(Exception):
@@ -81,6 +92,7 @@ class MicrophoneCapture:
         on_audio_power_level: Callable[[float], None],
         echo_canceller: EchoCanceller | None = None,
         on_audio_paused: Callable[[float], None] | None = None,
+        use_raw_microphone: bool = False,
     ) -> None:
         # on_audio_chunk(echo-cancelled pcm16 bytes, time.monotonic() of the chunk's first
         # sample, RMS level before echo cancelling on a -1..1 scale).
@@ -89,7 +101,9 @@ class MicrophoneCapture:
         self.echo_canceller = echo_canceller
         # on_audio_paused(seconds without audio), on the audio thread, when chunks resume after a gap.
         self.on_audio_paused = on_audio_paused
-        self.input_stream: sounddevice.RawInputStream | None = None
+        self.input_stream: sounddevice.RawInputStream | sounddevice.InputStream | None = None
+        self.use_raw_microphone = use_raw_microphone
+        self.raw_microphone_conditioner: RawMicrophoneConditioner | None = None
         # Chosen in the panel; empty means the Windows default.
         self.selected_microphone_name = ""
         self.opened_at: float | None = None
@@ -109,6 +123,9 @@ class MicrophoneCapture:
         # A new recording: the time since the last chunk of an old one is not a pause.
         self.last_chunk_time = None
         device_index = find_input_device_index(self.selected_microphone_name)
+        if device_index is None and self.use_raw_microphone and self._open_raw_stream():
+            self.opened_at = time.monotonic()
+            return
         try:
             try:
                 self._open_stream(device_index)
@@ -125,6 +142,34 @@ class MicrophoneCapture:
                 "Could not open the microphone. Check Windows Settings > Privacy & security > "
                 f"Microphone > 'Let desktop apps access your microphone'. ({error})"
             ) from error
+
+    def _open_raw_stream(self) -> bool:
+        """The Windows default microphone in raw mode. False if that isn't possible here."""
+        try:
+            wasapi_host_api = next(host_api for host_api in sounddevice.query_hostapis() if "WASAPI" in host_api["name"])
+            device_index = wasapi_host_api["default_input_device"]
+            device = sounddevice.query_devices(device_index)
+            sample_rate = int(device["default_samplerate"])
+            wasapi_settings = sounddevice.WasapiSettings()
+            wasapi_settings._streaminfo.streamOption = WASAPI_STREAM_OPTION_RAW
+            self.raw_microphone_conditioner = RawMicrophoneConditioner(sample_rate)
+            # All channels, not mono: asking for one can give only the channel with no microphone on it.
+            input_stream = sounddevice.InputStream(
+                samplerate=sample_rate,
+                channels=min(2, device["max_input_channels"]),
+                dtype="float32",
+                blocksize=sample_rate // 20,
+                device=device_index,
+                extra_settings=wasapi_settings,
+                callback=self._handle_raw_audio_block,
+            )
+            input_stream.start()
+        except (StopIteration, ValueError, AttributeError, sounddevice.PortAudioError) as error:
+            logger.warning("Raw microphone unavailable (%s); using the normal route", error)
+            return False
+        self.input_stream = input_stream
+        logger.info("Microphone: raw mode, %s, %d Hz", device["name"], sample_rate)
+        return True
 
     def _open_stream(self, device_index: int | None) -> None:
         self.input_stream = sounddevice.RawInputStream(
@@ -147,6 +192,10 @@ class MicrophoneCapture:
             self.input_stream = None
             self.opened_at = None
             self.on_audio_power_level(0.0)
+
+    def _handle_raw_audio_block(self, input_data, frame_count, time_info, status_flags) -> None:
+        for chunk_bytes in self.raw_microphone_conditioner.process(input_data):
+            self._handle_audio_block(chunk_bytes, MICROPHONE_CHUNK_FRAME_COUNT, time_info, status_flags)
 
     def _handle_audio_block(self, input_data, frame_count, time_info, status_flags) -> None:
         # Runs on PortAudio's audio thread: keep it short, no UI work here.

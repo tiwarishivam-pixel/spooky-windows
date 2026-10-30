@@ -231,6 +231,18 @@ def test_a_wake_phrase_with_no_question_gives_up_after_a_while():
     assert events["turn_ended"] == 1 and listener.stage == ListeningStage.WAITING
 
 
+def test_a_steady_noisy_microphone_stops_counting_as_someone_talking():
+    # A raw microphone's constant background, loud enough to pass for a voice at first.
+    detector = SpeechTurnDetector(turn_end_silence_seconds=0.7)
+    events = [detector.process_chunk(chunk) for chunk in voice_like_chunks(12.0, level=0.02)]
+    assert events.count(TurnEvent.SPEECH_STARTED) >= 1
+    assert TurnEvent.TURN_ENDED in events
+    assert events.index(TurnEvent.TURN_ENDED) * 0.05 < 8
+    # Once learned it stays background, and a real voice still stands out from it.
+    assert not any(event == TurnEvent.SPEECH_STARTED for event in events[-40:])
+    assert TurnEvent.SPEECH_STARTED in [detector.process_chunk(chunk) for chunk in voice_like_chunks(1.0, level=0.3)]
+
+
 def test_quieter_voices_do_not_keep_a_turn_going():
     detector = SpeechTurnDetector(turn_end_silence_seconds=0.7)
     detector.start_turn_at_level(0.05)

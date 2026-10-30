@@ -27,6 +27,7 @@ called on that thread; the manager hands them to the main thread.
 
 import enum
 import logging
+import os
 import queue
 import threading
 from collections import deque
@@ -50,6 +51,8 @@ CHUNKS_BEFORE_WAKE_WORD_TO_SEND = 50
 WAKE_PHRASE_LEVEL_CHUNK_COUNT = 30
 # If the worker falls this far behind (10 s), old chunks are dropped rather than piling up.
 MOST_WAITING_CHUNKS = 200
+# Only for diagnosing: the log then holds what was said nearby, which isn't kept otherwise.
+SHOULD_LOG_WAKE_WORD_CHECKS = os.environ.get("SPOOKY_LOG_WAKE_WORD_CHECKS", "").lower() == "on"
 # After a bare "hey spooky", how long Spooky waits for the question before going back to waiting.
 WAIT_FOR_QUESTION_CHUNK_COUNT = 160
 
@@ -129,6 +132,8 @@ class HandsFreeListener:
                     event_to_report = self._hear_wake_word()
                 elif turn_event == TurnEvent.TURN_ENDED:
                     # Talking stopped and nobody said "hey spooky": forget it.
+                    if SHOULD_LOG_WAKE_WORD_CHECKS:
+                        logger.info("Wake word check, no phrase: %r", self.wake_word_spotter.text_heard_since_reset)
                     self.stage = ListeningStage.WAITING
                     self.checked_chunks.clear()
             else:
@@ -177,6 +182,8 @@ class HandsFreeListener:
     def _hear_wake_word(self) -> TurnEvent:
         chunks_to_send = list(self.checked_chunks)[-CHUNKS_BEFORE_WAKE_WORD_TO_SEND:]
         wake_phrase_level = max(_chunk_level(chunk) for chunk in chunks_to_send[-WAKE_PHRASE_LEVEL_CHUNK_COUNT:])
+        if SHOULD_LOG_WAKE_WORD_CHECKS:
+            logger.info("Wake word check, heard it: %r", self.wake_word_spotter.text_heard_since_reset)
         self.turn_detector.start_turn_at_level(wake_phrase_level)
         self.stage = ListeningStage.IN_TURN
         self.buffered_turn_chunks = chunks_to_send
