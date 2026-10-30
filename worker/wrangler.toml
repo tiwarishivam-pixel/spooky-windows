@@ -3,4 +3,6 @@ main = "src/index.ts"
 compatibility_date = "2024-01-01"
 
 [vars]
-ELEVENLABS_VOICE_ID = "kPzsL2i3teMYv0FxEYQ6"
+# Jessica, a premade voice the free ElevenLabs plan can use. The original app's library voice
+# (kPzsL2i3teMYv0FxEYQ6) needs a paid plan.
+ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"

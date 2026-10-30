@@ -27,9 +27,12 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
 2. **Inno Setup 6**: `winget install --id JRSoftware.InnoSetup -e`, or the installer from
    https://jrsoftware.org/isdl.php. The build script finds it in the usual install folders.
 3. **Deploy the worker** and note its address (`https://spooky-proxy.<your-account>.workers.dev`).
-   The worker, not the app, picks Spooky's voice: `ELEVENLABS_VOICE_ID` in `worker/wrangler.toml`
-   is the original app's library voice, which needs a paid ElevenLabs plan. On the free plan, set it
-   to a premade voice first (for example `cgSgspJ2msm6clMCkdW9`, Jessica), or speech fails.
+   The worker, not the app, picks Spooky's voice: `ELEVENLABS_VOICE_ID` in `worker/wrangler.toml`.
+   It is set to Jessica, a premade voice the free ElevenLabs plan can use; a library voice needs a
+   paid plan, or speech fails. Also set `SPOOKY_APP_SECRET` to a long random value, and put the same
+   value in `release.env` as `SPOOKY_WORKER_APP_SECRET`: the worker's address is inside the installer,
+   and without the secret anyone who finds it could spend your API credits. It can still be read out
+   of the installed files, so it only stops casual abuse; per-user accounts are the real protection.
 
    ```bash
    cd worker
