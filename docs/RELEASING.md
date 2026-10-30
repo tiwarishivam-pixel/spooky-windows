@@ -32,7 +32,8 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
    paid plan, or speech fails. Also set `SPOOKY_APP_SECRET` to a long random value, and put the same
    value in `release.env` as `SPOOKY_WORKER_APP_SECRET`: the worker's address is inside the installer,
    and without the secret anyone who finds it could spend your API credits. It can still be read out
-   of the installed files, so it only stops casual abuse; per-user accounts are the real protection.
+   of the installed files, so it only stops casual abuse; per-user accounts are the real protection
+   (see "Turning on accounts and payments").
 
    ```bash
    cd worker
@@ -48,10 +49,53 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
    `workers.dev` subdomain once, on the dashboard page `wrangler deploy` links to.
 
 4. **Release settings**: copy `release.env.example` to `release.env` (git-ignored) and set
-   `SPOOKY_WORKER_URL` to the worker's address. The other settings are optional; read the comments
-   (by default the example turns the onboarding video off, since the original one says "Clicky").
+   `SPOOKY_WORKER_URL` to the worker's address. The other settings are optional; read the comments.
 5. **Public releases repository**: create `tiwarishivam-pixel/spooky-releases` as a public
    repository with just a README (`gh repo create tiwarishivam-pixel/spooky-releases --public --add-readme`).
+
+## Turning on accounts and payments
+
+Until this is done, the live worker has no per-user limit: every install spends your API credits.
+
+**The order matters.** A worker with accounts refuses every request without a session, and copies
+of Spooky from before accounts (0.1.1 and older) can't sign in, so they stop answering the moment
+it is deployed. Build and test the new installer first (against a local worker, or a second worker
+with another `name`), then deploy the worker and publish the release together.
+
+1. **Set spending limits today**, whatever else happens: Anthropic Console (Settings > Limits),
+   ElevenLabs and AssemblyAI. A limit is what stops a bad day from becoming a large bill.
+2. **Sign-in email.** Create a Resend account, verify a domain you own, and create an API key. Put
+   the From address in `SIGN_IN_EMAIL_FROM` in `worker/wrangler.toml`.
+3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $20 a month price, and
+   put its `price_...` ID in `STRIPE_PRO_PRICE_ID`. Create a restricted `rk_live_` key with write
+   access to Customers, Checkout Sessions and Customer Portal sessions, and read access to
+   Subscriptions. Turn on the Customer Portal. Add a webhook endpoint at `<worker>/stripe/webhook` for
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded` and
+   `customer.subscription.created`, `.updated` and `.deleted`, and note its `whsec_` signing secret.
+   (Without Stripe the worker still runs: everyone is on the free plan and Upgrade says it isn't set up.)
+4. **Database and secrets**, in a real terminal, pasting each value when asked:
+
+   ```bash
+   cd worker
+   npx wrangler d1 create spooky-accounts
+   ```
+
+   Paste the `database_id` it prints into `wrangler.toml`, then:
+
+   ```bash
+   npm run migrate:remote
+   npx wrangler secret put SESSION_SIGNING_SECRET
+   npx wrangler secret put RESEND_API_KEY
+   npx wrangler secret put STRIPE_SECRET_KEY
+   npx wrangler secret put STRIPE_WEBHOOK_SECRET
+   ```
+
+   `SESSION_SIGNING_SECRET` is any long random string, for example from
+   `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it later signs everyone out.
+5. **Raise the version and build the installer** (see "Each release"), and test signing in with it.
+6. **Go live together**: `npx wrangler deploy`, then publish the release straight away.
+
+What each kind of request costs is in `AGENTS.md`, along with the limits on Pro.
 
 ## Each release
 
