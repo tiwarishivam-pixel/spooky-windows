@@ -195,6 +195,15 @@ class UserPreferences:
         self._save()
 
     @property
+    def is_hands_free_mode_enabled(self) -> bool:
+        return bool(self.preference_values.get("isHandsFreeModeEnabled", False))
+
+    @is_hands_free_mode_enabled.setter
+    def is_hands_free_mode_enabled(self, enabled: bool) -> None:
+        self.preference_values["isHandsFreeModeEnabled"] = enabled
+        self._save()
+
+    @property
     def has_completed_onboarding(self) -> bool:
         return bool(self.preference_values.get("hasCompletedOnboarding", False))
 
