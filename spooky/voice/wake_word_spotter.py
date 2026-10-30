@@ -1,21 +1,22 @@
 """
-Hears "hey spooky" on the PC, so hands-free mode only answers when it's spoken to.
+Hears "hey spooky" in two steps, the way Alexa does: a loose check on the PC, then
+a strict one by the transcriber that already understands the user.
 
-A small offline speech recognizer (Vosk) transcribes what the microphone
-hears, but only while someone is talking, and nothing it hears leaves the PC.
-A turn starts once the words "hey spooky" appear.
+Step one is a small offline recognizer (Vosk) that runs only while someone is talking,
+listening for just "hey spooky" or "something else". Its small model only knows American
+English. With its full vocabulary, an Indian English speaker's "hey spooky" came out as
+"his movies", "this movie is" and "he's boogie", and never fired. Restricted to the phrase,
+the same recording fired every time they said it and once in the other 2 minutes.
 
-It uses the recognizer's full English vocabulary on purpose. Restricted to
-just "hey spooky" or "unknown", it heard the phrase in 13 of 24 near misses
-("they spoke to me", "hey stupid", "happy spooky season"), because every
-sound had to be one or the other. With the whole vocabulary those come out
-as the words actually said: none of the 24 triggered, while the real
-phrases did, sometimes as "hey spooking" or "a spooky", which the rule below
-accepts. The full vocabulary costs about 0.3 s of CPU per second of speech.
+That restriction costs precision: each sound has to be one or the other, so on recorded
+near misses ("they spoke to me", "hey stupid") it fired 13 times in 24. So that step only
+opens a transcription session, and step two (transcript_confirms_wake_phrase) reads what
+was really said. If it wasn't the phrase, the audio is dropped and nothing is answered.
+This means talk that sounds like the phrase is sent for transcription; other talk never
+leaves the PC.
 
-Quiet microphones are brought up to a normal speaking level first: some
-laptop arrays deliver speech at about 0.001, and at that level "hey spooky"
-came out as "a spooky"; boosted, as "hey spooky".
+Quiet microphones are brought up to a normal speaking level first: some laptop arrays
+deliver speech at about 0.001.
 """
 
 import json
@@ -30,7 +31,9 @@ import numpy
 logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
-# Words that come before "spooky" in the wake phrase, as the recognizer writes them.
+# What the offline recognizer can hear. "[unk]" is Vosk's word for anything else.
+WAKE_GRAMMAR = ["hey spooky", "[unk]"]
+# Words that come before "spooky" in the wake phrase, as a transcript writes them.
 WAKE_GREETINGS = {"hey", "hi", "hay", "okay", "ok"}
 # Speech is boosted towards this RMS level (-1..1), by at most MAXIMUM_GAIN, and never turned down.
 TARGET_SPEECH_LEVEL = 0.05
@@ -65,6 +68,13 @@ def words_after_wake_phrase(recognized_text: str) -> list[str]:
         if word_index == 1 and words[0] == "a":
             return words[word_index + 1 :]
     return []
+
+
+def transcript_confirms_wake_phrase(transcript: str) -> bool:
+    """Step two: the transcriber wrote the phrase. Starting with "Spooky" counts: the start of "hey" gets clipped."""
+    words_without_punctuation = re.sub(r"[^\w\s']", " ", transcript).lower()
+    words = words_without_punctuation.split()
+    return contains_wake_phrase(words_without_punctuation) or (len(words) > 0 and words[0].startswith("spook"))
 
 
 def is_only_wake_phrase(transcript: str) -> bool:
@@ -109,7 +119,7 @@ class WakeWordSpotter:
         SetLogLevel(-1)  # the recognizer is chatty on stderr
         model = Model(str(model_directory))
         # Assigned last, so the audio side only ever sees a complete recognizer.
-        self.recognizer = KaldiRecognizer(model, SAMPLE_RATE)
+        self.recognizer = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(WAKE_GRAMMAR))
         logger.info("\"hey spooky\" spotter ready")
 
     def prepare_in_background(
@@ -155,12 +165,8 @@ class WakeWordSpotter:
     def text_heard_since_reset(self) -> str:
         return f"{self.finished_text_since_reset} {self.text_in_progress}".strip()
 
-    def has_heard_words_after_wake_phrase(self) -> bool:
-        """After the wake phrase: has the question started, or did they say "hey spooky" and pause?"""
-        return any(word not in WORDS_THAT_DONT_START_A_QUESTION for word in words_after_wake_phrase(self.text_heard_since_reset))
-
     def accept_chunk(self, pcm16_audio_bytes: bytes) -> bool:
-        """True once the wake phrase is in what has been heard since the last reset or pause."""
+        """True if this chunk's recognition holds the phrase. Only step one: see transcript_confirms_wake_phrase."""
         if self.recognizer is None:
             return False
         samples = numpy.frombuffer(pcm16_audio_bytes, dtype=numpy.int16).astype(numpy.float32)
@@ -177,4 +183,4 @@ class WakeWordSpotter:
         else:
             recognized_text = json.loads(self.recognizer.PartialResult()).get("partial", "")
             self.text_in_progress = recognized_text
-        return contains_wake_phrase(recognized_text)
+        return any(word.startswith("spook") for word in recognized_text.split())

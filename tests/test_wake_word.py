@@ -15,6 +15,7 @@ from spooky.voice.wake_word_spotter import (
     contains_wake_phrase,
     is_only_wake_phrase,
     text_from_wake_phrase,
+    transcript_confirms_wake_phrase,
     words_after_wake_phrase,
 )
 
@@ -132,3 +133,22 @@ def test_the_chime_is_short_quiet_and_starts_and_ends_at_silence():
     assert len(chime_samples) / CHIME_SAMPLE_RATE < 0.2
     assert numpy.abs(chime_samples).max() <= 0.2
     assert chime_samples[0] == 0 and chime_samples[-1] == 0
+
+
+@pytest.mark.parametrize(
+    "transcript, expected",
+    [
+        ("Hey, Spooky.", True),
+        ("Hey Spooky, what time is it?", True),
+        ("So I said hey, spooky, can you help?", True),
+        ("Spooky, what time is it?", True),
+        # What the loose offline check lets through: step two must turn these down.
+        ("His movies lately have been great.", False),
+        ("This movie is good.", False),
+        ("They spoke to me.", False),
+        ("What a spooky coincidence.", False),
+        ("", False),
+    ],
+)
+def test_the_transcript_decides_whether_spooky_was_really_spoken_to(transcript, expected):
+    assert transcript_confirms_wake_phrase(transcript) is expected

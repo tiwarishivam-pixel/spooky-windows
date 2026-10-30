@@ -111,7 +111,12 @@ from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor
 from spooky.voice.speaker_state import is_default_speaker_silent
 from spooky.voice.spoken_acknowledgements import SpokenAcknowledgements
 from spooky.voice.wake_word_model import DEFAULT_WAKE_WORD_MODEL_URL, ensure_wake_word_model
-from spooky.voice.wake_word_spotter import WakeWordSpotter, is_only_wake_phrase, text_from_wake_phrase
+from spooky.voice.wake_word_spotter import (
+    WakeWordSpotter,
+    is_only_wake_phrase,
+    text_from_wake_phrase,
+    transcript_confirms_wake_phrase,
+)
 from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
 from spooky.voice.transcription.transcription_provider import (
     StreamingTranscriptionSession,
@@ -971,6 +976,10 @@ class CompanionManager(QObject):
             self.hands_free_listener.end_turn()
             # Words caught before "hey spooky" (someone else, the TV) aren't part of the question.
             final_transcript = text_from_wake_phrase(final_transcript)
+            if final_transcript and not transcript_confirms_wake_phrase(final_transcript):
+                # The spotter is only a loose first check: this was talk that sounded like the phrase.
+                logger.info("Hands-free: not spoken to after all, ignoring it")
+                final_transcript = ""
             # "hey spooky" and then nothing: like Alexa, it just goes back to waiting.
             if _is_only_filler_words(final_transcript) or is_only_wake_phrase(final_transcript):
                 final_transcript = ""

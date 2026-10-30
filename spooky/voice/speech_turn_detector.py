@@ -91,6 +91,7 @@ class SpeechTurnDetector:
         self.turn_limit_seconds = MAXIMUM_TURN_SECONDS
         # Set by start_turn_at_level: how loud the person who said the wake phrase was.
         self.near_speaker_level: float | None = None
+        self.did_last_chunk_sound_like_voice = False
         # For the log: the loudest chunk since the last report.
         self.loudest_level_since_report = 0.0
 
@@ -129,6 +130,7 @@ class SpeechTurnDetector:
             sounds_like_voice = self._sounds_like_voice(samples, level)
         if self.is_in_speech and self.near_speaker_level is not None:
             sounds_like_voice = sounds_like_voice and level >= self.near_speaker_level * NEAR_SPEAKER_LEVEL_FRACTION
+        self.did_last_chunk_sound_like_voice = sounds_like_voice
 
         if not self.is_in_speech:
             if not is_spooky_audible:
