@@ -71,12 +71,13 @@ from spooky.ui.window_layering import TopLayerKeeper
 from spooky.voice.echo_canceller import EchoCanceller
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, SpeechTiming, StreamingSpeech
 from spooky.voice.hands_free_listener import HandsFreeListener, ListeningStage
+from spooky.voice.listening_chime import play_listening_chime_in_background
 from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE, MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
 from spooky.voice.spoken_acknowledgements import SpokenAcknowledgements
 from spooky.voice.wake_word_model import DEFAULT_WAKE_WORD_MODEL_URL, ensure_wake_word_model
-from spooky.voice.wake_word_spotter import WakeWordSpotter, text_from_wake_phrase
+from spooky.voice.wake_word_spotter import WakeWordSpotter, is_only_wake_phrase, text_from_wake_phrase
 from spooky.voice.system_speech_fallback import speak_with_windows_system_voice
 from spooky.voice.transcription.transcription_provider import (
     StreamingTranscriptionSession,
@@ -599,6 +600,7 @@ class CompanionManager(QObject):
             logger.info("Hands-free: heard \"hey spooky\"")
         self.unanswered_hands_free_transcript = None
         self._prepare_for_new_question()
+        play_listening_chime_in_background()
 
         transcription_session = self._create_transcription_session()
         self.active_transcription_session = transcription_session
@@ -742,7 +744,8 @@ class CompanionManager(QObject):
             self.hands_free_listener.end_turn()
             # Words caught before "hey spooky" (someone else, the TV) aren't part of the question.
             final_transcript = text_from_wake_phrase(final_transcript)
-            if _is_only_filler_words(final_transcript):
+            # "hey spooky" and then nothing: like Alexa, it just goes back to waiting.
+            if _is_only_filler_words(final_transcript) or is_only_wake_phrase(final_transcript):
                 final_transcript = ""
             if self.hands_free_transcript_to_continue:
                 final_transcript = f"{self.hands_free_transcript_to_continue} {final_transcript}".strip()
