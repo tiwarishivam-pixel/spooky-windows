@@ -43,11 +43,10 @@ def build_spooky_tray_icon() -> QIcon:
 class SpookyTrayIcon(QSystemTrayIcon):
     """Left click opens the Spooky panel (like clicking the macOS menu bar icon); right click shows a small menu."""
 
-    def __init__(self, companion_manager: CompanionManager, push_to_talk_shortcut_text: str) -> None:
+    def __init__(self, companion_manager: CompanionManager) -> None:
         super().__init__(build_spooky_tray_icon())
         self.companion_manager = companion_manager
-        self.push_to_talk_shortcut_text = push_to_talk_shortcut_text
-        self.companion_panel_window = CompanionPanelWindow(companion_manager, push_to_talk_shortcut_text)
+        self.companion_panel_window = CompanionPanelWindow(companion_manager)
 
         tray_menu = QMenu()
         open_panel_action = QAction("Open Spooky", tray_menu)
@@ -91,7 +90,7 @@ class SpookyTrayIcon(QSystemTrayIcon):
 
     def _handle_voice_state_changed(self, voice_state: CompanionVoiceState) -> None:
         self.setToolTip(
-            f"Spooky — {STATUS_TEXT_BY_VOICE_STATE[voice_state]}. Hold {self.push_to_talk_shortcut_text} and talk."
+            f"Spooky — {STATUS_TEXT_BY_VOICE_STATE[voice_state]}. Hold {self.companion_manager.push_to_talk_shortcut_text} and talk."
         )
 
     def _show_error_balloon(self, message: str) -> None:

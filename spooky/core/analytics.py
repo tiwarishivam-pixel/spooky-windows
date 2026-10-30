@@ -54,9 +54,6 @@ class SpookyAnalytics:
     def track_onboarding_replayed(self) -> None:
         self._capture("onboarding_replayed")
 
-    def track_onboarding_video_completed(self) -> None:
-        self._capture("onboarding_video_completed")
-
     def track_onboarding_demo_triggered(self) -> None:
         self._capture("onboarding_demo_triggered")
 

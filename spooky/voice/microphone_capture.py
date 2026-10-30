@@ -38,6 +38,42 @@ class MicrophoneUnavailableError(Exception):
     pass
 
 
+def list_microphone_names() -> list[str]:
+    """
+    Microphones to offer. Only the MME list: it holds what is actually present and
+    converts to 16 kHz by itself, where the other audio systems list dozens of
+    disconnected Bluetooth headsets and internal pins.
+    """
+    try:
+        mme_host_api_index = next(
+            index for index, host_api in enumerate(sounddevice.query_hostapis()) if host_api["name"] == "MME"
+        )
+        return [
+            device["name"]
+            for device in sounddevice.query_devices()
+            if device["hostapi"] == mme_host_api_index
+            and device["max_input_channels"] > 0
+            and "sound mapper" not in device["name"].lower()
+        ]
+    except (StopIteration, sounddevice.PortAudioError) as error:
+        logger.warning("Could not list microphones: %s", error)
+        return []
+
+
+def find_input_device_index(microphone_name: str) -> int | None:
+    """The device's current number, or None (the Windows default) if it isn't there right now."""
+    if not microphone_name:
+        return None
+    try:
+        for device_index, device in enumerate(sounddevice.query_devices()):
+            if device["name"] == microphone_name and device["max_input_channels"] > 0:
+                return device_index
+    except sounddevice.PortAudioError as error:
+        logger.warning("Could not look up the microphone: %s", error)
+    logger.info("Microphone %r isn't connected; using the Windows default", microphone_name)
+    return None
+
+
 class MicrophoneCapture:
     def __init__(
         self,
@@ -54,6 +90,8 @@ class MicrophoneCapture:
         # on_audio_paused(seconds without audio), on the audio thread, when chunks resume after a gap.
         self.on_audio_paused = on_audio_paused
         self.input_stream: sounddevice.RawInputStream | None = None
+        # Chosen in the panel; empty means the Windows default.
+        self.selected_microphone_name = ""
         self.opened_at: float | None = None
         self.last_chunk_time: float | None = None
 
@@ -76,6 +114,7 @@ class MicrophoneCapture:
                 channels=1,
                 dtype="int16",
                 blocksize=MICROPHONE_CHUNK_FRAME_COUNT,
+                device=find_input_device_index(self.selected_microphone_name),
                 callback=self._handle_audio_block,
             )
             self.input_stream.start()

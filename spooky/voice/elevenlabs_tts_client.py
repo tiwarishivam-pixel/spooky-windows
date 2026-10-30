@@ -79,17 +79,20 @@ class SpeechTiming:
 
 class ElevenLabsTTSClient:
     def __init__(self, app_configuration: AppConfiguration, playback_reference: PlaybackReference | None = None) -> None:
+        self.is_using_worker_proxy = app_configuration.is_using_worker_proxy
+        self.default_voice_id = app_configuration.elevenlabs_voice_id
+        # Chosen in the panel; empty means the default voice.
+        self.selected_voice_id = ""
+        self.voice_speed = 1.0
         if app_configuration.is_using_worker_proxy:
-            self.tts_url = f"{app_configuration.worker_base_url}/tts-with-timestamps"
+            self.worker_tts_url = f"{app_configuration.worker_base_url}/tts-with-timestamps"
             # Any request to the worker opens the connection; it has no cheap route of its own.
             self.warm_up_url = f"{app_configuration.worker_base_url}/"
             self.request_headers = {}
             if app_configuration.worker_app_secret:
                 self.request_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
         else:
-            self.tts_url = (
-                f"https://api.elevenlabs.io/v1/text-to-speech/{app_configuration.elevenlabs_voice_id}/with-timestamps"
-            )
+            self.worker_tts_url = None
             self.warm_up_url = "https://api.elevenlabs.io/v1/models"
             self.request_headers = {"xi-api-key": app_configuration.elevenlabs_api_key}
 
@@ -100,6 +103,18 @@ class ElevenLabsTTSClient:
         # sounddevice.play is non-blocking, so we track when the clip should end ourselves.
         self.playback_expected_end_time = 0.0
         self.active_streaming_speech: StreamingSpeech | None = None
+
+    @property
+    def tts_url(self) -> str:
+        if self.worker_tts_url is not None:
+            return self.worker_tts_url
+        voice_id = self.selected_voice_id or self.default_voice_id
+        return f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps"
+
+    @property
+    def voice_identity(self) -> str:
+        """Tells apart clips made with different voices, whichever way the request is sent."""
+        return f"{self.tts_url}|{self.selected_voice_id}"
 
     def warm_up_connection_in_background(self) -> None:
         """
@@ -137,14 +152,18 @@ class ElevenLabsTTSClient:
 
     def synthesize(self, text: str) -> "SynthesizedSpeech":
         """Fetches the audio and per-character timings for the text, without playing it."""
+        request_headers = dict(self.request_headers)
+        if self.is_using_worker_proxy and self.selected_voice_id:
+            # The worker holds the voice setting, so it is asked for this one by name.
+            request_headers["x-spooky-voice-id"] = self.selected_voice_id
         response = self.http_client.post(
             self.tts_url,
             params={"output_format": PCM_OUTPUT_FORMAT},
-            headers=self.request_headers,
+            headers=request_headers,
             json={
                 "text": text,
                 "model_id": ELEVENLABS_MODEL_ID,
-                "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+                "voice_settings": {"stability": 0.5, "similarity_boost": 0.75, "speed": self.voice_speed},
             },
         )
         if response.status_code >= 300:

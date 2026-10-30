@@ -56,8 +56,7 @@ def main() -> int:
     from spooky.ui.tray_icon import SpookyTrayIcon
 
     companion_manager = CompanionManager(app_configuration, UserPreferences())
-    push_to_talk_shortcut_text = " + ".join(app_configuration.push_to_talk_modifier_keys)
-    tray_icon = SpookyTrayIcon(companion_manager, push_to_talk_shortcut_text)
+    tray_icon = SpookyTrayIcon(companion_manager)
     tray_icon.show()
 
     companion_manager.start()
@@ -68,7 +67,7 @@ def main() -> int:
     logging.getLogger(__name__).info(
         "Spooky running (%s mode). Hold %s and talk.",
         "worker proxy" if app_configuration.is_using_worker_proxy else "direct API key",
-        push_to_talk_shortcut_text,
+        companion_manager.push_to_talk_shortcut_text,
     )
     return application.exec()
 

@@ -23,7 +23,6 @@ BASE_CONFIGURATION = AppConfiguration(
     preferred_transcription_provider="assemblyai",
     openai_api_key=None,
     openai_transcription_model="gpt-4o-transcribe",
-    onboarding_video_url=None,
     onboarding_music_file_path=None,
     email_signup_url=None,
     feedback_url=None,

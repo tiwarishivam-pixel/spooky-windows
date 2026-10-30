@@ -118,3 +118,11 @@ def test_composer_stays_on_the_screen():
     near_corner_x, near_corner_y = composer_position(1900, 1030, 0, 0, 1920, 1040)
     assert near_corner_x + COMPOSER_WIDTH <= 1920
     assert near_corner_y + COMPOSER_HEIGHT <= 1040
+
+
+def test_microphone_names_cut_off_by_windows_are_tidied():
+    from spooky.ui.companion_panel_window import tidy_microphone_name
+
+    assert tidy_microphone_name("Microphone Array (Intel® Smart ") == "Microphone Array"
+    assert tidy_microphone_name("Headset (Boult Audio Airbass)") == "Headset (Boult Audio Airbass)"
+    assert tidy_microphone_name("USB Mic") == "USB Mic"

@@ -32,6 +32,8 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Languages**: Claude replies in the language the user speaks, each in its own script. AssemblyAI's `u3-rt-pro` and ElevenLabs Flash v2.5 both handle Hindi with no setting (tried end to end with generated Hindi speech), and the segmenter ends sentences at the danda too. The wake phrase stays English
 - **Explaining visually (HeyClicky style)**: Claude puts `<draw>{...}</draw>` tags right before the words they illustrate, about one mark per sentence. Everything is drawn straight on the user's own content in one ink, the buddy's blue: thin lines, curves, arrows, snug rings, clean rounded boxes, dashed tinted regions, highlighter swipes that fade after 2 s, and small filled pill labels of one to three words. There is no board or window of Spooky's own; a diagram of something not on screen is drawn in empty space inside the app. `ai/drawing_script_parser.py` strips the tags and records where each sat; `ui/drawing_planner.py` maps and times them, one mark after another; `ui/drawing_board.py` paints them on one click-through canvas per monitor (excluded from screenshots) as each word is spoken, and reports the pen position so the buddy rides each stroke. Marks stay while Spooky is talking and fade 0.6 s after it stops; the next push-to-talk wipes them
 - **Keeping answers matched to the screen**: `screen/screen_change_watcher.py` watches the window in front from the moment of the screenshot, on a background thread. Scrolling (measured by phase correlation of small GDI snapshots) or dragging the window moves the drawings and pointer with the content; switching window or page stops an answer that draws or points, wipes its marks and says the screen changed
+- **Settings in the panel**: voice (8 ElevenLabs premade voices, with a spoken preview on choosing), speed (ElevenLabs' own, so timings stay right), microphone (MME devices only, remembered by name because numbers change; falls back to the Windows default if it's unplugged), talk shortcut (a list of combos, which wins over `SPOOKY_PUSH_TO_TALK`), captions, and start with Windows in the installed app (`core/start_with_windows.py`, the same Run value the installer writes). `.env` keeps developer keys. In proxy mode the chosen voice goes to the worker as `x-spooky-voice-id`
+- **First-run tour**: `core/onboarding_tour.py` and `ui/tour_card.py`, replacing the Mac video: say hello, ask for an explanation (drawing), circle and ask, type a question, hands-free. Each step is spoken and shown on a card near the tray, and moves on when Spooky has finished answering; the card has Next and Skip, and never takes the keyboard. Replay from the panel
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy
@@ -80,6 +82,8 @@ spooky-windows/
 │   │   ├── companion_manager.py    Central state machine: push-to-talk, response pipeline, onboarding
 │   │   ├── app_configuration.py    .env settings + persisted user preferences
 │   │   ├── main_thread_invoker.py  Run code on the Qt main thread from any thread
+│   │   ├── start_with_windows.py   The per-user Run value behind the panel's start with Windows option
+│   │   ├── onboarding_tour.py      The hands-on first-run tour, step by step
 │   │   ├── response_timing.py      When each stage of an answer happened, for the first-word log line
 │   │   ├── walkthrough_controller.py  Step-by-step walkthroughs: target ring, click check, settle, next step
 │   │   ├── analytics.py            Analytics events (PostHog optional)
@@ -129,7 +133,8 @@ spooky-windows/
 │   │   ├── window_layering.py      Above-the-taskbar keeper + exclude-from-capture
 │   │   ├── hand_drawn_strokes.py   Wobbly strokes, loops, boxes, arrowheads (pure geometry)
 │   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)
-│   │   ├── onboarding_media.py     Intro video window + onboarding music
+│   │   ├── onboarding_media.py     Onboarding music
+│   │   ├── tour_card.py            The first-run tour's card: step, Next, Skip
 │   │   ├── tray_icon.py            System tray icon and menu
 │   │   └── design_system.py        Colors and sizes
 │   └── actions/                    (next phase) letting Spooky click and type for you

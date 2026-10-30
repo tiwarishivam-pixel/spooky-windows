@@ -145,11 +145,6 @@ class BuddyOverlayWindow(QWidget):
                 lambda: self._show_bubble_sequence(WELCOME_MESSAGE, hold_seconds=2.0, on_finished=on_welcome_finished),
             )
 
-    def show_onboarding_prompt(self, prompt_text: str) -> None:
-        """Types a hint like "press ctrl + alt and introduce yourself" and keeps it up for 10 s."""
-        if self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
-            self._show_bubble_sequence(prompt_text, hold_seconds=10.0, on_finished=None)
-
     def show_short_message(self, message_text: str, hold_seconds: float = 3.0) -> None:
         """Types a brief note in the bubble next to the buddy, such as why it stopped."""
         if self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:

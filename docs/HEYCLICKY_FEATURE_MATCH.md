@@ -27,8 +27,8 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Fast first word | Realtime voice surface became the default for voice and typed input (v1.0.21); voice harness rewritten for speed (v1.0.45); sessions and network paths warmed before you speak (v1.0.46); answer starts a couple of seconds after you let go (v1.1.1) | **Measured**: every answer logs `First word … after the question` split into transcript, screenshot, Claude and voice (`core/response_timing.py`); the system prompt is cached; replies are spoken sentence by sentence while Claude writes (`ai/speech_segmenter.py`); "okay, one sec" after 0.9 s (`voice/spoken_acknowledgements.py`). In a test with a made-up app: Claude's first text in 1.7 to 1.9 s, first word of a walkthrough step about 2.1 to 2.3 s after the request | Collect the log line from real use and tune the slowest stage; the target is 2 s | S (measure) / M (tune) | P0 |
 | Automatic fast/deep model choice | A small router sends quick questions to a fast model and deep or screen-heavy ones to a frontier model; the user never picks (v1.0.26, v1.0.45, v1.0.47) | **Done**: Auto in the panel (the default) routes with plain word rules (`ai/model_router.py`): screen, how-to, detail (at medium effort), long questions and short follow-ups to a deep answer go to Sonnet 5.5; quick general questions to Haiku 5.5. Measured: Haiku was not faster to its first word, so the gain is cost (about a twentieth per answer) | Check the routing from real transcripts; a misrouted screen question on Haiku still sees the screenshot | M | P0 |
 | Long answers not cut off | Removed a hard 60 s timeout so deep answers can take minutes (v1.0.47) | **Partial**: 120 s request timeout, 4096 output tokens (`ai/claude_vision_client.py`) | Fine for talk; raise or remove for walkthrough planning and agents | S | P2 |
-| Voice picker | Voice picker with spoken previews (v1.0.21); many new voices including kid-friendly ones (v1.0.15) | **Missing**: one voice from `ELEVENLABS_VOICE_ID` in `.env` | A short curated list of ElevenLabs voices in the panel, each with a preview button | S | P1 |
-| Voice speed | 0.5x to 1.5x in Settings → Voice (v1.0.45) | **Missing** | ElevenLabs `voice_settings.speed` (narrower range) or time-stretching the PCM; drawing timings must scale with it | S | P2 |
+| Voice picker | Voice picker with spoken previews (v1.0.21); many new voices including kid-friendly ones (v1.0.15) | **Done in direct mode**: 8 premade voices in the panel, each previewed on choosing. Through the worker it needs the worker to accept `x-spooky-voice-id` (an allowlist), not done yet | Worker change, best made when the accounts branch merges | S | P1 |
+| Voice speed | 0.5x to 1.5x in Settings → Voice (v1.0.45) | **Done**: slower, normal, faster through ElevenLabs' speed setting, which keeps the drawing timings right (measured) | HeyClicky's range is wider (0.5x to 1.5x); ElevenLabs allows 0.7 to 1.2 | S | P2 |
 | Talks like a person | Fewer greetings and fillers (v1.0.45); calmer, web lookups no longer narrated (v1.0.46); full reply spoken, not a shortened one (v1.0.19) | **Done**: prompt rules for short, spoken-style answers with no closing questions (`ai/companion_prompts.py`) | Keep tuning from real transcripts | – | – |
 | Looks things up on the web | Mentioned as silent web lookups (v1.0.46) | **Done**: the server-side web search tool on every question except walkthrough steps; silent, at most 2 searches | None | S | P1 |
 | Knows the date and time | Knows the real current time on every turn (v1.0.48) | **Done**: every question carries the local date, time and time zone (`ai/claude_vision_client.py`) | None | S | P1 |
@@ -49,7 +49,7 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Talk over it to interrupt | Barge-in during always-on (v1.0.22); echo cancellation so you can interrupt over speakers (v1.0.24), later limited to headphones (v1.0.31) | **Done**: barge-in through WebRTC AEC3 with the 8 dB rule | Barge-in stays off until the canceller has heard 8 s of Spooky after launch; shorten that | S | P2 |
 | Wake word | None described: only the hotkey, triple-tap, and saying "heyclicky agent" while holding the hotkey (FAQ), which v1.0.12 made unnecessary | **Ahead**: hands-free answers only after "hey spooky", spotted offline on the PC (`voice/wake_word_spotter.py`); background talk without it never leaves the PC | Try it with real voices and rooms | – | – |
 | Listening / thinking / speaking status | Shown in the notch | **Done**: `ui/voice_status_pill.py` | None | – | – |
-| Choose the microphone | Microphone selection in Settings (v1.0.16) | **Missing**: always the Windows default device (`voice/microphone_capture.py`) | Device list in the panel, remembered in preferences | S | P1 |
+| Choose the microphone | Microphone selection in Settings (v1.0.16) | **Done**: a list of present microphones, remembered by name, falling back to the Windows default when unplugged | None | S | P1 |
 | Follow up on a task by voice | Hold the voice keys while pointing at an agent's card to answer it (v1.0.53) | **Missing** (no agents yet) | Comes with section 7 | – | P2 |
 
 ## 3. Pointing
@@ -149,24 +149,24 @@ Windows has no notch. Spooky's equivalents are the tray icon, the tray panel and
 | Chat history window | Home: full chat, files, document previews (v1.0.49); resizable (v1.0.51); drafts kept (v1.0.50); copyable text (v1.0.52) | **Missing** | Qt Home window with chat history and a text box | L | P2 |
 | Named helpers | A small team of "Clickys", each with name, face, memory, chat and file folder, made by describing the job (v1.0.49); several in one ask (v1.0.51); face styles that react while listening and talking (v1.0.49) | **Missing** (`docs/ROADMAP.md` feature 13) | Only after agents and memory exist; HeyClicky built it because it found agents under-used | L | P3 |
 | What's new after an update | A "see what's new" card after updating; changelog linked from Settings (v1.0.48) | **Missing** | Comes with auto-update | S | P2 |
-| Start with Windows | Implied by a login-item fix (v1.0.53) | **Missing** | Run key under `HKCU`, toggle in the panel | S | P1 |
+| Start with Windows | Implied by a login-item fix (v1.0.53) | **Done**: panel option in the installed app (`core/start_with_windows.py`), same value as the installer's | Not tried on an installed copy yet | S | P1 |
 
 ## 12. Onboarding
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Hands-on tutorial | About two minutes of doing: say hello, watch it draw, circle something and ask, draft an email reply by voice, try dictation (v1.0.40); shorter tour showing driving and dictation, ending with a drawing (v1.1.1) | **Partial**: welcome bubble, intro video (the macOS original's), one demo prompt (`ui/onboarding_media.py`, `core/companion_manager.py`) | Windows tour built from Spooky's own strengths: hello, a drawing, circle and ask, hands-free on speakers, a typed question | M | P0 |
+| Hands-on tutorial | About two minutes of doing: say hello, watch it draw, circle something and ask, draft an email reply by voice, try dictation (v1.0.40); shorter tour showing driving and dictation, ending with a drawing (v1.1.1) | **Done**: `core/onboarding_tour.py`, five steps of doing: hello, a drawing, circle and ask, typing, hands-free | HeyClicky also shows dictation and driving; add those steps when they're built | M | P0 |
 | Get-to-know-you interview | Four quick questions about you and your work (v1.0.49); skippable by voice (v1.0.51) | **Missing** | Feeds the memory files | S | P2 |
 | Replay the tour | Replay option in Settings (v1.0.51) | **Done**: panel has replay onboarding | Point it at the new tour | – | – |
 | Permissions | Setup with fewer duplicate prompts (v1.0.49) | **Done**: Windows only needs the microphone; live check and Settings link (`core/windows_permissions.py`) | None | – | – |
-| Onboarding video | Shows the Mac app | **Partial**: plays the original's Mac video saying "control + option" | Record a Windows video (already in `docs/ROADMAP.md`) | S | P1 |
+| Onboarding video | Shows the Mac app | **Removed**: the tour replaces the Mac video | None | S | P1 |
 
 ## 13. Settings
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Settings in the app | Apps, account, voices and shortcuts inside Home (v1.0.49) | **Partial**: panel has show/hide, hands-free, speech provider and model; voice, shortcut and more live in `.env` (`core/app_configuration.py`) | Move every user-facing setting into the panel; `.env` only for developer keys | M | P1 |
-| Shortcuts your way | Customizable shortcuts including double-tap modifiers (v1.0.11); any held combo or a double-tap for each shortcut (v1.0.48) | **Partial**: `SPOOKY_PUSH_TO_TALK` modifier combos in `.env` | Shortcut recorder in the panel for talk, typed questions and dictation | M | P1 |
+| Settings in the app | Apps, account, voices and shortcuts inside Home (v1.0.49) | **Done**: voice, speed, microphone, shortcut, captions, hands-free, model and memory are in the panel; `.env` keeps developer keys | None | M | P1 |
+| Shortcuts your way | Customizable shortcuts including double-tap modifiers (v1.0.11); any held combo or a double-tap for each shortcut (v1.0.48) | **Partial**: a list of held combos in the panel | HeyClicky records any combo; typed questions and hands-free keep their fixed taps | M | P1 |
 | Settings by voice | "Talk slower", "stop announcing yourself" takes you to the right setting; can say how much of your plan is used (v1.0.52) | **Missing** | Tool calls that change preferences, with a spoken confirmation | M | P2 |
 | Updates | Check for updates without closing Home; update button when ready (v1.0.53) | **Missing**: no installer or updater yet (`docs/ROADMAP.md` other items) | Installer plus auto-update | M | P1 |
 | Bug reports with logs | In-app bug reports include logs (v1.0.23) | **Partial**: "Open log folder" in the tray, optional feedback link | Zip the log and attach it to the feedback form | S | P2 |
@@ -274,7 +274,7 @@ In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 4. ~~**Fast/deep model router and a measured first-word latency**~~ (done: `ai/model_router.py`, `core/response_timing.py`).
 5. ~~**Captions and typed questions**~~ (done: `ui/captions_window.py`, `ui/question_composer.py`).
 6. ~~**Per-app teaching notes** for the most-used Windows apps~~ (done: `ai/app_teaching_notes.py`).
-7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
+7. ~~**A hands-on Windows onboarding tour** replacing the Mac video~~ (done: `core/onboarding_tour.py`).
 8. **Accounts, usage metering and checkout** so credits can be sold, plus installer and auto-update (P1, L).
 9. ~~**Persistent memory, web search and the date**, so it knows the user and the present~~ (done: `ai/user_memory.py`, `WEB_SEARCH_TOOL`).
 10. **Doing things**: dictation, quick actions with permission prompts, then computer use and background agents (P1, L).
