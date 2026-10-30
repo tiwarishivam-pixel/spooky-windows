@@ -33,8 +33,8 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Looks things up on the web | Mentioned as silent web lookups (v1.0.46) | **Missing** | Anthropic's server-side web search tool on the request, used only when the question needs fresh facts | S | P1 |
 | Knows the date and time | Knows the real current time on every turn (v1.0.48) | **Done**: every question carries the local date, time and time zone (`ai/claude_vision_client.py`) | None | S | P1 |
 | Many languages | Speaks 70+ languages (v1.0.26) | **Partial**: ElevenLabs flash v2.5 is multilingual, but the prompt is English-only, the OpenAI fallback forces `en`, and there is no language setting | Language setting (or auto-detect), reply in the user's language, keyterms per language. Hindi matters for the Indian market HeyClicky courts with UPI | M | P1 |
-| Captions | Optional captions at the bottom of the screen while it talks; typed questions that get a drawing answer in captions (v1.1.1) | **Missing** | Per-character timings already exist in `voice/elevenlabs_tts_client.py`, so captions can follow the voice word by word | S | P0 |
-| Typed questions | Double-tap Control opens a text box (opens instantly since v1.0.23); typed replies stream as text and are read aloud (v1.0.33) | **Missing**: voice only | A small composer near the cursor; same pipeline with the typed text instead of a transcript. Pick a shortcut that does not clash with triple-tap ctrl | M | P0 |
+| Captions | Optional captions at the bottom of the screen while it talks; typed questions that get a drawing answer in captions (v1.1.1) | **Done**: `ui/captions_window.py`, a panel checkbox, following the voice word by word from the ElevenLabs timings; always on for typed questions | None | S | P0 |
+| Typed questions | Double-tap Control opens a text box (opens instantly since v1.0.23); typed replies stream as text and are read aloud (v1.0.33) | **Done**: ctrl tapped twice or the tray menu opens `ui/question_composer.py`; same pipeline, spoken with captions. Tried on the real desktop: it takes the keyboard from a background start and hands it back | HeyClicky also streams typed replies as text you can copy; Spooky shows them as captions only | M | P0 |
 | Links open directly | Links in an answer (YouTube, Maps, searches) open instead of being read out (v1.0.23) | **Missing** | Tag in the reply that opens a URL; needs the permission rules from section 7 | S | P2 |
 | Muted speakers | A reply that would play into a muted speaker goes to the clipboard, with a one-click volume fix (v1.0.48) | **Missing** | Check the Windows endpoint mute and volume before speaking; show the answer as captions plus a volume button | S | P2 |
 | Honest about its models | Says which models it actually uses when asked (v1.0.24) | **Missing** | One prompt line | S | P3 |
@@ -272,7 +272,7 @@ In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 2. ~~**Spatial context**: the user draws on the screen to show what they mean~~ (done: `ui/pointer_trail.py`).
 3. ~~**Screen memory across the conversation**, including the page just left~~ (done: the previous question's screen, for 10 minutes).
 4. ~~**Fast/deep model router and a measured first-word latency**~~ (done: `ai/model_router.py`, `core/response_timing.py`).
-5. **Captions and typed questions** (P0, M).
+5. ~~**Captions and typed questions**~~ (done: `ui/captions_window.py`, `ui/question_composer.py`).
 6. **Per-app teaching notes** for the most-used Windows apps (P0, M).
 7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
 8. **Accounts, usage metering and checkout** so credits can be sold, plus installer and auto-update (P1, L).

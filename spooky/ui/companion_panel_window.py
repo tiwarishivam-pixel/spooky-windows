@@ -288,6 +288,14 @@ class CompanionPanelWindow(QWidget):
         hands_free_checkbox.toggled.connect(self.companion_manager.set_hands_free_enabled)
         self.panel_layout.addWidget(hands_free_checkbox)
 
+        captions_checkbox = QCheckBox("Captions while Spooky talks")
+        captions_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        captions_checkbox.setChecked(self.companion_manager.are_captions_enabled)
+        captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
+        self.panel_layout.addWidget(captions_checkbox)
+
+        self.panel_layout.addWidget(_make_label("Tap ctrl twice to type a question instead.", "mutedText"))
+
         speech_row = QHBoxLayout()
         speech_row.addWidget(_make_label("Speech to Text", word_wrap=False))
         speech_row.addStretch(1)

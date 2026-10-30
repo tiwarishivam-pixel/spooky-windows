@@ -204,6 +204,15 @@ class UserPreferences:
         self._save()
 
     @property
+    def are_captions_enabled(self) -> bool:
+        return bool(self.preference_values.get("areCaptionsEnabled", False))
+
+    @are_captions_enabled.setter
+    def are_captions_enabled(self, enabled: bool) -> None:
+        self.preference_values["areCaptionsEnabled"] = enabled
+        self._save()
+
+    @property
     def has_completed_onboarding(self) -> bool:
         return bool(self.preference_values.get("hasCompletedOnboarding", False))
 

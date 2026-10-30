@@ -46,6 +46,43 @@ def exclude_from_screen_capture(widget: QWidget) -> bool:
     return bool(ctypes.windll.user32.SetWindowDisplayAffinity(int(widget.winId()), WINDOWS_DISPLAY_AFFINITY_EXCLUDE_FROM_CAPTURE))
 
 
+def foreground_window_handle() -> int:
+    if sys.platform != "win32":
+        return 0
+    return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+
+
+def take_foreground(widget: QWidget) -> None:
+    """
+    Gives the window the keyboard. Windows refuses SetForegroundWindow to a background
+    app (it only flashes the taskbar), and Spooky always is one when its global shortcut
+    fires, so this joins the foreground window's input queue for the moment it takes.
+    """
+    widget.raise_()
+    widget.activateWindow()
+    if sys.platform != "win32":
+        return
+    user32 = ctypes.windll.user32
+    window_handle = int(widget.winId())
+    foreground_thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    our_thread = ctypes.windll.kernel32.GetCurrentThreadId()
+    is_attached = foreground_thread != 0 and foreground_thread != our_thread and bool(
+        user32.AttachThreadInput(our_thread, foreground_thread, True)
+    )
+    try:
+        user32.BringWindowToTop(window_handle)
+        user32.SetForegroundWindow(window_handle)
+    finally:
+        if is_attached:
+            user32.AttachThreadInput(our_thread, foreground_thread, False)
+
+
+def give_foreground_to(window_handle: int) -> None:
+    """Hands the keyboard back to the app the user was in. Allowed because Spooky has the foreground now."""
+    if sys.platform == "win32":
+        ctypes.windll.user32.SetForegroundWindow(window_handle)
+
+
 def raise_to_top_layer(widget: QWidget) -> None:
     """Puts the window above every other always-on-top window, the taskbar included, without activating it."""
     if sys.platform != "win32":
