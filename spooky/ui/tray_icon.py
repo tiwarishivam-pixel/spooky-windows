@@ -54,6 +54,10 @@ class SpookyTrayIcon(QSystemTrayIcon):
         open_panel_action.triggered.connect(self.show_panel)
         tray_menu.addAction(open_panel_action)
 
+        type_question_action = QAction("Type a question (tap ctrl twice)", tray_menu)
+        type_question_action.triggered.connect(companion_manager.show_question_composer)
+        tray_menu.addAction(type_question_action)
+
         hands_free_action = QAction("Hands-free: say \"hey spooky\" (tap ctrl 3 times)", tray_menu)
         hands_free_action.setCheckable(True)
         hands_free_action.setChecked(companion_manager.is_hands_free_enabled)

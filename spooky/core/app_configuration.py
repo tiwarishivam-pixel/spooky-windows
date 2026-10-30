@@ -27,9 +27,10 @@ APP_DATA_DIRECTORY = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Spooky
 
 # "auto" lets ai/model_router.py pick per question: Haiku for quick ones, Sonnet for the screen.
 AVAILABLE_CLAUDE_MODELS = {
+    # "auto" lets ai/model_router.py pick Sonnet or Haiku for each question.
     "auto": "Auto (fast for quick questions, smart for the screen)",
     "claude-sonnet-5-5": "Sonnet 5.5 (smarter)",
-    "claude-haiku-5-5": "Haiku 5.5 (cheaper, faster)",
+    "claude-haiku-5-5": "Haiku 5.5 (cheaper)",
 }
 DEFAULT_CLAUDE_MODEL = "auto"
 
@@ -218,6 +219,24 @@ class UserPreferences:
     @is_spooky_cursor_enabled.setter
     def is_spooky_cursor_enabled(self, enabled: bool) -> None:
         self.preference_values["isSpookyCursorEnabled"] = enabled
+        self._save()
+
+    @property
+    def is_hands_free_mode_enabled(self) -> bool:
+        return bool(self.preference_values.get("isHandsFreeModeEnabled", False))
+
+    @is_hands_free_mode_enabled.setter
+    def is_hands_free_mode_enabled(self, enabled: bool) -> None:
+        self.preference_values["isHandsFreeModeEnabled"] = enabled
+        self._save()
+
+    @property
+    def are_captions_enabled(self) -> bool:
+        return bool(self.preference_values.get("areCaptionsEnabled", False))
+
+    @are_captions_enabled.setter
+    def are_captions_enabled(self, enabled: bool) -> None:
+        self.preference_values["areCaptionsEnabled"] = enabled
         self._save()
 
     @property

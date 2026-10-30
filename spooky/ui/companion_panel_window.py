@@ -15,6 +15,7 @@ It is a Qt "popup" window, so clicking anywhere outside closes it, like the
 click-outside-to-dismiss monitor in the original.
 """
 
+import os
 import webbrowser
 
 from PySide6.QtCore import QRect, Qt, QTimer
@@ -288,6 +289,14 @@ class CompanionPanelWindow(QWidget):
         hands_free_checkbox.toggled.connect(self.companion_manager.set_hands_free_enabled)
         self.panel_layout.addWidget(hands_free_checkbox)
 
+        captions_checkbox = QCheckBox("Captions while Spooky talks")
+        captions_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        captions_checkbox.setChecked(self.companion_manager.are_captions_enabled)
+        captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
+        self.panel_layout.addWidget(captions_checkbox)
+
+        self.panel_layout.addWidget(_make_label("Tap ctrl twice to type a question instead.", "mutedText"))
+
         speech_row = QHBoxLayout()
         speech_row.addWidget(_make_label("Speech to Text", word_wrap=False))
         speech_row.addStretch(1)
@@ -307,6 +316,28 @@ class CompanionPanelWindow(QWidget):
             )
             model_row.addWidget(model_button)
         self.panel_layout.addLayout(model_row)
+        self._add_memory_row()
+
+    def _add_memory_row(self) -> None:
+        memory_row = QHBoxLayout()
+        open_memory_button = _make_button("What Spooky remembers", "linkButton")
+        open_memory_button.clicked.connect(lambda: os.startfile(self.companion_manager.user_memory.ensure_memory_file_exists()))
+        memory_row.addWidget(open_memory_button)
+        memory_row.addStretch(1)
+        forget_button = _make_button("Forget everything", "linkButton")
+
+        def forget_after_second_click() -> None:
+            # Deleting can't be undone, so the first click only asks.
+            if forget_button.text() == "Forget everything":
+                forget_button.setText("Click again to delete")
+                return
+            self.companion_manager.forget_everything_remembered()
+            forget_button.setText("Forgotten")
+            forget_button.setEnabled(False)
+
+        forget_button.clicked.connect(forget_after_second_click)
+        memory_row.addWidget(forget_button)
+        self.panel_layout.addLayout(memory_row)
 
     def _select_model(self, model_id: str) -> None:
         self.companion_manager.set_selected_claude_model(model_id)

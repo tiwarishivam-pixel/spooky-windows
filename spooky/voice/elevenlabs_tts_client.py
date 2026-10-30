@@ -13,6 +13,7 @@ canceller can take Spooky's voice back out of the microphone.
 """
 
 import base64
+import bisect
 import logging
 import queue
 import threading
@@ -63,6 +64,17 @@ class SpeechTiming:
             return self.duration_seconds
         # No timings: assume the words are spread evenly over the clip.
         return self.duration_seconds * min(1.0, character_offset / max(1, self.text_length))
+
+    def character_offset_at(self, current_time: float) -> int:
+        """How far through the text the voice has got at this moment, for captions."""
+        seconds_into_speech = current_time - self.playback_start_time
+        if seconds_into_speech <= 0:
+            return 0
+        if seconds_into_speech >= self.duration_seconds:
+            return self.text_length
+        if self.character_start_seconds:
+            return bisect.bisect_right(self.character_start_seconds, seconds_into_speech)
+        return int(self.text_length * seconds_into_speech / self.duration_seconds)
 
 
 class ElevenLabsTTSClient:

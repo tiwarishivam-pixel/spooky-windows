@@ -12,8 +12,10 @@ Transitions:
               ctrl + alt + T): that is someone else's shortcut, so stop
               listening and send nothing
 
-The same hook also spots ctrl tapped three times in a row on its own, which
-turns hands-free mode on or off (HeyClicky: "press Control three times").
+The same hook also spots ctrl tapped on its own: three times in a row turns
+hands-free mode on or off (HeyClicky: "press Control three times"), twice opens
+the box for typing a question (HeyClicky's double tap). Two taps could still
+become three, so a double tap only counts once a moment has passed with no third.
 """
 
 import enum
@@ -38,6 +40,10 @@ PYNPUT_KEYS_BY_MODIFIER_NAME = {
 MAXIMUM_TAP_HOLD_SECONDS = 0.35
 MAXIMUM_SECONDS_BETWEEN_TAPS = 0.5
 TAPS_TO_TOGGLE = 3
+# A double tap has to be quicker than the three-tap rhythm allows, so two stray taps don't open a box.
+MAXIMUM_SECONDS_BETWEEN_DOUBLE_TAP_RELEASES = 0.5
+# How long to wait for a third tap before a double tap counts.
+DOUBLE_TAP_SETTLE_SECONDS = 0.3
 
 
 class ShortcutTransition(enum.Enum):
@@ -83,6 +89,19 @@ class TripleTapDetector:
         self.tap_key_press_time = None
         self.tap_release_times = []
 
+    @property
+    def last_release_time_if_two_taps(self) -> float | None:
+        """Set while exactly two taps have been seen, so the caller can wait to see if a third comes."""
+        return self.tap_release_times[-1] if len(self.tap_release_times) == 2 else None
+
+    def take_settled_double_tap(self, release_time_of_second_tap: float) -> bool:
+        """Returns True if those two taps are still all there is: no third tap, no other key."""
+        if self.tap_key_press_time is not None or self.last_release_time_if_two_taps != release_time_of_second_tap:
+            return False
+        first_release_time, second_release_time = self.tap_release_times
+        self.tap_release_times = []
+        return second_release_time - first_release_time <= MAXIMUM_SECONDS_BETWEEN_DOUBLE_TAP_RELEASES
+
 
 class PushToTalkShortcutMonitor:
     def __init__(
@@ -90,10 +109,12 @@ class PushToTalkShortcutMonitor:
         modifier_key_names: tuple[str, ...],
         on_shortcut_transition: Callable[[ShortcutTransition], None],
         on_triple_control_tap: Callable[[], None] | None = None,
+        on_double_control_tap: Callable[[], None] | None = None,
     ) -> None:
         self.modifier_key_names = modifier_key_names
         self.on_shortcut_transition = on_shortcut_transition
         self.on_triple_control_tap = on_triple_control_tap
+        self.on_double_control_tap = on_double_control_tap
         self.held_modifier_names: set[str] = set()
         self.is_shortcut_active = False
         self.triple_tap_detector = TripleTapDetector()
@@ -125,7 +146,8 @@ class PushToTalkShortcutMonitor:
         transition_to_emit = None
         with self.state_lock:
             modifier_name = self._modifier_name_for_key(pressed_key)
-            if modifier_name == "ctrl":
+            # alt held first, then ctrl, is the push-to-talk combo, not a tap.
+            if modifier_name == "ctrl" and not (self.held_modifier_names - {"ctrl"}):
                 self.triple_tap_detector.handle_tap_key_pressed(time.monotonic())
             else:
                 self.triple_tap_detector.handle_other_key_pressed()
@@ -148,10 +170,12 @@ class PushToTalkShortcutMonitor:
     def _handle_key_release(self, released_key) -> None:
         transition_to_emit = None
         was_triple_tap = False
+        release_time_of_second_tap = None
         with self.state_lock:
             modifier_name = self._modifier_name_for_key(released_key)
             if modifier_name == "ctrl":
                 was_triple_tap = self.triple_tap_detector.handle_tap_key_released(time.monotonic())
+                release_time_of_second_tap = self.triple_tap_detector.last_release_time_if_two_taps
             if modifier_name is not None:
                 self.held_modifier_names.discard(modifier_name)
                 if self.is_shortcut_active and modifier_name in self.modifier_key_names:
@@ -162,3 +186,14 @@ class PushToTalkShortcutMonitor:
             self.on_shortcut_transition(transition_to_emit)
         if was_triple_tap and self.on_triple_control_tap is not None:
             self.on_triple_control_tap()
+        if release_time_of_second_tap is not None and self.on_double_control_tap is not None:
+            # Never wait inside the hook: Windows drops a low-level hook that answers too slowly.
+            settle_timer = threading.Timer(DOUBLE_TAP_SETTLE_SECONDS, self._check_double_tap, args=(release_time_of_second_tap,))
+            settle_timer.daemon = True
+            settle_timer.start()
+
+    def _check_double_tap(self, release_time_of_second_tap: float) -> None:
+        with self.state_lock:
+            is_double_tap = self.triple_tap_detector.take_settled_double_tap(release_time_of_second_tap)
+        if is_double_tap:
+            self.on_double_control_tap()

@@ -12,9 +12,10 @@ because that is what it illustrates.
 
 FIRST_SEGMENT_MINIMUM_SPOKEN_CHARACTERS = 40
 LATER_SEGMENT_MINIMUM_SPOKEN_CHARACTERS = 140
-SENTENCE_ENDINGS = ".!?"
+# The danda (।) ends a sentence in Hindi.
+SENTENCE_ENDINGS = ".!?।"
 # Text between these is never spoken, so a piece never ends inside it.
-UNSPOKEN_TAGS = (("<draw>", "</draw>"), ("<step>", "</step>"))
+UNSPOKEN_TAGS = (("<draw>", "</draw>"), ("<step>", "</step>"), ("<remember>", "</remember>"), ("<forget>", "</forget>"))
 
 
 def find_segment_end(text: str, start_index: int, minimum_spoken_characters: int) -> int | None:

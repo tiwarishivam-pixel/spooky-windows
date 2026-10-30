@@ -7,6 +7,7 @@ swaps in the real API key before forwarding to api.anthropic.com.
 """
 
 import base64
+import dataclasses
 import datetime
 import logging
 import threading
@@ -25,6 +26,14 @@ logger = logging.getLogger(__name__)
 RESPONSE_MAX_TOKENS = 4096
 # The zoomed pointing check answers with one short tag; the headroom is for thinking tokens.
 LOCATE_ELEMENT_MAX_TOKENS = 1024
+
+# Offered on every question; Claude only uses it when facts may have changed. The basic version on
+# purpose: measured on a real question, the first word took about 4 s, and 11.5 s and twice the
+# tokens with the newer filtering version (web_search_20260209). Two searches are plenty for a voice answer.
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
+
+# How long the previous question's screenshot keeps being sent with new questions.
+EARLIER_SCREEN_MAX_AGE_SECONDS = 600.0
 
 # Models that support the server-side refusal fallback ("default" mode).
 MODELS_WITH_SERVER_SIDE_FALLBACK = {"claude-sonnet-5-5"}
@@ -61,6 +70,19 @@ def detect_image_media_type(image_bytes: bytes) -> str:
     return "image/jpeg"
 
 
+def drop_stale_earlier_screens(
+    conversation_history: list[ConversationExchange], seconds_since_last_exchange: float | None
+) -> list[ConversationExchange]:
+    """
+    The previous question's screen is there for "the page I just left". After a
+    long gap it is rarely what the user means, and it costs as much as a fresh
+    screenshot on every question, so it stops being sent.
+    """
+    if seconds_since_last_exchange is None or seconds_since_last_exchange <= EARLIER_SCREEN_MAX_AGE_SECONDS:
+        return list(conversation_history)
+    return [dataclasses.replace(exchange, screenshot_images=()) for exchange in conversation_history]
+
+
 def describe_local_date_and_time(moment: datetime.datetime) -> str:
     """'Friday, 30 October 2026, 2:05 PM (India Standard Time, UTC+05:30)', for questions about today or deadlines."""
     utc_offset = moment.strftime("%z")
@@ -88,6 +110,7 @@ def build_request_messages(
     conversation_history: list[ConversationExchange],
     user_prompt: str,
     local_date_and_time: str,
+    context_notes: tuple[str, ...] = (),
 ) -> list[dict]:
     """The conversation so far, then the current screenshots, the date and time, and the question."""
     messages: list[dict] = []
@@ -110,6 +133,8 @@ def build_request_messages(
         current_message_content_blocks.append(_image_block(labeled_image.image_bytes))
         current_message_content_blocks.append({"type": "text", "text": labeled_image.label})
     current_message_content_blocks.append({"type": "text", "text": f"user's local date and time: {local_date_and_time}"})
+    for context_note in context_notes:
+        current_message_content_blocks.append({"type": "text", "text": context_note})
     current_message_content_blocks.append({"type": "text", "text": user_prompt})
     messages.append({"role": "user", "content": current_message_content_blocks})
     return messages
@@ -161,41 +186,52 @@ class ClaudeVisionClient:
         on_text_chunk: Callable[[str], None],
         cancellation_event: threading.Event,
         model: str | None = None,
+        effort: str | None = None,
+        context_notes: tuple[str, ...] = (),
+        allow_web_search: bool = False,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
         Calls on_text_chunk with the accumulated text so far after every chunk.
-        Returns the full reply text. model overrides the client's model for this request.
+        Returns the full reply text. model and effort default to the client's own
+        (the router in ai/model_router.py picks them per question).
         """
         request_start_time = time.monotonic()
-        request_model = model or self.model
+        model = model or self.model
+        effort = effort or self.claude_effort
 
         messages = build_request_messages(
             labeled_images,
             conversation_history,
             user_prompt,
             describe_local_date_and_time(datetime.datetime.now().astimezone()),
+            context_notes,
         )
 
         earlier_screen_images = [image for exchange in conversation_history for image in exchange.screenshot_images]
         payload_megabytes = sum(len(image.image_bytes) for image in labeled_images + earlier_screen_images) / 1_048_576
         logger.info(
-            "Claude streaming request: model=%s, %.1fMB, %d image(s) + %d earlier screen(s)",
-            request_model,
+            "Claude streaming request: model=%s, effort=%s, %.1fMB, %d image(s) + %d earlier screen(s)",
+            model,
+            effort,
             payload_megabytes,
             len(labeled_images),
             len(earlier_screen_images),
         )
 
         stream_arguments: dict = {
-            "model": request_model,
+            "model": model,
             "max_tokens": RESPONSE_MAX_TOKENS,
-            "system": system_prompt,
+            # The system prompt (about 3,700 tokens) is the same every turn, so it is
+            # cached: later questions within 5 minutes read it at a tenth of the price.
+            "system": [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
-            "output_config": {"effort": self.claude_effort},
+            "output_config": {"effort": effort},
         }
-        if request_model in MODELS_WITH_SERVER_SIDE_FALLBACK:
+        if allow_web_search:
+            stream_arguments["tools"] = [WEB_SEARCH_TOOL]
+        if model in MODELS_WITH_SERVER_SIDE_FALLBACK:
             # If a safety classifier declines, the API retries on a fallback model in the same call.
             stream_arguments["betas"] = [SERVER_SIDE_FALLBACK_BETA]
             stream_arguments["fallbacks"] = "default"
@@ -213,9 +249,10 @@ class ClaudeVisionClient:
             raise ClaudeRefusedError(f"Claude declined the request: {final_message.stop_details}")
 
         logger.info(
-            "Claude reply in %.1fs (%d input / %d output tokens)",
+            "Claude reply in %.1fs (%d input + %d cached / %d output tokens)",
             time.monotonic() - request_start_time,
             final_message.usage.input_tokens,
+            final_message.usage.cache_read_input_tokens or 0,
             final_message.usage.output_tokens,
         )
         return accumulated_response_text

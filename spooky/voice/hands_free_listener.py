@@ -14,7 +14,10 @@ here, in three stages:
             and gets the last 2.5 s (the wake phrase and the words right
             after it) and then everything said until the speaker stops. Only
             the person who said it keeps the turn going: see
-            SpeechTurnDetector.start_turn_at_level.
+            SpeechTurnDetector.start_turn_at_level. As with Alexa, the
+            question can come in the same breath ("hey spooky, what time is
+            it") or after a pause: until the spotter hears a word after the
+            wake phrase, silence doesn't end the turn for up to 8 s.
 
 The spotter costs about 15 ms of CPU per 50 ms chunk, too much for the audio
 callback, so chunks are handed to a worker thread (submit_chunk) and all of
@@ -47,6 +50,8 @@ CHUNKS_BEFORE_WAKE_WORD_TO_SEND = 50
 WAKE_PHRASE_LEVEL_CHUNK_COUNT = 30
 # If the worker falls this far behind (10 s), old chunks are dropped rather than piling up.
 MOST_WAITING_CHUNKS = 200
+# After a bare "hey spooky", how long Spooky waits for the question before going back to waiting.
+WAIT_FOR_QUESTION_CHUNK_COUNT = 160
 
 
 class ListeningStage(enum.Enum):
@@ -79,6 +84,10 @@ class HandsFreeListener:
         # The turn's audio, held until a session is attached.
         self.buffered_turn_chunks: list[bytes] = []
         self.turn_audio_sink: Callable[[bytes], None] | None = None
+        # After the wake phrase: True until a word of the question is heard.
+        self.is_waiting_for_question = False
+        self.chunks_since_wake_word = 0
+        self.wake_phrase_level = 0.0
         self.waiting_chunks: queue.Queue = queue.Queue()
         self.worker_thread: threading.Thread | None = None
 
@@ -127,9 +136,18 @@ class HandsFreeListener:
                     self.turn_audio_sink(pcm16_audio_bytes)
                 else:
                     self.buffered_turn_chunks.append(pcm16_audio_bytes)
+                self.chunks_since_wake_word += 1
+                if self.is_waiting_for_question:
+                    self.wake_word_spotter.accept_chunk(pcm16_audio_bytes)
+                    if self.wake_word_spotter.has_heard_words_after_wake_phrase():
+                        self.is_waiting_for_question = False
                 if turn_event == TurnEvent.TURN_ENDED:
-                    self._finish_turn()
-                    event_to_report = TurnEvent.TURN_ENDED
+                    if self.is_waiting_for_question and self.chunks_since_wake_word < WAIT_FOR_QUESTION_CHUNK_COUNT:
+                        # Only "hey spooky" so far: they're about to ask, so keep listening.
+                        self.turn_detector.start_turn_at_level(self.wake_phrase_level)
+                    else:
+                        self._finish_turn()
+                        event_to_report = TurnEvent.TURN_ENDED
         # Reported outside the lock, so a callback can call back into this object.
         if event_to_report == TurnEvent.SPEECH_STARTED:
             self.on_wake_word_heard()
@@ -163,7 +181,10 @@ class HandsFreeListener:
         self.stage = ListeningStage.IN_TURN
         self.buffered_turn_chunks = chunks_to_send
         self.checked_chunks.clear()
-        self.wake_word_spotter.reset()
+        # The spotter keeps what it heard, so it can tell whether the question has started.
+        self.is_waiting_for_question = not self.wake_word_spotter.has_heard_words_after_wake_phrase()
+        self.chunks_since_wake_word = 0
+        self.wake_phrase_level = wake_phrase_level
         return TurnEvent.SPEECH_STARTED
 
     def _finish_turn(self) -> None:
@@ -171,6 +192,7 @@ class HandsFreeListener:
         self.checked_chunks.clear()
         self.buffered_turn_chunks = []
         self.turn_audio_sink = None
+        self.is_waiting_for_question = False
 
     # MARK: Manager side
 

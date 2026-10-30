@@ -1,8 +1,18 @@
+from unittest.mock import MagicMock
+
 import numpy
 import pytest
 
-from spooky.core.companion_manager import _is_only_filler_words
-from spooky.voice.hands_free_listener import CHUNKS_BEFORE_WAKE_WORD_TO_SEND, HandsFreeListener, ListeningStage
+import spooky.core.app_configuration as app_configuration_module
+import spooky.core.companion_manager as companion_manager_module
+from spooky.core.app_configuration import UserPreferences
+from spooky.core.companion_manager import CompanionManager, _is_only_filler_words
+from spooky.voice.hands_free_listener import (
+    CHUNKS_BEFORE_WAKE_WORD_TO_SEND,
+    WAIT_FOR_QUESTION_CHUNK_COUNT,
+    HandsFreeListener,
+    ListeningStage,
+)
 from spooky.voice.playback_reference import REFERENCE_SAMPLE_RATE, PlaybackReference, resample_to_reference_rate
 from spooky.voice.push_to_talk_shortcut_monitor import TripleTapDetector
 from spooky.voice.speech_turn_detector import MAXIMUM_SPOKEN_TO_TURN_SECONDS, SpeechTurnDetector, TurnEvent
@@ -111,10 +121,16 @@ def test_while_spooky_talks_only_sound_that_survives_echo_cancelling_counts():
 
 
 class FakeWakeWordSpotter:
-    """Hears "hey spooky" in the Nth chunk it is given after a reset (never, if None)."""
+    """
+    Hears "hey spooky" in the Nth chunk it is given after a reset (never, if None), and the
+    first word of the question in the Mth (straight after the phrase, if None).
+    """
 
-    def __init__(self, hears_at_chunk_number: int | None, is_ready: bool = True) -> None:
+    def __init__(
+        self, hears_at_chunk_number: int | None, is_ready: bool = True, question_starts_at_chunk_number: int | None = None
+    ) -> None:
         self.hears_at_chunk_number = hears_at_chunk_number
+        self.question_starts_at_chunk_number = question_starts_at_chunk_number
         self.is_ready = is_ready
         self.chunks_since_reset = 0
 
@@ -124,6 +140,11 @@ class FakeWakeWordSpotter:
     def accept_chunk(self, pcm16_audio_bytes: bytes) -> bool:
         self.chunks_since_reset += 1
         return self.chunks_since_reset == self.hears_at_chunk_number
+
+    def has_heard_words_after_wake_phrase(self) -> bool:
+        if self.question_starts_at_chunk_number is None:
+            return True
+        return self.chunks_since_reset >= self.question_starts_at_chunk_number
 
 
 def make_listener(wake_word_spotter):
@@ -191,6 +212,25 @@ def test_ending_the_turn_stops_sending_audio():
     assert len(received) == count_before
 
 
+def test_after_a_bare_wake_phrase_spooky_waits_for_the_question():
+    # "hey spooky" ... (2 s pause) ... "what time is it": one turn, like Alexa.
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=40, question_starts_at_chunk_number=10_000))
+    feed(listener, silent_chunks(1.0) + voice_like_chunks(1.0))
+    assert events["wake_word_heard"] == 1
+    feed(listener, silent_chunks(2.0))
+    assert events["turn_ended"] == 0 and listener.stage == ListeningStage.IN_TURN
+    listener.wake_word_spotter.question_starts_at_chunk_number = 0  # the question begins
+    feed(listener, voice_like_chunks(1.5) + silent_chunks(1.0))
+    assert events["turn_ended"] == 1 and listener.stage == ListeningStage.WAITING
+
+
+def test_a_wake_phrase_with_no_question_gives_up_after_a_while():
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=40, question_starts_at_chunk_number=10_000))
+    feed(listener, silent_chunks(1.0) + voice_like_chunks(1.0))
+    feed(listener, silent_chunks(WAIT_FOR_QUESTION_CHUNK_COUNT * 0.05 + 1.0))
+    assert events["turn_ended"] == 1 and listener.stage == ListeningStage.WAITING
+
+
 def test_quieter_voices_do_not_keep_a_turn_going():
     detector = SpeechTurnDetector(turn_end_silence_seconds=0.7)
     detector.start_turn_at_level(0.05)
@@ -244,6 +284,68 @@ def test_filler_only_turns_are_ignored():
     assert _is_only_filler_words("Um.") and _is_only_filler_words("uh, hmm")
     assert not _is_only_filler_words("um where is the clock")
     assert not _is_only_filler_words("")
+
+
+# MARK: Remembering hands-free between launches
+
+
+def make_preferences(monkeypatch, tmp_path) -> UserPreferences:
+    monkeypatch.setattr(app_configuration_module, "APP_DATA_DIRECTORY", tmp_path)
+    user_preferences = UserPreferences()
+    user_preferences.preferences_file_path = tmp_path / "preferences.json"
+    user_preferences.preference_values = {}
+    return user_preferences
+
+
+def make_fake_manager(user_preferences: UserPreferences, is_hands_free_enabled: bool = False) -> MagicMock:
+    # Only the logic under test runs; everything it touches (microphone, pill, listener) is a mock.
+    fake_manager = MagicMock()
+    fake_manager.user_preferences = user_preferences
+    fake_manager.is_hands_free_enabled = is_hands_free_enabled
+    fake_manager.has_completed_onboarding = True
+    return fake_manager
+
+
+def test_hands_free_is_off_on_a_fresh_install(monkeypatch, tmp_path):
+    assert make_preferences(monkeypatch, tmp_path).is_hands_free_mode_enabled is False
+
+
+def test_turning_hands_free_on_and_off_is_saved_to_disk(monkeypatch, tmp_path):
+    user_preferences = make_preferences(monkeypatch, tmp_path)
+    fake_manager = make_fake_manager(user_preferences)
+    CompanionManager.set_hands_free_enabled(fake_manager, True)
+    assert '"isHandsFreeModeEnabled": true' in user_preferences.preferences_file_path.read_text("utf-8")
+    CompanionManager.set_hands_free_enabled(fake_manager, False)
+    assert '"isHandsFreeModeEnabled": false' in user_preferences.preferences_file_path.read_text("utf-8")
+
+
+def test_a_microphone_that_fails_to_open_does_not_forget_the_choice(monkeypatch, tmp_path):
+    user_preferences = make_preferences(monkeypatch, tmp_path)
+    fake_manager = make_fake_manager(user_preferences)
+    fake_manager._update_microphone.return_value = False
+    CompanionManager.set_hands_free_enabled(fake_manager, True)
+    assert user_preferences.is_hands_free_mode_enabled is True
+
+
+@pytest.mark.parametrize(
+    "is_remembered, has_completed_onboarding, has_permission, should_turn_on",
+    [
+        (True, True, True, True),
+        (False, True, True, False),
+        (True, False, True, False),
+        (True, True, False, False),
+    ],
+)
+def test_hands_free_comes_back_on_only_when_remembered_and_allowed(
+    monkeypatch, tmp_path, is_remembered, has_completed_onboarding, has_permission, should_turn_on
+):
+    user_preferences = make_preferences(monkeypatch, tmp_path)
+    user_preferences.is_hands_free_mode_enabled = is_remembered
+    fake_manager = make_fake_manager(user_preferences)
+    fake_manager.has_completed_onboarding = has_completed_onboarding
+    monkeypatch.setattr(companion_manager_module, "has_microphone_permission", lambda: has_permission)
+    CompanionManager._restore_hands_free_mode_if_remembered(fake_manager)
+    assert fake_manager.set_hands_free_enabled.called is should_turn_on
 
 
 # MARK: Echo cancelling

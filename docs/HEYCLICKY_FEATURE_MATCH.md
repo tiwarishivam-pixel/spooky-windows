@@ -2,11 +2,11 @@
 
 A feature-by-feature comparison of HeyClicky (the commercial macOS app grown from open-source Clicky) with Spooky for Windows, and the order to build the gaps in.
 
-**Sources, public only, checked on 2026-10-24:** the landing page and FAQ (heyclicky.com), the trust page (heyclicky.com/trust), and the full public changelog (heyclicky.com/changelog, v1.0 of Apr 6, 2026 to v1.1.1 of Oct 23, 2026). HeyClicky's app was not downloaded, installed or decompiled, and no reverse-engineering tools were used. Every HeyClicky behaviour below is described in our own words from what those pages say; the version in brackets is the release that shipped or changed it. Where HeyClicky's pages are silent, the row says so instead of guessing.
+**Sources, public only, checked on 2026-10-24 and again on 2026-10-29 (Windows v1.1.1 to v1.1.3):** the landing page and FAQ (heyclicky.com), the trust page (heyclicky.com/trust), and the full public changelog (heyclicky.com/changelog, v1.0 of Apr 6, 2026 to v1.1.1 of Oct 23, 2026). HeyClicky's app was not downloaded, installed or decompiled, and no reverse-engineering tools were used. Every HeyClicky behaviour below is described in our own words from what those pages say; the version in brackets is the release that shipped or changed it. Where HeyClicky's pages are silent, the row says so instead of guessing.
 
 **What HeyClicky says it runs on** (useful for latency and cost comparisons): a realtime speech-to-speech voice model (`gpt-realtime-2.1`, v1.0.33), a router between a fast model and a deeper one (v1.0.45, v1.0.47), Claude Fable 5 as the screen model for a while (v1.0.31), GPT-6 Luna for its helpers with GPT-6 Sol for deep answers (v1.0.52), a bundled Codex for agents (v1.0.31, v1.0.48), and a native computer-use driver (v1.0.48). Everything is processed in the cloud through Anthropic or OpenAI (trust page).
 
-**The market fact that matters most:** HeyClicky is Mac-only and its landing page has a **Windows waitlist** button. Being the good Windows option before they ship one is time-limited.
+**The market fact that matters most (updated 2026-10-29):** HeyClicky shipped its **first Windows release (v1.1.1) on Oct 23, 2026**, for Windows 10 and 11, with 2D and 3D drawings and background agents. On Oct 24, v1.1.2 and v1.1.3 added self-updating in the background, a small signed installer that is the same file every release (so Windows stops warning about it), and fixes for PCs whose system language writes numbers with commas. Spooky is no longer first on Windows, so a signed installer with auto-update is now a launch requirement, and the case for Spooky rests on what it does better (see the end of this file).
 
 ## How to read the tables
 
@@ -24,17 +24,17 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
 | Ask out loud, it sees the screen and answers aloud | The original product: hold the hotkey, talk, it looks at your screen and replies by voice (v1.0) | **Done**: `core/companion_manager.py`, `ai/claude_vision_client.py`, `voice/elevenlabs_tts_client.py` | None | – | – |
-| Fast first word | Realtime voice surface became the default for voice and typed input (v1.0.21); voice harness rewritten for speed (v1.0.45); sessions and network paths warmed before you speak (v1.0.46); answer starts a couple of seconds after you let go (v1.1.1) | **Partial**: replies are spoken sentence by sentence while Claude writes (`ai/speech_segmenter.py`); Claude and ElevenLabs connections warmed while you talk; "okay, one sec" after 0.9 s (`voice/spoken_acknowledgements.py`) | No measured number yet. Log time from key release to first audio on every turn and set a target (2 s) before changing the pipeline | S (measure) / M (tune) | P0 |
-| Automatic fast/deep model choice | A small router sends quick questions to a fast model and deep or screen-heavy ones to a frontier model; the user never picks (v1.0.26, v1.0.45, v1.0.47) | **Partial**: Sonnet 5.5 or Haiku 5.5 picked by hand in the panel (`core/app_configuration.py`) | Router: Haiku for short or general questions, Sonnet when the question is about the screen or asks to go deeper. Also the main lever on cost per subscriber | M | P0 |
+| Fast first word | Realtime voice surface became the default for voice and typed input (v1.0.21); voice harness rewritten for speed (v1.0.45); sessions and network paths warmed before you speak (v1.0.46); answer starts a couple of seconds after you let go (v1.1.1) | **Measured**: every answer logs `First word … after the question` split into transcript, screenshot, Claude and voice (`core/response_timing.py`); the system prompt is cached; replies are spoken sentence by sentence while Claude writes (`ai/speech_segmenter.py`); "okay, one sec" after 0.9 s (`voice/spoken_acknowledgements.py`). In a test with a made-up app: Claude's first text in 1.7 to 1.9 s, first word of a walkthrough step about 2.1 to 2.3 s after the request | Collect the log line from real use and tune the slowest stage; the target is 2 s | S (measure) / M (tune) | P0 |
+| Automatic fast/deep model choice | A small router sends quick questions to a fast model and deep or screen-heavy ones to a frontier model; the user never picks (v1.0.26, v1.0.45, v1.0.47) | **Done**: Auto in the panel (the default) routes with plain word rules (`ai/model_router.py`): screen, how-to, detail (at medium effort), long questions and short follow-ups to a deep answer go to Sonnet 5.5; quick general questions to Haiku 5.5. Measured: Haiku was not faster to its first word, so the gain is cost (about a twentieth per answer) | Check the routing from real transcripts; a misrouted screen question on Haiku still sees the screenshot | M | P0 |
 | Long answers not cut off | Removed a hard 60 s timeout so deep answers can take minutes (v1.0.47) | **Partial**: 120 s request timeout, 4096 output tokens (`ai/claude_vision_client.py`) | Fine for talk; raise or remove for walkthrough planning and agents | S | P2 |
 | Voice picker | Voice picker with spoken previews (v1.0.21); many new voices including kid-friendly ones (v1.0.15) | **Missing**: one voice from `ELEVENLABS_VOICE_ID` in `.env` | A short curated list of ElevenLabs voices in the panel, each with a preview button | S | P1 |
 | Voice speed | 0.5x to 1.5x in Settings → Voice (v1.0.45) | **Missing** | ElevenLabs `voice_settings.speed` (narrower range) or time-stretching the PCM; drawing timings must scale with it | S | P2 |
 | Talks like a person | Fewer greetings and fillers (v1.0.45); calmer, web lookups no longer narrated (v1.0.46); full reply spoken, not a shortened one (v1.0.19) | **Done**: prompt rules for short, spoken-style answers with no closing questions (`ai/companion_prompts.py`) | Keep tuning from real transcripts | – | – |
-| Looks things up on the web | Mentioned as silent web lookups (v1.0.46) | **Missing** | Anthropic's server-side web search tool on the request, used only when the question needs fresh facts | S | P1 |
-| Knows the date and time | Knows the real current time on every turn (v1.0.48) | **Missing**: the prompt carries no date | Add local date, time and time zone to each request | S | P1 |
-| Many languages | Speaks 70+ languages (v1.0.26) | **Partial**: ElevenLabs flash v2.5 is multilingual, but the prompt is English-only, the OpenAI fallback forces `en`, and there is no language setting | Language setting (or auto-detect), reply in the user's language, keyterms per language. Hindi matters for the Indian market HeyClicky courts with UPI | M | P1 |
-| Captions | Optional captions at the bottom of the screen while it talks; typed questions that get a drawing answer in captions (v1.1.1) | **Missing** | Per-character timings already exist in `voice/elevenlabs_tts_client.py`, so captions can follow the voice word by word | S | P0 |
-| Typed questions | Double-tap Control opens a text box (opens instantly since v1.0.23); typed replies stream as text and are read aloud (v1.0.33) | **Missing**: voice only | A small composer near the cursor; same pipeline with the typed text instead of a transcript. Pick a shortcut that does not clash with triple-tap ctrl | M | P0 |
+| Looks things up on the web | Mentioned as silent web lookups (v1.0.46) | **Done**: the server-side web search tool on every question except walkthrough steps; silent, at most 2 searches | None | S | P1 |
+| Knows the date and time | Knows the real current time on every turn (v1.0.48) | **Done**: every question carries the local date, time and time zone (`ai/claude_vision_client.py`) | None | S | P1 |
+| Many languages | Speaks 70+ languages (v1.0.26) | **Done**: replies in the language spoken, no setting; Hindi tried end to end through AssemblyAI, Claude and ElevenLabs. AssemblyAI lists 18 languages and ElevenLabs Flash 32, so HeyClicky's 70+ is wider | If a wanted language isn't transcribed, AssemblyAI's `whisper-rt` covers 99. The wake phrase is English only | M | P1 |
+| Captions | Optional captions at the bottom of the screen while it talks; typed questions that get a drawing answer in captions (v1.1.1) | **Done**: `ui/captions_window.py`, a panel checkbox, following the voice word by word from the ElevenLabs timings; always on for typed questions | None | S | P0 |
+| Typed questions | Double-tap Control opens a text box (opens instantly since v1.0.23); typed replies stream as text and are read aloud (v1.0.33) | **Done**: ctrl tapped twice or the tray menu opens `ui/question_composer.py`; same pipeline, spoken with captions. Tried on the real desktop: it takes the keyboard from a background start and hands it back | HeyClicky also streams typed replies as text you can copy; Spooky shows them as captions only | M | P0 |
 | Links open directly | Links in an answer (YouTube, Maps, searches) open instead of being read out (v1.0.23) | **Missing** | Tag in the reply that opens a URL; needs the permission rules from section 7 | S | P2 |
 | Muted speakers | A reply that would play into a muted speaker goes to the clipboard, with a one-click volume fix (v1.0.48) | **Missing** | Check the Windows endpoint mute and volume before speaking; show the answer as captions plus a volume button | S | P2 |
 | Honest about its models | Says which models it actually uses when asked (v1.0.24) | **Missing** | One prompt line | S | P3 |
@@ -72,7 +72,7 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Drawings stay on the content | Not described | **Ahead**: scroll and window moves carry the drawings along; a page change stops the answer (`screen/screen_change_watcher.py`) | None | – | – |
 | Explanation cards with real photos | Explanations land on small cards with real photos (v1.1.1) | **Missing** | Click-through card window next to the drawing; image search (through the worker, so keys stay server-side) | M | P1 |
 | 3D models | For real objects (an engine, a molecule, a building) it builds a 3D model you can drag and click to ask about a part (v1.1.1) | **Missing** | Needs a 3D source (generated scene or model library) and a Qt 3D or web view; click a part → new question with that part's name | L | P2 |
-| Per-app teaching knowledge | Skill files picked by the program you're in sharpen the guidance (v1.0.26); teaching skills for 89 apps with website matching (v1.0.28). The separate community Skills library was paused in v1.0.49; whether the per-app teaching notes stayed is not stated | **Missing** | Detect the foreground app (or site, from the browser's address bar through UI Automation) and add a short notes file for it to the prompt. Start with the 20 apps Windows learners ask about most | M | P0 |
+| Per-app teaching knowledge | Skill files picked by the program you're in sharpen the guidance (v1.0.26); teaching skills for 89 apps with website matching (v1.0.28). The separate community Skills library was paused in v1.0.49; whether the per-app teaching notes stayed is not stated | **Done**: `ai/app_teaching_notes.py` has notes on 34 apps and sites, picked by the front window's program or the end of a browser tab's title | HeyClicky had 89. Add more as real use shows what people ask about | M | P0 |
 
 ## 5. Walkthroughs
 
@@ -90,8 +90,8 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| You draw to show it | Draw on screen while asking (v1.0.25), launched as "spatial context": a paint trail follows the cursor while you talk, so you can circle or scribble on the thing you mean (v1.0.33) | **Missing** (`docs/ROADMAP.md` feature 3) | While the talk key is held, paint the cursor trail on the existing canvas; send the screenshot with the trail drawn in, plus the trail's bounding box as text | M | P0 |
-| Remembers earlier screens | Can look back at the page you just left (v1.0.53); remembers what was on screen earlier in the conversation (v1.1.1) | **Missing**: history keeps text only, screenshots are dropped (`ai/claude_vision_client.py`) | Keep the last one or two screenshots (small) in history with prompt caching | S | P0 |
+| You draw to show it | Draw on screen while asking (v1.0.25), launched as "spatial context": a paint trail follows the cursor while you talk, so you can circle or scribble on the thing you mean (v1.0.33) | **Done**: `ui/pointer_trail.py` paints the cursor's trail while the user talks, on the canvas and into the screenshot, and the image's label says where it is. Asked with real Claude, it picked the circled note and button and read the underlined note, 3 of 3 | Try it on real apps and with hands-free | M | P0 |
+| Remembers earlier screens | Can look back at the page you just left (v1.0.53); remembers what was on screen earlier in the conversation (v1.1.1) | **Done**: the previous question keeps its screenshots for 10 minutes, labelled "earlier screen" (`ai/claude_vision_client.py`) | HeyClicky may keep more of the conversation; widen it if real use asks for that | S | P0 |
 | Whole-document reading | Reads the entire PDF, file or web page you ask about, not just the visible part (v1.0.47, most requested) | **Missing** | Browser URL via UI Automation then fetch; file path from the foreground window then text extraction (PDF, DOCX); send as a document block | M | P1 |
 | Drop or paste files | Drag files onto the notch and chat about them (v1.0.23); attach or paste files and images (v1.0.49) | **Missing** (no window to drop on) | Drop target on the panel or buddy; comes naturally with a Home window | M | P2 |
 | Only the useful screenshot | Stops attaching screenshots of its own Home window and drops old screenshots from long chats (v1.0.51) | **Done**: Spooky's windows are excluded from capture (`ui/window_layering.py`) | None | – | – |
@@ -122,9 +122,9 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Remembers you across days | Two files, one for habits and preferences and one for the current project, fed to the voice and the agent (v1.0.33); remembers conversations from day to day (v1.1.1); memory sections no longer cut off (v1.0.53) | **Partial**: last 10 exchanges, in memory only, lost on restart (`core/companion_manager.py`) | Local plain-text memory files under `%LOCALAPPDATA%\SpookyWindows`, updated after conversations, readable and editable by the user | M | P1 |
+| Remembers you across days | Two files, one for habits and preferences and one for the current project, fed to the voice and the agent (v1.0.33); remembers conversations from day to day (v1.1.1); memory sections no longer cut off (v1.0.53) | **Done**: `ai/user_memory.py`, a plain file on the PC plus the last conversation if under a day old; tried with real Claude: remembers, recalls, forgets, refuses a password | HeyClicky splits profile and current project; one file so far | M | P1 |
 | Longer recent history | 40 recent messages, up from 20, plus the onboarding interview (v1.0.49) | **Partial**: 10 exchanges | Raise with prompt caching once screenshots are trimmed | S | P1 |
-| Remembers feedback about itself | "You talk too much" is remembered (v1.0.52) | **Missing** | Lands in the preferences memory file | – | P1 |
+| Remembers feedback about itself | "You talk too much" is remembered (v1.0.52) | **Done**: "you talk too much" lands in the memory file | None | – | P1 |
 | Notes wiki | A personal notes wiki (v1.0.12), **removed** (v1.0.21) | **Not planned** | – | – | – |
 
 ## 10. Dictation
@@ -254,7 +254,7 @@ Named helpers with faces, morning suggestions (paused by HeyClicky in v1.1.1), a
 
 ## Where Spooky can beat HeyClicky
 
-1. **Windows first.** HeyClicky is Mac-only with a Windows waitlist on its home page. Shipping a good Windows app before they do is the biggest advantage available.
+1. ~~**Windows first.**~~ Gone: HeyClicky shipped on Windows on Oct 23, 2026. What remains is being the better Windows app: the points below, plus a signed installer and auto-update so it installs as cleanly as theirs.
 2. **Hands-free that works on laptop speakers.** HeyClicky has limited always-on mode to headphones since v1.0.31. Spooky cancels its own voice locally with WebRTC AEC3, so it listens and can be interrupted on plain speakers.
 3. **"Hey Spooky".** HeyClicky's public pages describe no wake word; it relies on the hotkey and triple-tap. Spooky's shipped: it is spotted offline, so talk without it never leaves the PC.
 4. **Pointing that lands on the real control.** Windows UI Automation gives exact names and edges, and Spooky snaps to them or takes a zoomed second look. The same data can check walkthrough clicks and drive computer use without guessing from pixels.
@@ -269,12 +269,12 @@ Named helpers with faces, morning suggestions (paused by HeyClicky in v1.1.1), a
 In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 
 1. ~~**Step-by-step walkthroughs** with click detection and the task ledger~~ (done: `core/walkthrough_controller.py`).
-2. **Spatial context**: the user draws on the screen to show what they mean (P0, M).
-3. **Screen memory across the conversation**, including the page just left (P0, S).
-4. **Fast/deep model router and a measured first-word latency** (P0, M).
-5. **Captions and typed questions** (P0, M).
-6. **Per-app teaching notes** for the most-used Windows apps (P0, M).
+2. ~~**Spatial context**: the user draws on the screen to show what they mean~~ (done: `ui/pointer_trail.py`).
+3. ~~**Screen memory across the conversation**, including the page just left~~ (done: the previous question's screen, for 10 minutes).
+4. ~~**Fast/deep model router and a measured first-word latency**~~ (done: `ai/model_router.py`, `core/response_timing.py`).
+5. ~~**Captions and typed questions**~~ (done: `ui/captions_window.py`, `ui/question_composer.py`).
+6. ~~**Per-app teaching notes** for the most-used Windows apps~~ (done: `ai/app_teaching_notes.py`).
 7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
 8. **Accounts, usage metering and checkout** so credits can be sold, plus installer and auto-update (P1, L).
-9. **Persistent memory, web search and the date**, so it knows the user and the present (P1, M).
+9. ~~**Persistent memory, web search and the date**, so it knows the user and the present~~ (done: `ai/user_memory.py`, `WEB_SEARCH_TOOL`).
 10. **Doing things**: dictation, quick actions with permission prompts, then computer use and background agents (P1, L).
