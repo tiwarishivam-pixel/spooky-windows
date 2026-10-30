@@ -39,3 +39,28 @@ def test_audio_resuming_after_sleep_is_reported(monkeypatch):
     fake_clock.current_time += 3600
     capture._handle_audio_block(SILENT_CHUNK, MICROPHONE_CHUNK_FRAME_COUNT, None, None)
     assert len(pauses) == 1 and pauses[0] == 3600
+
+
+def test_a_chosen_microphone_that_wont_open_falls_back_to_the_default(monkeypatch):
+    import sounddevice
+
+    from spooky.voice import microphone_capture as capture_module
+
+    opened_devices = []
+
+    class FakeStream:
+        def __init__(self, device, **kwargs):
+            opened_devices.append(device)
+            if device is not None:
+                raise sounddevice.PortAudioError("device unavailable")
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(capture_module.sounddevice, "RawInputStream", FakeStream)
+    monkeypatch.setattr(capture_module, "find_input_device_index", lambda name: 7)
+    capture = capture_module.MicrophoneCapture(on_audio_chunk=lambda *args: None, on_audio_power_level=lambda level: None)
+    capture.selected_microphone_name = "Broken headset"
+    capture.start()
+    assert opened_devices == [7, None]
+    assert capture.is_running

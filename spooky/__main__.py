@@ -6,8 +6,12 @@ must not quit, because the overlay is the only window and it hides often.
 """
 
 import logging
+import os
 import sys
+import threading
+import urllib.request
 
+from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from spooky.core.app_configuration import (
@@ -34,11 +38,45 @@ def configure_logging() -> None:
         logging.getLogger(noisy_logger_name).setLevel(logging.WARNING)
 
 
+def log_uncaught_exceptions() -> None:
+    """A crash on any thread leaves a trace in spooky.log, which is what a bug report starts from."""
+
+    def log_exception(exception_type, exception, exception_traceback) -> None:
+        logging.getLogger(__name__).critical("Uncaught exception", exc_info=(exception_type, exception, exception_traceback))
+
+    sys.excepthook = log_exception
+    threading.excepthook = lambda hook_arguments: log_exception(
+        hook_arguments.exc_type, hook_arguments.exc_value, hook_arguments.exc_traceback
+    )
+
+
+def use_windows_proxy_settings() -> None:
+    """
+    On office networks everything must go through the proxy set in Windows, but the HTTP and
+    websocket libraries only read the environment. urllib can read Windows' setting, so copy it.
+    """
+    for scheme, proxy_url in urllib.request.getproxies().items():
+        if scheme in ("http", "https"):
+            os.environ.setdefault(f"{scheme.upper()}_PROXY", proxy_url)
+
+
 def main() -> int:
     configure_logging()
+    log_uncaught_exceptions()
+    use_windows_proxy_settings()
     application = QApplication(sys.argv)
     application.setApplicationName("Spooky")
     application.setQuitOnLastWindowClosed(False)
+
+    # Two copies would both hear the shortcut and both answer. A copy that crashed leaves its
+    # lock behind, and Qt checks whether that process is still alive before believing it.
+    APP_DATA_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    single_copy_lock = QLockFile(str(APP_DATA_DIRECTORY / "spooky.lock"))
+    single_copy_lock.setStaleLockTime(0)
+    if not single_copy_lock.tryLock(0):
+        logging.getLogger(__name__).info("Spooky is already running, so this copy is closing")
+        QMessageBox.information(None, "Spooky", "Spooky is already running. Look for its icon in the system tray.")
+        return 0
 
     try:
         app_configuration = load_app_configuration()

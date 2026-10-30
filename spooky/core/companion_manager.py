@@ -97,6 +97,7 @@ from spooky.voice.listening_chime import play_listening_chime_in_background
 from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE, MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
+from spooky.voice.speaker_state import is_default_speaker_silent
 from spooky.voice.spoken_acknowledgements import SpokenAcknowledgements
 from spooky.voice.wake_word_model import DEFAULT_WAKE_WORD_MODEL_URL, ensure_wake_word_model
 from spooky.voice.wake_word_spotter import WakeWordSpotter, is_only_wake_phrase, text_from_wake_phrase
@@ -126,6 +127,7 @@ HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # The walkthrough in progress, saved after every step so "continue" survives a restart.
 VOICE_PREVIEW_LINE = "hey, this is how i'd sound helping you out."
 DICTATION_MODIFIER_KEYS = ("ctrl", "win")
+SPEAKERS_MUTED_MESSAGE = "your sound is off, so i'll show it too"
 # Pasting can't report whether it landed, so this covers both.
 TEXT_LEFT_ON_CLIPBOARD_MESSAGE = "if it didn't go in, it's on your clipboard: ctrl + v"
 MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
@@ -1054,6 +1056,13 @@ class CompanionManager(QObject):
             daemon=True,
         ).start()
 
+    def _are_speakers_silent(self) -> bool:
+        if not is_default_speaker_silent():
+            return False
+        logger.info("The speakers are muted: showing the answer as captions")
+        self.main_thread_invoker.run_later(lambda: self.buddy_overlay_window.show_short_message(SPEAKERS_MUTED_MESSAGE))
+        return True
+
     def _conversation_history_for_request(self) -> list[ConversationExchange]:
         seconds_since_last_exchange = None if self.last_exchange_time is None else time.monotonic() - self.last_exchange_time
         return drop_stale_earlier_screens(self.conversation_history, seconds_since_last_exchange)
@@ -1183,6 +1192,8 @@ class CompanionManager(QObject):
         streaming_speech: StreamingSpeech | None = None
         # Where "write this" is meant to go, if the answer turns out to write something.
         question_window_handle = foreground_window_handle()
+        # On this thread because it takes a moment, and the first word shouldn't wait for it.
+        should_show_captions = should_show_captions or self._are_speakers_silent()
         try:
             screen_captures: list[ScreenCapture] = self.main_thread_invoker.run_and_wait(
                 self._capture_screens_and_start_watching

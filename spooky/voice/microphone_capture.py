@@ -108,16 +108,16 @@ class MicrophoneCapture:
             return
         # A new recording: the time since the last chunk of an old one is not a pause.
         self.last_chunk_time = None
+        device_index = find_input_device_index(self.selected_microphone_name)
         try:
-            self.input_stream = sounddevice.RawInputStream(
-                samplerate=MICROPHONE_SAMPLE_RATE,
-                channels=1,
-                dtype="int16",
-                blocksize=MICROPHONE_CHUNK_FRAME_COUNT,
-                device=find_input_device_index(self.selected_microphone_name),
-                callback=self._handle_audio_block,
-            )
-            self.input_stream.start()
+            try:
+                self._open_stream(device_index)
+            except sounddevice.PortAudioError as error:
+                if device_index is None:
+                    raise
+                # The chosen one is listed but won't open (HeyClicky falls back the same way).
+                logger.warning("Couldn't open %r (%s); using the Windows default", self.selected_microphone_name, error)
+                self._open_stream(None)
             self.opened_at = time.monotonic()
         except sounddevice.PortAudioError as error:
             self.input_stream = None
@@ -125,6 +125,17 @@ class MicrophoneCapture:
                 "Could not open the microphone. Check Windows Settings > Privacy & security > "
                 f"Microphone > 'Let desktop apps access your microphone'. ({error})"
             ) from error
+
+    def _open_stream(self, device_index: int | None) -> None:
+        self.input_stream = sounddevice.RawInputStream(
+            samplerate=MICROPHONE_SAMPLE_RATE,
+            channels=1,
+            dtype="int16",
+            blocksize=MICROPHONE_CHUNK_FRAME_COUNT,
+            device=device_index,
+            callback=self._handle_audio_block,
+        )
+        self.input_stream.start()
 
     def stop(self) -> None:
         if self.input_stream is None:

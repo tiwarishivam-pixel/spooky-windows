@@ -248,7 +248,19 @@ class BuddyOverlayWindow(QWidget):
                 self.navigation_mode = BuddyNavigationMode.DRAWING_WITH_PEN
                 self._clear_bubble()
             else:
-                self.buddy_position = self._mouse_following_position()
+                following_position = self._mouse_following_position()
+                # At rest with nothing animating, there's nothing to repaint: this is what
+                # keeps Spooky off the CPU while it waits. The state and bubble are checked
+                # because the waveform, spinner and typing bubble all move on their own.
+                is_still = following_position == self.buddy_position
+                if (
+                    is_still
+                    and self.voice_state in (CompanionVoiceState.IDLE, CompanionVoiceState.RESPONDING)
+                    and not self.bubble_text
+                    and abs(self.windowOpacity() - self.target_window_opacity) < 0.01
+                ):
+                    return
+                self.buddy_position = following_position
         if self.navigation_mode == BuddyNavigationMode.DRAWING_WITH_PEN:
             self._advance_pen()
 
