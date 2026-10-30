@@ -271,6 +271,7 @@ class CompanionManager(QObject):
         # Returning users get the cursor straight away; first-time users meet it via Start.
         if self.has_completed_onboarding and has_microphone_permission() and self.is_spooky_cursor_enabled:
             self.buddy_overlay_window.show_buddy(play_welcome_message=False)
+        self._restore_hands_free_mode_if_remembered()
 
     def stop(self) -> None:
         self.push_to_talk_shortcut_monitor.stop()
@@ -457,10 +458,20 @@ class CompanionManager(QObject):
     def toggle_hands_free_mode(self) -> None:
         self.set_hands_free_enabled(not self.is_hands_free_enabled)
 
+    def _restore_hands_free_mode_if_remembered(self) -> None:
+        """Like Alexa, it stays on between launches once the user has turned it on."""
+        # Before onboarding the microphone hasn't been explained yet, and without permission it can't open.
+        if self.user_preferences.is_hands_free_mode_enabled and self.has_completed_onboarding and has_microphone_permission():
+            logger.info("Hands-free mode was on last time, so it's on again")
+            self.set_hands_free_enabled(True)
+
     def set_hands_free_enabled(self, enabled: bool) -> None:
         if enabled == self.is_hands_free_enabled:
             return
         self.is_hands_free_enabled = enabled
+        # Saved even if the microphone then fails to open: that is often temporary, and the
+        # user's choice still stands next launch. Quitting doesn't come through here.
+        self.user_preferences.is_hands_free_mode_enabled = enabled
         self.hands_free_listener.end_turn()
         if enabled:
             if not self._update_microphone():

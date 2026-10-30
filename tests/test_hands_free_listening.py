@@ -1,7 +1,12 @@
+from unittest.mock import MagicMock
+
 import numpy
 import pytest
 
-from spooky.core.companion_manager import _is_only_filler_words
+import spooky.core.app_configuration as app_configuration_module
+import spooky.core.companion_manager as companion_manager_module
+from spooky.core.app_configuration import UserPreferences
+from spooky.core.companion_manager import CompanionManager, _is_only_filler_words
 from spooky.voice.hands_free_listener import (
     CHUNKS_BEFORE_WAKE_WORD_TO_SEND,
     WAIT_FOR_QUESTION_CHUNK_COUNT,
@@ -279,6 +284,68 @@ def test_filler_only_turns_are_ignored():
     assert _is_only_filler_words("Um.") and _is_only_filler_words("uh, hmm")
     assert not _is_only_filler_words("um where is the clock")
     assert not _is_only_filler_words("")
+
+
+# MARK: Remembering hands-free between launches
+
+
+def make_preferences(monkeypatch, tmp_path) -> UserPreferences:
+    monkeypatch.setattr(app_configuration_module, "APP_DATA_DIRECTORY", tmp_path)
+    user_preferences = UserPreferences()
+    user_preferences.preferences_file_path = tmp_path / "preferences.json"
+    user_preferences.preference_values = {}
+    return user_preferences
+
+
+def make_fake_manager(user_preferences: UserPreferences, is_hands_free_enabled: bool = False) -> MagicMock:
+    # Only the logic under test runs; everything it touches (microphone, pill, listener) is a mock.
+    fake_manager = MagicMock()
+    fake_manager.user_preferences = user_preferences
+    fake_manager.is_hands_free_enabled = is_hands_free_enabled
+    fake_manager.has_completed_onboarding = True
+    return fake_manager
+
+
+def test_hands_free_is_off_on_a_fresh_install(monkeypatch, tmp_path):
+    assert make_preferences(monkeypatch, tmp_path).is_hands_free_mode_enabled is False
+
+
+def test_turning_hands_free_on_and_off_is_saved_to_disk(monkeypatch, tmp_path):
+    user_preferences = make_preferences(monkeypatch, tmp_path)
+    fake_manager = make_fake_manager(user_preferences)
+    CompanionManager.set_hands_free_enabled(fake_manager, True)
+    assert '"isHandsFreeModeEnabled": true' in user_preferences.preferences_file_path.read_text("utf-8")
+    CompanionManager.set_hands_free_enabled(fake_manager, False)
+    assert '"isHandsFreeModeEnabled": false' in user_preferences.preferences_file_path.read_text("utf-8")
+
+
+def test_a_microphone_that_fails_to_open_does_not_forget_the_choice(monkeypatch, tmp_path):
+    user_preferences = make_preferences(monkeypatch, tmp_path)
+    fake_manager = make_fake_manager(user_preferences)
+    fake_manager._update_microphone.return_value = False
+    CompanionManager.set_hands_free_enabled(fake_manager, True)
+    assert user_preferences.is_hands_free_mode_enabled is True
+
+
+@pytest.mark.parametrize(
+    "is_remembered, has_completed_onboarding, has_permission, should_turn_on",
+    [
+        (True, True, True, True),
+        (False, True, True, False),
+        (True, False, True, False),
+        (True, True, False, False),
+    ],
+)
+def test_hands_free_comes_back_on_only_when_remembered_and_allowed(
+    monkeypatch, tmp_path, is_remembered, has_completed_onboarding, has_permission, should_turn_on
+):
+    user_preferences = make_preferences(monkeypatch, tmp_path)
+    user_preferences.is_hands_free_mode_enabled = is_remembered
+    fake_manager = make_fake_manager(user_preferences)
+    fake_manager.has_completed_onboarding = has_completed_onboarding
+    monkeypatch.setattr(companion_manager_module, "has_microphone_permission", lambda: has_permission)
+    CompanionManager._restore_hands_free_mode_if_remembered(fake_manager)
+    assert fake_manager.set_hands_free_enabled.called is should_turn_on
 
 
 # MARK: Echo cancelling
