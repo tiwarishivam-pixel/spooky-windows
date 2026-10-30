@@ -151,6 +151,10 @@ class SpeechTurnDetector:
                 return TurnEvent.SPEECH_STARTED
             return None
 
+        if self.near_speaker_level is None and not is_spooky_audible:
+            # Not spoken to yet. A noisy raw microphone sounds like talking from the first chunk,
+            # so unless the background is still learned here, this "talking" would never end.
+            self._update_noise_floor(level, sounds_like_voice)
         self.turn_seconds += chunk_seconds
         self.silence_seconds_in_turn = 0.0 if sounds_like_voice else self.silence_seconds_in_turn + chunk_seconds
         if self.silence_seconds_in_turn >= self.turn_end_silence_seconds - 1e-9 or self.turn_seconds >= self.turn_limit_seconds:

@@ -87,6 +87,8 @@ class AppConfiguration:
     wake_word_model_url: str | None = None
     # Removes Spooky's own voice from the microphone so you can talk over it. Off by default for now.
     echo_cancellation: bool = False
+    # Reads the microphone without Windows' audio processing, which can silence it. See microphone_capture.py.
+    raw_microphone: bool = True
 
     @property
     def is_using_worker_proxy(self) -> bool:
@@ -155,6 +157,7 @@ def load_app_configuration() -> AppConfiguration:
         not in ("off", "false", "0", "no"),
         wake_word_model_url=_read_environment_value("SPOOKY_WAKE_WORD_MODEL_URL"),
         echo_cancellation=(_read_environment_value("SPOOKY_ECHO_CANCELLATION") or "off").lower() in ("on", "true", "1", "yes"),
+        raw_microphone=(_read_environment_value("SPOOKY_RAW_MICROPHONE") or "on").lower() not in ("off", "false", "0", "no"),
     )
 
     if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):

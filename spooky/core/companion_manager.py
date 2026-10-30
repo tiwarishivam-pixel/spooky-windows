@@ -274,6 +274,7 @@ class CompanionManager(QObject):
             on_audio_paused=lambda paused_seconds: self.main_thread_invoker.run_later(
                 lambda: self._reopen_microphone(f"no audio for {paused_seconds:.0f} s, probably the laptop slept")
             ),
+            use_raw_microphone=app_configuration.raw_microphone,
         )
         self.microphone_capture.selected_microphone_name = user_preferences.selected_microphone_name
         saved_shortcut = user_preferences.push_to_talk_shortcut
