@@ -31,6 +31,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
@@ -64,9 +65,11 @@ from spooky.ai.drawing_script_parser import parse_drawing_script
 from spooky.ai.model_router import ModelRoute, model_for_pointing_checks, route_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
+from spooky.ai.reply_actions import read_reply_actions, remove_action_tags
 from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.ai.user_memory import UserMemory, split_memory_updates, split_write_request
 from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
+from spooky.core.action_center import ActionCenter
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
 from spooky.core.main_thread_invoker import MainThreadInvoker
@@ -75,6 +78,7 @@ from spooky.core.response_timing import ResponseTiming
 from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
+from spooky.ui.action_card import ActionCardStack
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
 from spooky.ui.captions_window import CaptionsWindow
 from spooky.screen.screen_change_watcher import ScreenChangeWatcher, read_foreground_process_name_and_title
@@ -263,6 +267,18 @@ class CompanionManager(QObject):
         self.top_layer_keeper.keep_on_top(self.voice_status_pill)
         self.captions_window = CaptionsWindow(is_speech_playing=lambda: self.elevenlabs_tts_client.is_playing)
         self.top_layer_keeper.keep_on_top(self.captions_window)
+        self.action_center = ActionCenter(
+            anthropic_client=self.claude_vision_client.anthropic_client,
+            main_thread_invoker=self.main_thread_invoker,
+            user_preferences=user_preferences,
+            card_stack=ActionCardStack(
+                self.top_layer_keeper,
+                height_to_keep_clear=lambda: self.tour_card.height() + 8 if self.tour_card.isVisible() else 0,
+            ),
+            capture_screen=self._capture_cursor_screen_for_driving,
+            say_line=self._say_short_line,
+            results_folder=Path.home() / "Documents" / "Spooky",
+        )
         self.tour_card = TourCard()
         self.top_layer_keeper.keep_on_top(self.tour_card)
         self.onboarding_tour = OnboardingTour(
@@ -345,6 +361,7 @@ class CompanionManager(QObject):
         self._cancel_current_response()
         self._stop_onboarding_music()
         self.onboarding_tour.skip()
+        self.action_center.stop_everything()
         self.buddy_overlay_window.hide_immediately()
 
     # MARK: - Panel actions
@@ -475,6 +492,11 @@ class CompanionManager(QObject):
         if self.onboarding_music_player is not None:
             self.onboarding_music_player.stop()
             self.onboarding_music_player = None
+
+    def _capture_cursor_screen_for_driving(self) -> ScreenCapture:
+        """Main thread. Only the screen the task is on, with Spooky's own windows left out as always."""
+        screen_captures = capture_all_screens_as_jpeg()
+        return next((capture for capture in screen_captures if capture.is_cursor_screen), screen_captures[0])
 
     def _skip_tour(self) -> None:
         self.onboarding_tour.skip()
@@ -780,6 +802,8 @@ class CompanionManager(QObject):
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
         self.buddy_overlay_window.cancel_navigation()
+        # Talking takes back control, as moving the mouse does.
+        self.action_center.stop_driving()
         # A new question gets a clean board (and a clean screenshot to look at).
         self.drawing_board.clear_now()
         self.captions_window.clear()
@@ -865,6 +889,11 @@ class CompanionManager(QObject):
 
     def _answer_question(self, question_text: str, question_finished_time: float, is_typed_question: bool = False) -> None:
         """A question from the user, spoken or typed."""
+        if self.action_center.handle_user_words(question_text):
+            # "yes" to the card on screen: an answer, not a question, so it costs nothing.
+            self._set_voice_state(CompanionVoiceState.IDLE)
+            self._schedule_transient_hide_if_needed()
+            return
         self.analytics.track_user_message_sent(question_text)
         if self.walkthrough_controller.is_active:
             # During a walkthrough, words are about the task: "stop", "i can't find it", a side question.
@@ -1185,6 +1214,7 @@ class CompanionManager(QObject):
                 piece_text, _ = extract_step_report(piece_text)
                 piece_text, _, _ = split_memory_updates(piece_text)
                 piece_text, _ = split_write_request(piece_text)
+                piece_text = remove_action_tags(piece_text)
                 drawing_script = parse_drawing_script(piece_text)
                 piece_spoken_text = drawing_script.spoken_text
                 if is_final_piece:
@@ -1261,6 +1291,8 @@ class CompanionManager(QObject):
             _, step_report = extract_step_report(full_response_text)
             _, facts_to_remember, things_to_forget = split_memory_updates(full_response_text)
             self.user_memory.apply_updates(facts_to_remember, things_to_forget)
+            reply_actions = read_reply_actions(full_response_text)
+            self.main_thread_invoker.run_later(lambda: self.action_center.handle_reply_actions(reply_actions))
             _, text_to_write = split_write_request(full_response_text)
             if text_to_write and not cancellation_event.is_set():
                 logger.info("Writing %d word(s) into the app in front", len(text_to_write.split()))

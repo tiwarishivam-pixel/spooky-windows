@@ -284,6 +284,16 @@ class UserPreferences:
         self._save()
 
     @property
+    def always_allowed_actions(self) -> list[str]:
+        """Kinds of quick action the user said to stop asking about. Using the computer can never be one."""
+        return list(self.preference_values.get("alwaysAllowedActions", []))
+
+    @always_allowed_actions.setter
+    def always_allowed_actions(self, action_kinds: list[str]) -> None:
+        self.preference_values["alwaysAllowedActions"] = action_kinds
+        self._save()
+
+    @property
     def are_captions_enabled(self) -> bool:
         return bool(self.preference_values.get("areCaptionsEnabled", False))
 

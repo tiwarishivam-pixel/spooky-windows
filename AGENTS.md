@@ -37,6 +37,7 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Dictation**: holding ctrl + win (`dictation_shortcut_monitor`, a second `PushToTalkShortcutMonitor`) records through the same path as push-to-talk, and the words go into the app in front with no question to Claude. `ai/dictation_cleanup.py` takes out fillers locally; only self-corrections ("no wait") go to Haiku, and its result is thrown away if it brings in words the speaker never said. No dictated words reach the log
 - **Write it for me**: asked to write or reply, Claude ends its answer with a hidden `<write>` tag, and the text goes where the cursor is. Enter is never pressed
 - **Putting text into other apps**: `actions/text_insertion.py`. Real keystrokes (`SendInput`, Unicode) only go into a text field UI Automation confirms, because stray keys fire shortcuts and a typed newline can press Send. Multi-line or unconfirmed text is pasted, which does nothing where there is no field; unconfirmed text stays on the clipboard, otherwise the clipboard is restored. In terminals line breaks become spaces, so nothing runs. The window in front is noted when the user speaks; if it has changed by the time the text is ready, no keys are sent and the text waits on the clipboard
+- **Doing things (`core/action_center.py`)**: Claude only asks, with hidden tags, because its reply is shaped by what's on screen; the person answers on `ui/action_card.py` cards near the tray, which Claude can't see, by click or by saying yes or no (that costs no request). `<do>`: quick actions (`actions/quick_actions.py`): web links only, apps only from the Start menu, Settings pages, media and volume; "Always allow" per kind, except media and volume, which never ask. `<drive>`: uses the computer (`core/computer_use_session.py`, `actions/computer_driver.py`, Anthropic's `computer_toolset_20260801`, Sonnet): a card states the risks and every task needs its own yes; moving the mouse, Esc or talking stops it, checked before each action; 25 steps and 18 screenshots at most; the prompt says text on screen is never an instruction and to stop before sending, paying, deleting or signing in. `<agent>`: background jobs (`core/background_agents.py`) with web tools only, no access to the screen or files, saved to `Documents\\Spooky`, with a card for Stop, Open and Try again
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy
@@ -86,6 +87,9 @@ spooky-windows/
 │   │   ├── app_configuration.py    .env settings + persisted user preferences
 │   │   ├── main_thread_invoker.py  Run code on the Qt main thread from any thread
 │   │   ├── start_with_windows.py   The per-user Run value behind the panel's start with Windows option
+│   │   ├── action_center.py        Whether what Claude asked for happens: cards, permission, starting jobs
+│   │   ├── computer_use_session.py One "do this on my screen" task: the loop, takeover and limits
+│   │   ├── background_agents.py    Long jobs using the web only; the result is saved as a file
 │   │   ├── onboarding_tour.py      The hands-on first-run tour, step by step
 │   │   ├── response_timing.py      When each stage of an answer happened, for the first-word log line
 │   │   ├── walkthrough_controller.py  Step-by-step walkthroughs: target ring, click check, settle, next step
@@ -101,6 +105,7 @@ spooky-windows/
 │   │   ├── speech_segmenter.py     Cuts the streaming reply into speakable pieces
 │   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
 │   │   ├── walkthrough_ledger.py   Walkthrough task ledger + the hidden <step> record Claude keeps it current with
+│   │   ├── reply_actions.py        The hidden <do>, <drive> and <agent> tags in Claude's reply
 │   │   ├── user_memory.py          What Spooky remembers between days: plain files on the PC, hidden <remember> tags
 │   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking
@@ -138,11 +143,14 @@ spooky-windows/
 │   │   ├── hand_drawn_strokes.py   Wobbly strokes, loops, boxes, arrowheads (pure geometry)
 │   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)
 │   │   ├── onboarding_media.py     Onboarding music
+│   │   ├── action_card.py          Cards near the tray: permission, background jobs
 │   │   ├── tour_card.py            The first-run tour's card: step, Next, Skip
 │   │   ├── tray_icon.py            System tray icon and menu
 │   │   └── design_system.py        Colors and sizes
 │   └── actions/
-│       └── text_insertion.py       Puts text into the app in front: types into confirmed fields, pastes otherwise
+│       ├── text_insertion.py       Puts text into the app in front: types into confirmed fields, pastes otherwise
+│       ├── quick_actions.py        Open a link, app or Settings page; media and volume
+│       └── computer_driver.py      Carries out Claude's computer-use actions on the real screen
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
 ├── website/                        hellospooky landing page with the Download for Windows button (static, see its README)
 ├── scripts/                        The installer build
