@@ -8,5 +8,10 @@ worker/.dev.vars
 worker/.wrangler/
 scratch_*
 
+# Installer build (scripts/build_installer.ps1)
+build/
+dist/
+release.env
+
 # Offline "hey spooky" model: bundled here by an installer build, never committed
 models/
