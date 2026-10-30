@@ -41,6 +41,8 @@ WORDS_THAT_NEED_THE_DEEP_MODEL = {
     # doing something
     "where", "find", "show", "point", "guide", "walk", "help", "teach", "fix", "change", "set",
     "install", "turn", "enable", "disable", "continue", "next",
+    # writing for them, from what's on screen
+    "write", "reply", "respond", "draft", "compose",
     # depth
     "explain", "why", "draw", "compare", "difference", "detail", "detailed", "deeper", "deep",
     "step", "steps", "understand", "solve", "debug", "review", "summarize", "summarise", "read",

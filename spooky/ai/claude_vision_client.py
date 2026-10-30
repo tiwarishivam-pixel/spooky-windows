@@ -17,6 +17,8 @@ from typing import Callable
 
 import anthropic
 
+from spooky.ai.dictation_cleanup import DICTATION_CLEANUP_SYSTEM_PROMPT
+from spooky.ai.model_router import FAST_MODEL
 from spooky.core.app_configuration import AppConfiguration
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 RESPONSE_MAX_TOKENS = 4096
 # The zoomed pointing check answers with one short tag; the headroom is for thinking tokens.
 LOCATE_ELEMENT_MAX_TOKENS = 1024
+DICTATION_CLEANUP_MAX_TOKENS = 2048
 
 # Offered on every question; Claude only uses it when facts may have changed. The basic version on
 # purpose: measured on a real question, the first word took about 4 s, and 11.5 s and twice the
@@ -256,6 +259,17 @@ class ClaudeVisionClient:
             final_message.usage.output_tokens,
         )
         return accumulated_response_text
+
+    def clean_up_dictation(self, dictated_text: str) -> str:
+        """One short request on the fast model: a clean-up doesn't need more, and the user is waiting to see their words."""
+        response_message = self.anthropic_client.beta.messages.create(
+            model=FAST_MODEL,
+            max_tokens=DICTATION_CLEANUP_MAX_TOKENS,
+            system=DICTATION_CLEANUP_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": f"<dictation>{dictated_text}</dictation>"}],
+            output_config={"effort": "low"},
+        )
+        return "".join(block.text for block in response_message.content if block.type == "text").strip()
 
     def locate_element_in_image(self, image_bytes: bytes, system_prompt: str, user_prompt: str) -> str:
         """

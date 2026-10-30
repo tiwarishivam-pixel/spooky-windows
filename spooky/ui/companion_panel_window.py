@@ -317,7 +317,7 @@ class CompanionPanelWindow(QWidget):
         captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
         self.panel_layout.addWidget(captions_checkbox)
 
-        self.panel_layout.addWidget(_make_label("Tap ctrl 3 times for hands-free, twice to type a question.", "mutedText"))
+        self.panel_layout.addWidget(_make_label("Tap ctrl 3 times for hands-free, twice to type a question. Hold ctrl + win to dictate into any app.", "mutedText"))
 
         if can_start_with_windows():
             start_with_windows_checkbox = QCheckBox("Start with Windows")

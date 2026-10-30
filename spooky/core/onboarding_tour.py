@@ -36,6 +36,10 @@ TOUR_STEPS = (
         "somewhere you can't talk? tap ctrl twice and type your question instead.",
     ),
     TourStep(
+        "Click in any text box, hold ctrl + win, and say a sentence.",
+        "i can type for you too. click in any text box, hold control and windows, say a sentence, and let go.",
+    ),
+    TourStep(
         "Tap ctrl 3 times to turn on hands-free, then say \"hey spooky\" and ask something.",
         "last one. tap ctrl three times to turn on hands-free. then you don't need any keys: say hey spooky, and ask me something.",
     ),

@@ -34,6 +34,9 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Keeping answers matched to the screen**: `screen/screen_change_watcher.py` watches the window in front from the moment of the screenshot, on a background thread. Scrolling (measured by phase correlation of small GDI snapshots) or dragging the window moves the drawings and pointer with the content; switching window or page stops an answer that draws or points, wipes its marks and says the screen changed
 - **Settings in the panel**: voice (8 ElevenLabs premade voices, with a spoken preview on choosing), speed (ElevenLabs' own, so timings stay right), microphone (MME devices only, remembered by name because numbers change; falls back to the Windows default if it's unplugged), talk shortcut (a list of combos, which wins over `SPOOKY_PUSH_TO_TALK`), captions, and start with Windows in the installed app (`core/start_with_windows.py`, the same Run value the installer writes). `.env` keeps developer keys. In proxy mode the chosen voice goes to the worker as `x-spooky-voice-id`
 - **First-run tour**: `core/onboarding_tour.py` and `ui/tour_card.py`, replacing the Mac video: say hello, ask for an explanation (drawing), circle and ask, type a question, hands-free. Each step is spoken and shown on a card near the tray, and moves on when Spooky has finished answering; the card has Next and Skip, and never takes the keyboard. Replay from the panel
+- **Dictation**: holding ctrl + win (`dictation_shortcut_monitor`, a second `PushToTalkShortcutMonitor`) records through the same path as push-to-talk, and the words go into the app in front with no question to Claude. `ai/dictation_cleanup.py` takes out fillers locally; only self-corrections ("no wait") go to Haiku, and its result is thrown away if it brings in words the speaker never said. No dictated words reach the log
+- **Write it for me**: asked to write or reply, Claude ends its answer with a hidden `<write>` tag, and the text goes where the cursor is. Enter is never pressed
+- **Putting text into other apps**: `actions/text_insertion.py`. Real keystrokes (`SendInput`, Unicode) only go into a text field UI Automation confirms, because stray keys fire shortcuts and a typed newline can press Send. Multi-line or unconfirmed text is pasted, which does nothing where there is no field; unconfirmed text stays on the clipboard, otherwise the clipboard is restored. In terminals line breaks become spaces, so nothing runs. The window in front is noted when the user speaks; if it has changed by the time the text is ready, no keys are sent and the text waits on the clipboard
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
 
 ### API access: direct mode or worker proxy
@@ -91,6 +94,7 @@ spooky-windows/
 │   ├── ai/                         Talking to Claude
 │   │   ├── claude_vision_client.py Streaming vision requests via the Anthropic SDK
 │   │   ├── model_router.py         Auto model choice: Sonnet for screen, how-to and detail, Haiku for quick questions
+│   │   ├── dictation_cleanup.py    Takes out fillers and self-corrections without changing what was said
 │   │   ├── companion_prompts.py    System prompts (voice companion, onboarding demo), keyterms
 │   │   ├── app_teaching_notes.py   Notes on the apps and sites people ask about most, picked by what is in front
 │   │   ├── drawing_script_parser.py  <draw> tags: shapes + where in the speech each belongs
@@ -137,7 +141,8 @@ spooky-windows/
 │   │   ├── tour_card.py            The first-run tour's card: step, Next, Skip
 │   │   ├── tray_icon.py            System tray icon and menu
 │   │   └── design_system.py        Colors and sizes
-│   └── actions/                    (next phase) letting Spooky click and type for you
+│   └── actions/
+│       └── text_insertion.py       Puts text into the app in front: types into confirmed fields, pastes otherwise
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
 ├── website/                        hellospooky landing page with the Download for Windows button (static, see its README)
 ├── scripts/                        The installer build

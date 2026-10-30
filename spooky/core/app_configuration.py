@@ -47,7 +47,8 @@ AVAILABLE_VOICES = {
 }
 # ElevenLabs accepts 0.7 to 1.2.
 AVAILABLE_VOICE_SPEEDS = {0.85: "Slower", 1.0: "Normal", 1.15: "Faster"}
-AVAILABLE_PUSH_TO_TALK_SHORTCUTS = ("ctrl+alt", "ctrl+shift", "alt+shift", "ctrl+win", "ctrl+alt+shift")
+# Not ctrl + win: that is dictation's.
+AVAILABLE_PUSH_TO_TALK_SHORTCUTS = ("ctrl+alt", "ctrl+shift", "alt+shift", "ctrl+alt+shift")
 
 logger = logging.getLogger(__name__)
 

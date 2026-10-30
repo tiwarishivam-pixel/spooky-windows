@@ -35,6 +35,15 @@ from dataclasses import dataclass, field
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
 
+from spooky.actions.text_insertion import (
+    TERMINAL_PROCESS_NAMES,
+    ClipboardPaster,
+    is_text_field_focused,
+    should_type_rather_than_paste,
+    tidy_text_for_target,
+    type_text,
+    wait_for_modifier_keys_released,
+)
 from spooky.ai.app_teaching_notes import describe_app_notes_for_claude, find_app_teaching_notes
 from spooky.ai.claude_vision_client import (
     ClaudeResponseCancelled,
@@ -50,12 +59,13 @@ from spooky.ai.companion_prompts import (
     TRANSCRIPTION_KEYTERMS,
     WALKTHROUGH_STEP_SYSTEM_PROMPT,
 )
+from spooky.ai.dictation_cleanup import choose_cleaned_text, needs_ai_cleanup, remove_filler_words
 from spooky.ai.drawing_script_parser import parse_drawing_script
 from spooky.ai.model_router import ModelRoute, model_for_pointing_checks, route_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.speech_segmenter import SpeechSegmenter
-from spooky.ai.user_memory import UserMemory, split_memory_updates
+from spooky.ai.user_memory import UserMemory, split_memory_updates, split_write_request
 from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
@@ -75,7 +85,7 @@ from spooky.ui.pointer_trail import PointerTrailRecorder
 from spooky.ui.question_composer import QuestionComposer
 from spooky.ui.tour_card import TourCard
 from spooky.ui.voice_status_pill import VoiceStatusPill
-from spooky.ui.window_layering import TopLayerKeeper
+from spooky.ui.window_layering import TopLayerKeeper, foreground_window_handle
 from spooky.voice.echo_canceller import EchoCanceller
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, SpeechTiming, StreamingSpeech
 from spooky.voice.hands_free_listener import HandsFreeListener, ListeningStage
@@ -111,6 +121,9 @@ HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
 HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # The walkthrough in progress, saved after every step so "continue" survives a restart.
 VOICE_PREVIEW_LINE = "hey, this is how i'd sound helping you out."
+DICTATION_MODIFIER_KEYS = ("ctrl", "win")
+# Pasting can't report whether it landed, so this covers both.
+TEXT_LEFT_ON_CLIPBOARD_MESSAGE = "if it didn't go in, it's on your clipboard: ctrl + v"
 MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
 RECENT_CONVERSATION_FILE_PATH = APP_DATA_DIRECTORY / "recent_conversation.json"
 WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
@@ -262,6 +275,16 @@ class CompanionManager(QObject):
         self.tour_card.skip_clicked.connect(self._skip_tour)
         self.question_composer = QuestionComposer()
         self.question_composer.question_submitted.connect(self._handle_typed_question)
+        # Dictation: hold these keys and the words go into the app in front, with no question to Claude.
+        self.dictation_shortcut_monitor = PushToTalkShortcutMonitor(
+            DICTATION_MODIFIER_KEYS,
+            on_shortcut_transition=lambda transition: self.main_thread_invoker.run_later(
+                lambda: self._handle_dictation_transition(transition)
+            ),
+        )
+        self.is_active_session_dictation = False
+        self.dictation_target_window_handle = 0
+        self.clipboard_paster = ClipboardPaster()
         self.hearing_report_timer = QTimer(self)
         self.hearing_report_timer.setInterval(HANDS_FREE_HEARING_REPORT_MILLISECONDS)
         self.hearing_report_timer.timeout.connect(self._log_what_hands_free_hears)
@@ -301,6 +324,7 @@ class CompanionManager(QObject):
     def start(self) -> None:
         self.analytics.track_app_opened()
         self.push_to_talk_shortcut_monitor.start()
+        self.dictation_shortcut_monitor.start()
         self.claude_vision_client.warm_up_connection_in_background()
         self.transcription_provider.prepare_next_session_in_background()
         if self.app_configuration.speak_acknowledgements:
@@ -314,6 +338,7 @@ class CompanionManager(QObject):
 
     def stop(self) -> None:
         self.push_to_talk_shortcut_monitor.stop()
+        self.dictation_shortcut_monitor.stop()
         self.walkthrough_controller.stop(announce=False)
         self.is_hands_free_enabled = False
         self._cancel_current_dictation()
@@ -509,7 +534,7 @@ class CompanionManager(QObject):
         self.buddy_overlay_window.set_voice_state(voice_state)
         # "Circle and ask": the cursor paints while the user talks. The trail stays up
         # until it has gone into the screenshot and the answer starts.
-        if voice_state == CompanionVoiceState.LISTENING:
+        if voice_state == CompanionVoiceState.LISTENING and not self.is_active_session_dictation:
             self.pointer_trail_recorder.start()
         elif voice_state == CompanionVoiceState.PROCESSING:
             self.pointer_trail_recorder.stop()
@@ -791,6 +816,7 @@ class CompanionManager(QObject):
 
     def _cancel_current_dictation(self) -> None:
         self.is_push_to_talk_held = False
+        self.is_active_session_dictation = False
         if self.active_transcription_session is not None:
             self.active_transcription_session.cancel()
             self.active_transcription_session = None
@@ -807,6 +833,10 @@ class CompanionManager(QObject):
         if transcription_session is not self.active_transcription_session:
             return  # an older, cancelled session finishing late
         self.active_transcription_session = None
+        if self.is_active_session_dictation:
+            self.is_active_session_dictation = False
+            self._finish_dictation(final_transcript.strip())
+            return
         was_hands_free_turn = self.is_active_session_hands_free
         self.is_active_session_hands_free = False
 
@@ -848,6 +878,85 @@ class CompanionManager(QObject):
         self._send_transcript_to_claude_with_screenshot(
             question_text, question_finished_time=question_finished_time, is_typed_question=is_typed_question
         )
+
+    # MARK: - Dictation and writing into other apps
+
+    def _handle_dictation_transition(self, transition: ShortcutTransition) -> None:
+        if transition == ShortcutTransition.PRESSED:
+            # Same path as talking to Spooky: the same microphone routing, transcription and cancelling.
+            if self.active_transcription_session is None:
+                self.is_active_session_dictation = True
+                self.dictation_target_window_handle = foreground_window_handle()
+                self._start_push_to_talk()
+                if not self.is_push_to_talk_held:
+                    self.is_active_session_dictation = False
+        elif not self.is_active_session_dictation:
+            return
+        elif transition == ShortcutTransition.RELEASED:
+            self._finish_push_to_talk()
+        elif transition == ShortcutTransition.CANCELLED:
+            logger.info("Dictation cancelled: another key was pressed with the shortcut")
+            self._cancel_current_dictation()
+            self._set_voice_state(CompanionVoiceState.IDLE)
+            self._schedule_transient_hide_if_needed()
+
+    def _finish_dictation(self, dictated_text: str) -> None:
+        if not dictated_text:
+            # A tap with nothing said: nothing is typed, and nothing made up.
+            logger.info("Dictation: nothing said")
+            self._finish_after_inserting()
+            return
+
+        def clean_up_and_insert() -> None:
+            start_time = time.monotonic()
+            text = remove_filler_words(dictated_text)
+            if needs_ai_cleanup(text):
+                try:
+                    text = choose_cleaned_text(text, self.claude_vision_client.clean_up_dictation(text))
+                except Exception as error:
+                    # Their own words are still worth having.
+                    logger.warning("Dictation clean-up failed, using the words as heard: %s", error)
+            else:
+                text = choose_cleaned_text(text, None)
+            self._insert_text_into_front_app(text, self.dictation_target_window_handle)
+            # No words in the log: this may be anything the user is writing.
+            logger.info("Dictation: %d word(s), %.2f s after the transcript", len(text.split()), time.monotonic() - start_time)
+            self.main_thread_invoker.run_later(self._finish_after_inserting)
+
+        threading.Thread(target=clean_up_and_insert, name="dictation", daemon=True).start()
+
+    def _finish_after_inserting(self) -> None:
+        self._set_voice_state(CompanionVoiceState.IDLE)
+        self._schedule_transient_hide_if_needed()
+        self.onboarding_tour.handle_answer_finished()
+
+    def _insert_text_into_front_app(self, text: str, expected_window_handle: int) -> None:
+        """Background thread. See actions/text_insertion.py for why it types or pastes."""
+        if foreground_window_handle() != expected_window_handle:
+            # They moved on while it was being worked out. Keys would land in whatever they're
+            # doing now, so nothing is sent, and the text waits on the clipboard.
+            logger.info("The window in front changed: leaving the text on the clipboard")
+            self.main_thread_invoker.run_later(lambda: self._paste_text(text, keep_on_clipboard=True, can_press_keys=False))
+            return
+        process_name_and_title = read_foreground_process_name_and_title()
+        process_name = process_name_and_title[0] if process_name_and_title else ""
+        is_terminal = process_name.lower() in TERMINAL_PROCESS_NAMES
+        text = tidy_text_for_target(text, is_terminal)
+        is_field_focused = is_text_field_focused(process_name)
+        modifiers_released = wait_for_modifier_keys_released()
+        if modifiers_released and should_type_rather_than_paste(text, is_field_focused, is_terminal) and type_text(text):
+            return
+        # With no field confirmed, it also stays on the clipboard so nothing is lost.
+        keep_on_clipboard = is_field_focused is not True or not modifiers_released
+        self.main_thread_invoker.run_later(lambda: self._paste_text(text, keep_on_clipboard, modifiers_released))
+
+    def _paste_text(self, text: str, keep_on_clipboard: bool, can_press_keys: bool) -> None:
+        if can_press_keys:
+            self.clipboard_paster.paste(text, keep_on_clipboard)
+        else:
+            self.clipboard_paster.put_on_clipboard(text)
+        if keep_on_clipboard:
+            self.buddy_overlay_window.show_short_message(TEXT_LEFT_ON_CLIPBOARD_MESSAGE)
 
     # MARK: - Typed questions
 
@@ -1043,6 +1152,8 @@ class CompanionManager(QObject):
         drawings start the moment its audio does.
         """
         streaming_speech: StreamingSpeech | None = None
+        # Where "write this" is meant to go, if the answer turns out to write something.
+        question_window_handle = foreground_window_handle()
         try:
             screen_captures: list[ScreenCapture] = self.main_thread_invoker.run_and_wait(
                 self._capture_screens_and_start_watching
@@ -1073,6 +1184,7 @@ class CompanionManager(QObject):
                 # A walkthrough's <step> record is for Spooky, never spoken.
                 piece_text, _ = extract_step_report(piece_text)
                 piece_text, _, _ = split_memory_updates(piece_text)
+                piece_text, _ = split_write_request(piece_text)
                 drawing_script = parse_drawing_script(piece_text)
                 piece_spoken_text = drawing_script.spoken_text
                 if is_final_piece:
@@ -1149,6 +1261,10 @@ class CompanionManager(QObject):
             _, step_report = extract_step_report(full_response_text)
             _, facts_to_remember, things_to_forget = split_memory_updates(full_response_text)
             self.user_memory.apply_updates(facts_to_remember, things_to_forget)
+            _, text_to_write = split_write_request(full_response_text)
+            if text_to_write and not cancellation_event.is_set():
+                logger.info("Writing %d word(s) into the app in front", len(text_to_write.split()))
+                self._insert_text_into_front_app(text_to_write, question_window_handle)
             if is_walkthrough_step:
                 self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.handle_step_reply(step_report))
             elif step_report is not None and step_report.step is not None:

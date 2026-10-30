@@ -25,6 +25,8 @@ MEMORY_FILE_HEADING = "# What Spooky remembers about you. Edit or delete any lin
 # Unclosed too: a reply cut off inside a tag must not be read aloud.
 REMEMBER_TAG_PATTERN = re.compile(r"<remember>(.*?)(?:</remember>|$)", re.DOTALL)
 FORGET_TAG_PATTERN = re.compile(r"<forget>(.*?)(?:</forget>|$)", re.DOTALL)
+# "Write it for me": what Claude wants put into the user's app, never spoken.
+WRITE_TAG_PATTERN = re.compile(r"<write>(.*?)(?:</write>|$)", re.DOTALL)
 # A prompt rule asks for none of these; this is what enforces it.
 SENSITIVE_WORDS_PATTERN = re.compile(r"\b(password|passcode|passphrase|otp|pin|cvv|api key|secret|token|card number|account number|ssn|aadhaar|pan number)\b", re.IGNORECASE)
 LONG_NUMBER_PATTERN = re.compile(r"\d(?:[ -]?\d){5,}")
@@ -37,6 +39,12 @@ def split_memory_updates(reply_text: str) -> tuple[str, list[str], list[str]]:
     things_to_forget = [thing.strip() for thing in FORGET_TAG_PATTERN.findall(reply_text) if thing.strip()]
     text_without_tags = FORGET_TAG_PATTERN.sub("", REMEMBER_TAG_PATTERN.sub("", reply_text))
     return text_without_tags.strip(), facts_to_remember, things_to_forget
+
+
+def split_write_request(reply_text: str) -> tuple[str, str | None]:
+    """Returns the reply without its <write> tag and the text to put into the user's app, if any."""
+    drafts = [draft.strip() for draft in WRITE_TAG_PATTERN.findall(reply_text) if draft.strip()]
+    return WRITE_TAG_PATTERN.sub("", reply_text).strip(), (drafts[-1] if drafts else None)
 
 
 def is_safe_to_remember(fact: str) -> bool:

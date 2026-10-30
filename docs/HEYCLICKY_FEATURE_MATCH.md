@@ -131,13 +131,13 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Dictate into any app | Hold Fn + Control, speak, text streams into the focused field in about 450 ms; double-tap for hands-free dictation (v1.0.37); faster engine (v1.0.34) | **Missing** (`docs/ROADMAP.md` feature 8) | Reuse the AssemblyAI stream; type with `SendInput` Unicode events, clipboard paste as fallback | M | P1 |
-| Clean-up pass | Separate speech-to-text and clean-up models (v1.0.38); no em dashes (v1.0.39); no invented or reworded text (v1.0.47); nothing made up from a near-silent tap (v1.0.51) | **Missing** | Haiku clean-up with strict "don't add words" rules | S | P1 |
+| Dictate into any app | Hold Fn + Control, speak, text streams into the focused field in about 450 ms; double-tap for hands-free dictation (v1.0.37); faster engine (v1.0.34) | **Done**: hold ctrl + win; the words go in when you let go, not as you speak | HeyClicky streams as you talk and has a double tap for hands-free dictation | M | P1 |
+| Clean-up pass | Separate speech-to-text and clean-up models (v1.0.38); no em dashes (v1.0.39); no invented or reworded text (v1.0.47); nothing made up from a near-silent tap (v1.0.51) | **Done**: `ai/dictation_cleanup.py`; fillers go locally, self-corrections through Haiku with a check that rejects invented words | None | S | P1 |
 | Personal dictionary | Correct a word within about 20 s and it joins your dictionary (v1.0.37) | **Missing** | Watch the field through UI Automation after insertion; feed corrections into AssemblyAI keyterms | M | P2 |
-| Works everywhere | Electron and Chromium apps, WeChat (v1.0.47); typing preferred over clipboard (v1.0.34); keyboard-layout-aware paste, clipboard restored, hidden from clipboard managers, newlines collapsed in terminals (v1.0.48) | **Missing** | Same list on Windows: Electron, Chrome, Office, terminals; mark clipboard writes so Windows clipboard history skips them | M | P1 |
+| Works everywhere | Electron and Chromium apps, WeChat (v1.0.47); typing preferred over clipboard (v1.0.34); keyboard-layout-aware paste, clipboard restored, hidden from clipboard managers, newlines collapsed in terminals (v1.0.48) | **Done in design**: `actions/text_insertion.py` types or pastes, restores the clipboard, asks clipboard history to skip it, and can't run terminal commands. Tried on a Qt text field | Try Chrome, Office, Electron and an administrator app | M | P1 |
 | Long sessions | Over 10 minutes saved reliably with a local backup; a call or mic change keeps what was said (v1.0.47) | **Missing** | Transcript journal on disk | S | P2 |
 | Languages | 50+ languages, auto-detected (v1.0.37) | **Missing** | Same language work as section 1 | – | P2 |
-| Write it for me | "Type a reply to this person here": reads the screen and writes a draft in your voice into the field (v1.0.12, v1.0.37) | **Missing** | Screenshot + memory → draft → insertion. Strong demo for the onboarding tour | M | P1 |
+| Write it for me | "Type a reply to this person here": reads the screen and writes a draft in your voice into the field (v1.0.12, v1.0.37) | **Done**: the hidden `<write>` tag, from the screen and memory; never sends | Try on real mail and chat apps | M | P1 |
 
 ## 11. Notch and Home UI
 
