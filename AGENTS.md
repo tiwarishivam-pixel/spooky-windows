@@ -27,6 +27,9 @@ To compare with the original, clone it anywhere outside this repo (`git clone ht
 - **Typed questions**: ctrl tapped twice (`push_to_talk_shortcut_monitor.py`, after a 0.3 s wait to see that no third tap is coming) or the tray menu opens `ui/question_composer.py`, a text box near the cursor. It takes the keyboard from the app in front (Windows refuses that to a background app, so `take_foreground` in `ui/window_layering.py` joins the foreground window's input queue for a moment) and hands it back when it closes. The question goes through the same pipeline as a spoken one, and the answer is spoken with captions on
 - **Captions**: `ui/captions_window.py` shows the answer at the bottom of the screen, bright up to the word being said, from the same ElevenLabs timings the drawings use. A panel checkbox turns them on for every answer (off by default); typed questions always get them
 - **Per-app teaching notes**: `ai/app_teaching_notes.py` holds short notes on 34 apps and sites (where things live, how each is best taught). At each question `read_foreground_process_name_and_title` (`screen/screen_change_watcher.py`) reads the front window's program and title on the PC, and only the matching notes go to Claude, nothing for unknown apps and never the title. A site is matched by the end of its tab title, so a Google search for "gmail" isn't Gmail. The prompt says the screen wins when the notes disagree
+- **Web search**: Anthropic's server-side `web_search_20250305` tool is offered on every question except walkthrough steps, at most 2 searches, and Claude only uses it for facts that change. Offering it doesn't slow other questions; a question that searches gets its first word in about 4 s. The newer filtering version took 11.5 s and twice the tokens, so it isn't used
+- **Memory (on the PC only)**: `ai/user_memory.py`. Claude ends an answer with a hidden `<remember>` or `<forget>` tag when the user says something lasting, so memory needs no extra request. Facts are lines in `%LOCALAPPDATA%\SpookyWindows\memory.md`, read before every question so the user's own edits count; anything that looks like a password or a long number is refused. The last 10 exchanges (words only) are saved to `recent_conversation.json` and come back if under a day old. The panel opens the file and has Forget everything
+- **Languages**: Claude replies in the language the user speaks, each in its own script. AssemblyAI's `u3-rt-pro` and ElevenLabs Flash v2.5 both handle Hindi with no setting (tried end to end with generated Hindi speech), and the segmenter ends sentences at the danda too. The wake phrase stays English
 - **Explaining visually (HeyClicky style)**: Claude puts `<draw>{...}</draw>` tags right before the words they illustrate, about one mark per sentence. Everything is drawn straight on the user's own content in one ink, the buddy's blue: thin lines, curves, arrows, snug rings, clean rounded boxes, dashed tinted regions, highlighter swipes that fade after 2 s, and small filled pill labels of one to three words. There is no board or window of Spooky's own; a diagram of something not on screen is drawn in empty space inside the app. `ai/drawing_script_parser.py` strips the tags and records where each sat; `ui/drawing_planner.py` maps and times them, one mark after another; `ui/drawing_board.py` paints them on one click-through canvas per monitor (excluded from screenshots) as each word is spoken, and reports the pen position so the buddy rides each stroke. Marks stay while Spooky is talking and fade 0.6 s after it stops; the next push-to-talk wipes them
 - **Keeping answers matched to the screen**: `screen/screen_change_watcher.py` watches the window in front from the moment of the screenshot, on a background thread. Scrolling (measured by phase correlation of small GDI snapshots) or dragging the window moves the drawings and pointer with the content; switching window or page stops an answer that draws or points, wipes its marks and says the screen changed
 - **Analytics**: same event names as the original. Events go to your own PostHog project if `POSTHOG_API_KEY` is set, otherwise only to the log
@@ -88,6 +91,7 @@ spooky-windows/
 │   │   ├── speech_segmenter.py     Cuts the streaming reply into speakable pieces
 │   │   ├── point_tag_parser.py     [POINT:...] parsing + screenshot-to-screen mapping
 │   │   ├── walkthrough_ledger.py   Walkthrough task ledger + the hidden <step> record Claude keeps it current with
+│   │   ├── user_memory.py          What Spooky remembers between days: plain files on the PC, hidden <remember> tags
 │   │   └── pointing_refiner.py     Puts the pointer exactly on the control (UI Automation snap, zoomed second look)
 │   ├── voice/                      Hearing and speaking
 │   │   ├── push_to_talk_shortcut_monitor.py  Global ctrl + alt hook + triple-tap ctrl for hands-free
@@ -146,7 +150,7 @@ copy .env.example .env      # then fill in your keys
 .venv\Scripts\python -m pytest
 ```
 
-Logs and preferences live in `%LOCALAPPDATA%\SpookyWindows\` (`spooky.log`, `preferences.json`). The tray menu has "Open log folder".
+Logs, preferences and memory live in `%LOCALAPPDATA%\SpookyWindows\` (`spooky.log`, `preferences.json`, `memory.md`, `recent_conversation.json`). The tray menu has "Open log folder".
 
 Cloudflare Worker:
 

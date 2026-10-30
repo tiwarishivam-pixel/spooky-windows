@@ -105,7 +105,6 @@ class OpenAIUploadTranscriptionSession:
         try:
             form_fields = {
                 "model": self.app_configuration.openai_transcription_model,
-                "language": "en",
                 "response_format": "json",
             }
             if self.keyterms:

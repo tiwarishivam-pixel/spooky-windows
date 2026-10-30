@@ -51,8 +51,8 @@ def test_process_and_site_names_are_lowercase_so_they_can_match():
 
 
 def test_notes_go_just_before_the_question():
-    content_blocks = build_request_messages([], [], "how do i freeze the top row", "now", "notes on excel")[-1]["content"]
-    assert [block["text"] for block in content_blocks] == ["user's local date and time: now", "notes on excel", "how do i freeze the top row"]
+    content_blocks = build_request_messages([], [], "how do i freeze the top row", "now", ("what you remember", "notes on excel"))[-1]["content"]
+    assert [block["text"] for block in content_blocks] == ["user's local date and time: now", "what you remember", "notes on excel", "how do i freeze the top row"]
 
 
 def test_no_notes_no_extra_block():

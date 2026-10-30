@@ -30,9 +30,9 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Voice picker | Voice picker with spoken previews (v1.0.21); many new voices including kid-friendly ones (v1.0.15) | **Missing**: one voice from `ELEVENLABS_VOICE_ID` in `.env` | A short curated list of ElevenLabs voices in the panel, each with a preview button | S | P1 |
 | Voice speed | 0.5x to 1.5x in Settings → Voice (v1.0.45) | **Missing** | ElevenLabs `voice_settings.speed` (narrower range) or time-stretching the PCM; drawing timings must scale with it | S | P2 |
 | Talks like a person | Fewer greetings and fillers (v1.0.45); calmer, web lookups no longer narrated (v1.0.46); full reply spoken, not a shortened one (v1.0.19) | **Done**: prompt rules for short, spoken-style answers with no closing questions (`ai/companion_prompts.py`) | Keep tuning from real transcripts | – | – |
-| Looks things up on the web | Mentioned as silent web lookups (v1.0.46) | **Missing** | Anthropic's server-side web search tool on the request, used only when the question needs fresh facts | S | P1 |
+| Looks things up on the web | Mentioned as silent web lookups (v1.0.46) | **Done**: the server-side web search tool on every question except walkthrough steps; silent, at most 2 searches | None | S | P1 |
 | Knows the date and time | Knows the real current time on every turn (v1.0.48) | **Done**: every question carries the local date, time and time zone (`ai/claude_vision_client.py`) | None | S | P1 |
-| Many languages | Speaks 70+ languages (v1.0.26) | **Partial**: ElevenLabs flash v2.5 is multilingual, but the prompt is English-only, the OpenAI fallback forces `en`, and there is no language setting | Language setting (or auto-detect), reply in the user's language, keyterms per language. Hindi matters for the Indian market HeyClicky courts with UPI | M | P1 |
+| Many languages | Speaks 70+ languages (v1.0.26) | **Done**: replies in the language spoken, no setting; Hindi tried end to end through AssemblyAI, Claude and ElevenLabs. AssemblyAI lists 18 languages and ElevenLabs Flash 32, so HeyClicky's 70+ is wider | If a wanted language isn't transcribed, AssemblyAI's `whisper-rt` covers 99. The wake phrase is English only | M | P1 |
 | Captions | Optional captions at the bottom of the screen while it talks; typed questions that get a drawing answer in captions (v1.1.1) | **Done**: `ui/captions_window.py`, a panel checkbox, following the voice word by word from the ElevenLabs timings; always on for typed questions | None | S | P0 |
 | Typed questions | Double-tap Control opens a text box (opens instantly since v1.0.23); typed replies stream as text and are read aloud (v1.0.33) | **Done**: ctrl tapped twice or the tray menu opens `ui/question_composer.py`; same pipeline, spoken with captions. Tried on the real desktop: it takes the keyboard from a background start and hands it back | HeyClicky also streams typed replies as text you can copy; Spooky shows them as captions only | M | P0 |
 | Links open directly | Links in an answer (YouTube, Maps, searches) open instead of being read out (v1.0.23) | **Missing** | Tag in the reply that opens a URL; needs the permission rules from section 7 | S | P2 |
@@ -122,9 +122,9 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Remembers you across days | Two files, one for habits and preferences and one for the current project, fed to the voice and the agent (v1.0.33); remembers conversations from day to day (v1.1.1); memory sections no longer cut off (v1.0.53) | **Partial**: last 10 exchanges, in memory only, lost on restart (`core/companion_manager.py`) | Local plain-text memory files under `%LOCALAPPDATA%\SpookyWindows`, updated after conversations, readable and editable by the user | M | P1 |
+| Remembers you across days | Two files, one for habits and preferences and one for the current project, fed to the voice and the agent (v1.0.33); remembers conversations from day to day (v1.1.1); memory sections no longer cut off (v1.0.53) | **Done**: `ai/user_memory.py`, a plain file on the PC plus the last conversation if under a day old; tried with real Claude: remembers, recalls, forgets, refuses a password | HeyClicky splits profile and current project; one file so far | M | P1 |
 | Longer recent history | 40 recent messages, up from 20, plus the onboarding interview (v1.0.49) | **Partial**: 10 exchanges | Raise with prompt caching once screenshots are trimmed | S | P1 |
-| Remembers feedback about itself | "You talk too much" is remembered (v1.0.52) | **Missing** | Lands in the preferences memory file | – | P1 |
+| Remembers feedback about itself | "You talk too much" is remembered (v1.0.52) | **Done**: "you talk too much" lands in the memory file | None | – | P1 |
 | Notes wiki | A personal notes wiki (v1.0.12), **removed** (v1.0.21) | **Not planned** | – | – | – |
 
 ## 10. Dictation
@@ -276,5 +276,5 @@ In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 6. ~~**Per-app teaching notes** for the most-used Windows apps~~ (done: `ai/app_teaching_notes.py`).
 7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
 8. **Accounts, usage metering and checkout** so credits can be sold, plus installer and auto-update (P1, L).
-9. **Persistent memory, web search and the date**, so it knows the user and the present (P1, M).
+9. ~~**Persistent memory, web search and the date**, so it knows the user and the present~~ (done: `ai/user_memory.py`, `WEB_SEARCH_TOOL`).
 10. **Doing things**: dictation, quick actions with permission prompts, then computer use and background agents (P1, L).

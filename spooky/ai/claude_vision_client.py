@@ -27,6 +27,11 @@ RESPONSE_MAX_TOKENS = 4096
 # The zoomed pointing check answers with one short tag; the headroom is for thinking tokens.
 LOCATE_ELEMENT_MAX_TOKENS = 1024
 
+# Offered on every question; Claude only uses it when facts may have changed. The basic version on
+# purpose: measured on a real question, the first word took about 4 s, and 11.5 s and twice the
+# tokens with the newer filtering version (web_search_20260209). Two searches are plenty for a voice answer.
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
+
 # How long the previous question's screenshot keeps being sent with new questions.
 EARLIER_SCREEN_MAX_AGE_SECONDS = 600.0
 
@@ -105,7 +110,7 @@ def build_request_messages(
     conversation_history: list[ConversationExchange],
     user_prompt: str,
     local_date_and_time: str,
-    app_notes_text: str | None = None,
+    context_notes: tuple[str, ...] = (),
 ) -> list[dict]:
     """The conversation so far, then the current screenshots, the date and time, and the question."""
     messages: list[dict] = []
@@ -128,8 +133,8 @@ def build_request_messages(
         current_message_content_blocks.append(_image_block(labeled_image.image_bytes))
         current_message_content_blocks.append({"type": "text", "text": labeled_image.label})
     current_message_content_blocks.append({"type": "text", "text": f"user's local date and time: {local_date_and_time}"})
-    if app_notes_text:
-        current_message_content_blocks.append({"type": "text", "text": app_notes_text})
+    for context_note in context_notes:
+        current_message_content_blocks.append({"type": "text", "text": context_note})
     current_message_content_blocks.append({"type": "text", "text": user_prompt})
     messages.append({"role": "user", "content": current_message_content_blocks})
     return messages
@@ -182,7 +187,8 @@ class ClaudeVisionClient:
         cancellation_event: threading.Event,
         model: str | None = None,
         effort: str | None = None,
-        app_notes_text: str | None = None,
+        context_notes: tuple[str, ...] = (),
+        allow_web_search: bool = False,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
@@ -199,7 +205,7 @@ class ClaudeVisionClient:
             conversation_history,
             user_prompt,
             describe_local_date_and_time(datetime.datetime.now().astimezone()),
-            app_notes_text,
+            context_notes,
         )
 
         earlier_screen_images = [image for exchange in conversation_history for image in exchange.screenshot_images]
@@ -223,6 +229,8 @@ class ClaudeVisionClient:
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
             "output_config": {"effort": effort},
         }
+        if allow_web_search:
+            stream_arguments["tools"] = [WEB_SEARCH_TOOL]
         if model in MODELS_WITH_SERVER_SIDE_FALLBACK:
             # If a safety classifier declines, the API retries on a fallback model in the same call.
             stream_arguments["betas"] = [SERVER_SIDE_FALLBACK_BETA]

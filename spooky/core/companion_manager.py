@@ -55,6 +55,7 @@ from spooky.ai.model_router import ModelRoute, model_for_pointing_checks, route_
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.speech_segmenter import SpeechSegmenter
+from spooky.ai.user_memory import UserMemory, split_memory_updates
 from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences
@@ -107,6 +108,8 @@ HANDS_FREE_TURN_END_SILENCE_SECONDS = 0.7
 # against what counts as speech, so "it doesn't hear me" can be diagnosed.
 HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # The walkthrough in progress, saved after every step so "continue" survives a restart.
+MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
+RECENT_CONVERSATION_FILE_PATH = APP_DATA_DIRECTORY / "recent_conversation.json"
 WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
 # A long-open recording can go silent without failing (seen after the laptop slept), so
 # hands-free reopens it this often while nobody is talking, and push-to-talk always
@@ -147,7 +150,12 @@ class CompanionManager(QObject):
         self.analytics = SpookyAnalytics(app_configuration, user_preferences)
 
         self.voice_state = CompanionVoiceState.IDLE
-        self.conversation_history: list[ConversationExchange] = []
+        self.user_memory = UserMemory(MEMORY_FILE_PATH, RECENT_CONVERSATION_FILE_PATH)
+        # Picks up from the last chat if it was recent, so yesterday's "that report" still makes sense.
+        self.conversation_history: list[ConversationExchange] = [
+            ConversationExchange(user_transcript=user_words, assistant_response=spooky_words)
+            for user_words, spooky_words in self.user_memory.load_recent_conversation()
+        ]
 
         self.buddy_overlay_window = BuddyOverlayWindow()
         self.buddy_overlay_window.navigation_finished.connect(self._schedule_transient_hide_if_needed)
@@ -1045,6 +1053,7 @@ class CompanionManager(QObject):
             def speak_piece(piece_text: str, is_final_piece: bool) -> None:
                 # A walkthrough's <step> record is for Spooky, never spoken.
                 piece_text, _ = extract_step_report(piece_text)
+                piece_text, _, _ = split_memory_updates(piece_text)
                 drawing_script = parse_drawing_script(piece_text)
                 piece_spoken_text = drawing_script.spoken_text
                 if is_final_piece:
@@ -1104,7 +1113,9 @@ class CompanionManager(QObject):
                 cancellation_event=cancellation_event,
                 model=model_route.model,
                 effort=model_route.effort,
-                app_notes_text=self._notes_for_app_in_front(),
+                context_notes=self._context_notes_for_question(),
+                # A walkthrough step is about the screen in front of them, and has to stay quick.
+                allow_web_search=not is_walkthrough_step,
             )
             if cancellation_event.is_set():
                 return
@@ -1117,6 +1128,8 @@ class CompanionManager(QObject):
             spoken_text = " ".join(answer_so_far.spoken_pieces)
             # Before the pointing below starts, so the walkthrough exists when its target arrives.
             _, step_report = extract_step_report(full_response_text)
+            _, facts_to_remember, things_to_forget = split_memory_updates(full_response_text)
+            self.user_memory.apply_updates(facts_to_remember, things_to_forget)
             if is_walkthrough_step:
                 self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.handle_step_reply(step_report))
             elif step_report is not None and step_report.step is not None:
@@ -1311,16 +1324,23 @@ class CompanionManager(QObject):
             self._set_voice_state(CompanionVoiceState.IDLE)
         self.buddy_overlay_window.navigate_to_screen_point(target_position, bubble_text=None)
 
-    @staticmethod
-    def _notes_for_app_in_front() -> str | None:
+    def _context_notes_for_question(self) -> tuple[str, ...]:
+        """What Claude should know besides the screen: what it remembers, and notes on the app in front."""
+        context_notes = []
+        remembered_facts_text = self.user_memory.describe_for_claude()
+        if remembered_facts_text:
+            context_notes.append(remembered_facts_text)
         process_name_and_title = read_foreground_process_name_and_title()
-        if process_name_and_title is None:
-            return None
-        app_notes = find_app_teaching_notes(*process_name_and_title)
-        if app_notes is None:
-            return None
-        logger.info("Teaching notes for %s", app_notes.app_name)
-        return describe_app_notes_for_claude(app_notes)
+        app_notes = find_app_teaching_notes(*process_name_and_title) if process_name_and_title else None
+        if app_notes is not None:
+            logger.info("Teaching notes for %s", app_notes.app_name)
+            context_notes.append(describe_app_notes_for_claude(app_notes))
+        return tuple(context_notes)
+
+    def forget_everything_remembered(self) -> None:
+        self.user_memory.forget_everything()
+        self.conversation_history = []
+        logger.info("Memory: forgot everything, as the user asked")
 
     def _show_caption(self, cancellation_event: threading.Event, piece_text: str, speech_timing: SpeechTiming) -> None:
         if not cancellation_event.is_set():
@@ -1351,6 +1371,9 @@ class CompanionManager(QObject):
         )
         del self.conversation_history[:-MAXIMUM_CONVERSATION_HISTORY_EXCHANGES]
         self.last_exchange_time = time.monotonic()
+        self.user_memory.save_recent_conversation(
+            [(exchange.user_transcript, exchange.assistant_response) for exchange in self.conversation_history]
+        )
         logger.info("Conversation history: %d exchanges", len(self.conversation_history))
 
     def _finish_response(self, cancellation_event: threading.Event) -> None:

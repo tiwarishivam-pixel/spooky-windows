@@ -97,5 +97,5 @@ def route_question(
     if seconds_since_last_deep_question is not None and seconds_since_last_deep_question < FOLLOW_UP_WINDOW_SECONDS:
         return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="follow-up to a deeper answer")
     if not words:
-        return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="nothing to go on")
+        return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="no english words to judge by")
     return ModelRoute(model=FAST_MODEL, effort=default_effort, reason="quick general question")
