@@ -155,11 +155,11 @@ Windows has no notch. Spooky's equivalents are the tray icon, the tray panel and
 
 | Feature | HeyClicky | Spooky status | Gap | Effort | Priority |
 |---|---|---|---|---|---|
-| Hands-on tutorial | About two minutes of doing: say hello, watch it draw, circle something and ask, draft an email reply by voice, try dictation (v1.0.40); shorter tour showing driving and dictation, ending with a drawing (v1.1.1) | **Partial**: welcome bubble, intro video (the macOS original's), one demo prompt (`ui/onboarding_media.py`, `core/companion_manager.py`) | Windows tour built from Spooky's own strengths: hello, a drawing, circle and ask, hands-free on speakers, a typed question | M | P0 |
+| Hands-on tutorial | About two minutes of doing: say hello, watch it draw, circle something and ask, draft an email reply by voice, try dictation (v1.0.40); shorter tour showing driving and dictation, ending with a drawing (v1.1.1) | **Done**: `core/onboarding_tour.py`, five steps of doing: hello, a drawing, circle and ask, typing, hands-free | HeyClicky also shows dictation and driving; add those steps when they're built | M | P0 |
 | Get-to-know-you interview | Four quick questions about you and your work (v1.0.49); skippable by voice (v1.0.51) | **Missing** | Feeds the memory files | S | P2 |
 | Replay the tour | Replay option in Settings (v1.0.51) | **Done**: panel has replay onboarding | Point it at the new tour | – | – |
 | Permissions | Setup with fewer duplicate prompts (v1.0.49) | **Done**: Windows only needs the microphone; live check and Settings link (`core/windows_permissions.py`) | None | – | – |
-| Onboarding video | Shows the Mac app | **Partial**: plays the original's Mac video saying "control + option" | Record a Windows video (already in `docs/ROADMAP.md`) | S | P1 |
+| Onboarding video | Shows the Mac app | **Removed**: the tour replaces the Mac video | None | S | P1 |
 
 ## 13. Settings
 
@@ -274,7 +274,7 @@ In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 4. ~~**Fast/deep model router and a measured first-word latency**~~ (done: `ai/model_router.py`, `core/response_timing.py`).
 5. ~~**Captions and typed questions**~~ (done: `ui/captions_window.py`, `ui/question_composer.py`).
 6. ~~**Per-app teaching notes** for the most-used Windows apps~~ (done: `ai/app_teaching_notes.py`).
-7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
+7. ~~**A hands-on Windows onboarding tour** replacing the Mac video~~ (done: `core/onboarding_tour.py`).
 8. **Accounts, usage metering and checkout** so credits can be sold, plus installer and auto-update (P1, L).
 9. ~~**Persistent memory, web search and the date**, so it knows the user and the present~~ (done: `ai/user_memory.py`, `WEB_SEARCH_TOOL`).
 10. **Doing things**: dictation, quick actions with permission prompts, then computer use and background agents (P1, L).

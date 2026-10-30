@@ -434,7 +434,7 @@ class CompanionPanelWindow(QWidget):
         footer_row.addWidget(quit_button)
         footer_row.addStretch(1)
         if self.companion_manager.has_completed_onboarding:
-            replay_button = _make_button("Watch Onboarding Again", "linkButton")
+            replay_button = _make_button("Take the tour again", "linkButton")
             replay_button.clicked.connect(self.companion_manager.replay_onboarding)
             footer_row.addWidget(replay_button)
         self.panel_layout.addLayout(footer_row)

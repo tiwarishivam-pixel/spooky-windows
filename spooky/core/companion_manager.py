@@ -60,6 +60,7 @@ from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
 from spooky.core.main_thread_invoker import MainThreadInvoker
+from spooky.core.onboarding_tour import OnboardingTour
 from spooky.core.response_timing import ResponseTiming
 from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
 from spooky.core.windows_permissions import has_microphone_permission
@@ -69,9 +70,10 @@ from spooky.ui.captions_window import CaptionsWindow
 from spooky.screen.screen_change_watcher import ScreenChangeWatcher, read_foreground_process_name_and_title
 from spooky.ui.drawing_board import DrawingBoard
 from spooky.ui.drawing_planner import DrawingPlanSession, PlannedDrawing, move_planned_drawing
-from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
+from spooky.ui.onboarding_media import OnboardingMusicPlayer
 from spooky.ui.pointer_trail import PointerTrailRecorder
 from spooky.ui.question_composer import QuestionComposer
+from spooky.ui.tour_card import TourCard
 from spooky.ui.voice_status_pill import VoiceStatusPill
 from spooky.ui.window_layering import TopLayerKeeper
 from spooky.voice.echo_canceller import EchoCanceller
@@ -248,6 +250,16 @@ class CompanionManager(QObject):
         self.top_layer_keeper.keep_on_top(self.voice_status_pill)
         self.captions_window = CaptionsWindow(is_speech_playing=lambda: self.elevenlabs_tts_client.is_playing)
         self.top_layer_keeper.keep_on_top(self.captions_window)
+        self.tour_card = TourCard()
+        self.top_layer_keeper.keep_on_top(self.tour_card)
+        self.onboarding_tour = OnboardingTour(
+            get_shortcut_text=lambda: self.push_to_talk_shortcut_text,
+            show_step=self.tour_card.show_step,
+            hide_card=self.tour_card.hide,
+            say_line=self._say_short_line,
+        )
+        self.tour_card.next_clicked.connect(self.onboarding_tour.go_to_next_step)
+        self.tour_card.skip_clicked.connect(self._skip_tour)
         self.question_composer = QuestionComposer()
         self.question_composer.question_submitted.connect(self._handle_typed_question)
         self.hearing_report_timer = QTimer(self)
@@ -282,9 +294,7 @@ class CompanionManager(QObject):
         self.transient_hide_timer.setSingleShot(True)
         self.transient_hide_timer.timeout.connect(self._hide_overlay_if_still_quiet)
 
-        self.onboarding_video_window: OnboardingVideoWindow | None = None
         self.onboarding_music_player: OnboardingMusicPlayer | None = None
-        self.is_onboarding_prompt_showing = False
 
     # MARK: - Lifecycle
 
@@ -308,8 +318,8 @@ class CompanionManager(QObject):
         self.is_hands_free_enabled = False
         self._cancel_current_dictation()
         self._cancel_current_response()
-        self._tear_down_onboarding_video()
         self._stop_onboarding_music()
+        self.onboarding_tour.skip()
         self.buddy_overlay_window.hide_immediately()
 
     # MARK: - Panel actions
@@ -413,18 +423,18 @@ class CompanionManager(QObject):
         self._start_onboarding_sequence()
 
     def replay_onboarding(self) -> None:
-        """From the panel's "Watch Onboarding Again" link."""
+        """From the panel's "Take the tour again" link."""
         self.panel_dismiss_requested.emit()
         self.analytics.track_onboarding_replayed()
         self._start_onboarding_sequence()
 
     def _start_onboarding_sequence(self) -> None:
-        self._tear_down_onboarding_video()
+        self.onboarding_tour.skip()
         self._start_onboarding_music()
         self.buddy_overlay_window.hide_immediately()
         self.buddy_overlay_window.show_buddy(
             play_welcome_message=True,
-            on_welcome_finished=self._setup_onboarding_video,
+            on_welcome_finished=self._start_tour,
         )
         self.voice_state_changed.emit(self.voice_state)
 
@@ -441,37 +451,16 @@ class CompanionManager(QObject):
             self.onboarding_music_player.stop()
             self.onboarding_music_player = None
 
-    def _setup_onboarding_video(self) -> None:
-        video_url = self.app_configuration.onboarding_video_url
-        if not video_url:
-            self._start_onboarding_prompt()
-            return
-        self.onboarding_video_window = OnboardingVideoWindow(video_url)
-        self.onboarding_video_window.demo_moment_reached.connect(self._handle_onboarding_demo_moment)
-        self.onboarding_video_window.playback_finished.connect(self._handle_onboarding_video_finished)
-        self.onboarding_video_window.start_playback()
+    def _skip_tour(self) -> None:
+        self.onboarding_tour.skip()
+        self.elevenlabs_tts_client.stop_playback()
 
-    def _handle_onboarding_demo_moment(self) -> None:
+    def _start_tour(self) -> None:
+        # The music is only for the welcome: from here on the user is talking and listening.
+        self._stop_onboarding_music()
+        self.onboarding_tour.start()
         self.analytics.track_onboarding_demo_triggered()
         self.perform_onboarding_demo_interaction()
-
-    def _handle_onboarding_video_finished(self) -> None:
-        self.analytics.track_onboarding_video_completed()
-        self.onboarding_video_window = None
-        QTimer.singleShot(300, self._start_onboarding_prompt)
-
-    def _tear_down_onboarding_video(self) -> None:
-        if self.onboarding_video_window is not None:
-            self.onboarding_video_window.stop_and_close()
-            self.onboarding_video_window = None
-
-    @property
-    def is_onboarding_video_playing(self) -> bool:
-        return self.onboarding_video_window is not None
-
-    def _start_onboarding_prompt(self) -> None:
-        self.is_onboarding_prompt_showing = True
-        self.buddy_overlay_window.show_onboarding_prompt(f"press {self.push_to_talk_shortcut_text} and introduce yourself")
 
     def perform_onboarding_demo_interaction(self) -> None:
         """Screenshot the cursor's screen and have Claude fly the buddy to something fun on it."""
@@ -673,7 +662,7 @@ class CompanionManager(QObject):
 
     def _begin_hands_free_turn(self) -> None:
         """The user said "hey spooky" with hands-free on: interrupt Spooky if needed and transcribe the turn."""
-        if not self.is_hands_free_enabled or self.is_push_to_talk_held or self.is_onboarding_video_playing:
+        if not self.is_hands_free_enabled or self.is_push_to_talk_held:
             self.hands_free_listener.end_turn()
             return
         if self.active_transcription_session is not None:
@@ -728,9 +717,6 @@ class CompanionManager(QObject):
     def _start_push_to_talk(self) -> None:
         if self.is_push_to_talk_held:
             return
-        # Don't register push-to-talk while the onboarding video is playing.
-        if self.is_onboarding_video_playing:
-            return
         if self.active_transcription_session is not None:
             if not self.is_active_session_hands_free:
                 return
@@ -775,9 +761,6 @@ class CompanionManager(QObject):
         self.screen_change_watcher.stop_watching()
         self.is_current_answer_about_screen = False
 
-        if self.is_onboarding_prompt_showing:
-            self.is_onboarding_prompt_showing = False
-            self.buddy_overlay_window.dismiss_bubble()
 
     def _create_transcription_session(self) -> StreamingTranscriptionSession:
         # Each session uses up the prepared token; get the next one ready.
@@ -869,12 +852,9 @@ class CompanionManager(QObject):
     # MARK: - Typed questions
 
     def show_question_composer(self) -> None:
-        if not self.is_onboarding_video_playing:
-            self.question_composer.show_near_cursor()
+        self.question_composer.show_near_cursor()
 
     def _handle_typed_question(self, question_text: str) -> None:
-        if self.is_onboarding_video_playing:
-            return
         if self.active_transcription_session is not None:
             self._cancel_current_dictation()
         self.unanswered_hands_free_transcript = None
@@ -1430,6 +1410,7 @@ class CompanionManager(QObject):
         self._set_voice_state(CompanionVoiceState.IDLE)
         self._schedule_transient_hide_if_needed()
         self._stop_watching_if_answer_finished()
+        self.onboarding_tour.handle_answer_finished()
 
     # MARK: - Transient cursor mode
 
@@ -1446,7 +1427,6 @@ class CompanionManager(QObject):
             # A short answer can finish before the pointer has found its spot.
             or self.pending_pointing_refinement_count > 0
             or self.active_transcription_session is not None
-            or self.is_onboarding_video_playing
         )
         if still_busy:
             self.transient_hide_timer.start(400)

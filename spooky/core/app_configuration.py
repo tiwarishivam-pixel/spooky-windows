@@ -71,7 +71,6 @@ class AppConfiguration:
     openai_api_key: str | None
     openai_transcription_model: str
     # Onboarding. The defaults reproduce the original app; replace the video before you ship your own product.
-    onboarding_video_url: str | None
     onboarding_music_file_path: str | None
     # Optional: where the onboarding email form posts to. Unset = the email is only kept on this PC.
     email_signup_url: str | None
@@ -93,7 +92,6 @@ class AppConfiguration:
         return bool(self.worker_base_url)
 
 
-ORIGINAL_ONBOARDING_VIDEO_URL = "https://stream.mux.com/e5jB8UuSrtFABVnTHCR7k3sIsmcUHCyhtLu1tzqLlfs.m3u8"
 
 
 def _read_environment_value(variable_name: str) -> str | None:
@@ -132,7 +130,6 @@ def load_app_configuration() -> AppConfiguration:
     worker_base_url = (_read_environment_value("SPOOKY_WORKER_URL") or "").rstrip("/") or None
 
     # An explicitly empty SPOOKY_ONBOARDING_VIDEO_URL= turns the video off.
-    onboarding_video_url = os.environ.get("SPOOKY_ONBOARDING_VIDEO_URL", ORIGINAL_ONBOARDING_VIDEO_URL).strip() or None
 
     configuration = AppConfiguration(
         worker_base_url=worker_base_url,
@@ -148,7 +145,6 @@ def load_app_configuration() -> AppConfiguration:
         preferred_transcription_provider=(_read_environment_value("SPOOKY_TRANSCRIPTION_PROVIDER") or "assemblyai").lower(),
         openai_api_key=_read_environment_value("OPENAI_API_KEY"),
         openai_transcription_model=_read_environment_value("OPENAI_TRANSCRIPTION_MODEL") or "gpt-4o-transcribe",
-        onboarding_video_url=onboarding_video_url,
         onboarding_music_file_path=_read_environment_value("SPOOKY_ONBOARDING_MUSIC_PATH"),
         email_signup_url=_read_environment_value("SPOOKY_EMAIL_SIGNUP_URL"),
         feedback_url=_read_environment_value("SPOOKY_FEEDBACK_URL"),
