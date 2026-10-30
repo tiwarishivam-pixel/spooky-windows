@@ -1,15 +1,22 @@
 import hashlib
 import zipfile
 
+import numpy
 import pytest
 
+from spooky.voice.listening_chime import CHIME_SAMPLE_RATE, make_listening_chime_samples
 from spooky.voice.wake_word_model import (
     WAKE_WORD_MODEL_NAME,
     WakeWordModelError,
     install_wake_word_model_zip,
     looks_like_vosk_model,
 )
-from spooky.voice.wake_word_spotter import contains_wake_phrase, text_from_wake_phrase
+from spooky.voice.wake_word_spotter import (
+    contains_wake_phrase,
+    is_only_wake_phrase,
+    text_from_wake_phrase,
+    words_after_wake_phrase,
+)
 
 # What the offline recognizer wrote for recorded voices (two Windows voices).
 RECOGNIZED_WITH_THE_WAKE_PHRASE = [
@@ -96,3 +103,32 @@ def test_a_zip_reaching_outside_its_folder_is_refused(tmp_path):
         install_wake_word_model_zip(zip_path, models_directory, expected_sha256)
     assert not (tmp_path / "escaped.txt").exists()
     assert list(models_directory.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "transcript, expected",
+    [
+        ("Hey Spooky.", True),
+        ("hey, spooky", True),
+        ("Hey Spooky, um.", True),
+        ("Hey Spooky, what time is it?", False),
+        ("what time is it", False),
+        ("", False),
+    ],
+)
+def test_a_bare_wake_phrase_is_told_apart_from_a_question(transcript, expected):
+    assert is_only_wake_phrase(transcript) is expected
+
+
+def test_words_after_the_wake_phrase_are_found_across_a_pause():
+    assert words_after_wake_phrase("hey spooky") == []
+    assert words_after_wake_phrase("a spooky what time") == ["what", "time"]
+    assert words_after_wake_phrase("hello there hey spooky what time is it") == ["what", "time", "is", "it"]
+    assert words_after_wake_phrase("what a spooky coincidence") == []
+
+
+def test_the_chime_is_short_quiet_and_starts_and_ends_at_silence():
+    chime_samples = make_listening_chime_samples()
+    assert len(chime_samples) / CHIME_SAMPLE_RATE < 0.2
+    assert numpy.abs(chime_samples).max() <= 0.2
+    assert chime_samples[0] == 0 and chime_samples[-1] == 0

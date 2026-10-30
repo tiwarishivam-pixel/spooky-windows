@@ -36,6 +36,8 @@ WAKE_GREETINGS = {"hey", "hi", "hay", "okay", "ok"}
 TARGET_SPEECH_LEVEL = 0.05
 MAXIMUM_GAIN = 40.0
 # Where the wake phrase starts in a transcript, so words said before it can be dropped.
+# Sounds that don't start a question ("hey spooky... um").
+WORDS_THAT_DONT_START_A_QUESTION = {"um", "umm", "uh", "uhh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm", "the", "huh"}
 WAKE_PHRASE_IN_TRANSCRIPT = re.compile(r"\b(?:hey|hi|hay|okay|ok)\b[\s,.!?-]*spook", re.IGNORECASE)
 
 
@@ -50,6 +52,27 @@ def contains_wake_phrase(recognized_text: str) -> bool:
         if words[word_index].startswith("spook") and words[word_index - 1] in WAKE_GREETINGS:
             return True
     return len(words) >= 2 and words[0] == "a" and words[1].startswith("spook")
+
+
+def words_after_wake_phrase(recognized_text: str) -> list[str]:
+    """What was said after the last "hey spooky" ([] if nothing yet, or no wake phrase)."""
+    words = recognized_text.lower().split()
+    for word_index in range(len(words) - 1, -1, -1):
+        if not words[word_index].startswith("spook"):
+            continue
+        if word_index >= 1 and words[word_index - 1] in WAKE_GREETINGS:
+            return words[word_index + 1 :]
+        if word_index == 1 and words[0] == "a":
+            return words[word_index + 1 :]
+    return []
+
+
+def is_only_wake_phrase(transcript: str) -> bool:
+    """A transcript like "Hey, Spooky." with no question after it (they called, then said nothing)."""
+    words_without_punctuation = re.sub(r"[^\w\s']", " ", transcript)
+    return contains_wake_phrase(words_without_punctuation) and not any(
+        word not in WORDS_THAT_DONT_START_A_QUESTION for word in words_after_wake_phrase(words_without_punctuation)
+    )
 
 
 def text_from_wake_phrase(transcript: str) -> str:
@@ -72,6 +95,9 @@ class WakeWordSpotter:
         self.loading_lock = threading.Lock()
         # The loudest speech heard in this stretch, which sets the boost.
         self.loudest_speech_level = 0.0
+        # Everything recognized since the last reset: finished utterances, then the one in progress.
+        self.finished_text_since_reset = ""
+        self.text_in_progress = ""
 
     @property
     def is_ready(self) -> bool:
@@ -117,8 +143,21 @@ class WakeWordSpotter:
         set from it rather than from the silence that may come first, which it would inflate.
         """
         self.loudest_speech_level = speech_level_hint
+        self.finished_text_since_reset = ""
+        self.text_in_progress = ""
         if self.recognizer is not None:
+            # Reset alone keeps the audio the decoder hasn't got to yet, so the next stretch
+            # would begin with old words, and "a spooky" only counts as the first two words.
+            self.recognizer.FinalResult()
             self.recognizer.Reset()
+
+    @property
+    def text_heard_since_reset(self) -> str:
+        return f"{self.finished_text_since_reset} {self.text_in_progress}".strip()
+
+    def has_heard_words_after_wake_phrase(self) -> bool:
+        """After the wake phrase: has the question started, or did they say "hey spooky" and pause?"""
+        return any(word not in WORDS_THAT_DONT_START_A_QUESTION for word in words_after_wake_phrase(self.text_heard_since_reset))
 
     def accept_chunk(self, pcm16_audio_bytes: bytes) -> bool:
         """True once the wake phrase is in what has been heard since the last reset or pause."""
@@ -133,6 +172,9 @@ class WakeWordSpotter:
         if self.recognizer.AcceptWaveform(pcm16_audio_bytes):
             # A pause ended the utterance: this is its final text, and the next utterance starts fresh.
             recognized_text = json.loads(self.recognizer.Result()).get("text", "")
+            self.finished_text_since_reset = f"{self.finished_text_since_reset} {recognized_text}".strip()
+            self.text_in_progress = ""
         else:
             recognized_text = json.loads(self.recognizer.PartialResult()).get("partial", "")
+            self.text_in_progress = recognized_text
         return contains_wake_phrase(recognized_text)

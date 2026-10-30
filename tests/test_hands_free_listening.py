@@ -2,7 +2,12 @@ import numpy
 import pytest
 
 from spooky.core.companion_manager import _is_only_filler_words
-from spooky.voice.hands_free_listener import CHUNKS_BEFORE_WAKE_WORD_TO_SEND, HandsFreeListener, ListeningStage
+from spooky.voice.hands_free_listener import (
+    CHUNKS_BEFORE_WAKE_WORD_TO_SEND,
+    WAIT_FOR_QUESTION_CHUNK_COUNT,
+    HandsFreeListener,
+    ListeningStage,
+)
 from spooky.voice.playback_reference import REFERENCE_SAMPLE_RATE, PlaybackReference, resample_to_reference_rate
 from spooky.voice.push_to_talk_shortcut_monitor import TripleTapDetector
 from spooky.voice.speech_turn_detector import MAXIMUM_SPOKEN_TO_TURN_SECONDS, SpeechTurnDetector, TurnEvent
@@ -111,10 +116,16 @@ def test_while_spooky_talks_only_sound_that_survives_echo_cancelling_counts():
 
 
 class FakeWakeWordSpotter:
-    """Hears "hey spooky" in the Nth chunk it is given after a reset (never, if None)."""
+    """
+    Hears "hey spooky" in the Nth chunk it is given after a reset (never, if None), and the
+    first word of the question in the Mth (straight after the phrase, if None).
+    """
 
-    def __init__(self, hears_at_chunk_number: int | None, is_ready: bool = True) -> None:
+    def __init__(
+        self, hears_at_chunk_number: int | None, is_ready: bool = True, question_starts_at_chunk_number: int | None = None
+    ) -> None:
         self.hears_at_chunk_number = hears_at_chunk_number
+        self.question_starts_at_chunk_number = question_starts_at_chunk_number
         self.is_ready = is_ready
         self.chunks_since_reset = 0
 
@@ -124,6 +135,11 @@ class FakeWakeWordSpotter:
     def accept_chunk(self, pcm16_audio_bytes: bytes) -> bool:
         self.chunks_since_reset += 1
         return self.chunks_since_reset == self.hears_at_chunk_number
+
+    def has_heard_words_after_wake_phrase(self) -> bool:
+        if self.question_starts_at_chunk_number is None:
+            return True
+        return self.chunks_since_reset >= self.question_starts_at_chunk_number
 
 
 def make_listener(wake_word_spotter):
@@ -189,6 +205,25 @@ def test_ending_the_turn_stops_sending_audio():
     listener.end_turn()
     feed(listener, voice_like_chunks(0.2))
     assert len(received) == count_before
+
+
+def test_after_a_bare_wake_phrase_spooky_waits_for_the_question():
+    # "hey spooky" ... (2 s pause) ... "what time is it": one turn, like Alexa.
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=40, question_starts_at_chunk_number=10_000))
+    feed(listener, silent_chunks(1.0) + voice_like_chunks(1.0))
+    assert events["wake_word_heard"] == 1
+    feed(listener, silent_chunks(2.0))
+    assert events["turn_ended"] == 0 and listener.stage == ListeningStage.IN_TURN
+    listener.wake_word_spotter.question_starts_at_chunk_number = 0  # the question begins
+    feed(listener, voice_like_chunks(1.5) + silent_chunks(1.0))
+    assert events["turn_ended"] == 1 and listener.stage == ListeningStage.WAITING
+
+
+def test_a_wake_phrase_with_no_question_gives_up_after_a_while():
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=40, question_starts_at_chunk_number=10_000))
+    feed(listener, silent_chunks(1.0) + voice_like_chunks(1.0))
+    feed(listener, silent_chunks(WAIT_FOR_QUESTION_CHUNK_COUNT * 0.05 + 1.0))
+    assert events["turn_ended"] == 1 and listener.stage == ListeningStage.WAITING
 
 
 def test_quieter_voices_do_not_keep_a_turn_going():
