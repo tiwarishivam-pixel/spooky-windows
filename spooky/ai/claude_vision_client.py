@@ -105,6 +105,7 @@ def build_request_messages(
     conversation_history: list[ConversationExchange],
     user_prompt: str,
     local_date_and_time: str,
+    app_notes_text: str | None = None,
 ) -> list[dict]:
     """The conversation so far, then the current screenshots, the date and time, and the question."""
     messages: list[dict] = []
@@ -127,6 +128,8 @@ def build_request_messages(
         current_message_content_blocks.append(_image_block(labeled_image.image_bytes))
         current_message_content_blocks.append({"type": "text", "text": labeled_image.label})
     current_message_content_blocks.append({"type": "text", "text": f"user's local date and time: {local_date_and_time}"})
+    if app_notes_text:
+        current_message_content_blocks.append({"type": "text", "text": app_notes_text})
     current_message_content_blocks.append({"type": "text", "text": user_prompt})
     messages.append({"role": "user", "content": current_message_content_blocks})
     return messages
@@ -179,6 +182,7 @@ class ClaudeVisionClient:
         cancellation_event: threading.Event,
         model: str | None = None,
         effort: str | None = None,
+        app_notes_text: str | None = None,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
@@ -195,6 +199,7 @@ class ClaudeVisionClient:
             conversation_history,
             user_prompt,
             describe_local_date_and_time(datetime.datetime.now().astimezone()),
+            app_notes_text,
         )
 
         earlier_screen_images = [image for exchange in conversation_history for image in exchange.screenshot_images]

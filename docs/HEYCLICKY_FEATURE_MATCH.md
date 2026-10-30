@@ -72,7 +72,7 @@ A feature-by-feature comparison of HeyClicky (the commercial macOS app grown fro
 | Drawings stay on the content | Not described | **Ahead**: scroll and window moves carry the drawings along; a page change stops the answer (`screen/screen_change_watcher.py`) | None | – | – |
 | Explanation cards with real photos | Explanations land on small cards with real photos (v1.1.1) | **Missing** | Click-through card window next to the drawing; image search (through the worker, so keys stay server-side) | M | P1 |
 | 3D models | For real objects (an engine, a molecule, a building) it builds a 3D model you can drag and click to ask about a part (v1.1.1) | **Missing** | Needs a 3D source (generated scene or model library) and a Qt 3D or web view; click a part → new question with that part's name | L | P2 |
-| Per-app teaching knowledge | Skill files picked by the program you're in sharpen the guidance (v1.0.26); teaching skills for 89 apps with website matching (v1.0.28). The separate community Skills library was paused in v1.0.49; whether the per-app teaching notes stayed is not stated | **Missing** | Detect the foreground app (or site, from the browser's address bar through UI Automation) and add a short notes file for it to the prompt. Start with the 20 apps Windows learners ask about most | M | P0 |
+| Per-app teaching knowledge | Skill files picked by the program you're in sharpen the guidance (v1.0.26); teaching skills for 89 apps with website matching (v1.0.28). The separate community Skills library was paused in v1.0.49; whether the per-app teaching notes stayed is not stated | **Done**: `ai/app_teaching_notes.py` has notes on 34 apps and sites, picked by the front window's program or the end of a browser tab's title | HeyClicky had 89. Add more as real use shows what people ask about | M | P0 |
 
 ## 5. Walkthroughs
 
@@ -273,7 +273,7 @@ In build order, the ten gaps that keep Spooky furthest from HeyClicky's level:
 3. ~~**Screen memory across the conversation**, including the page just left~~ (done: the previous question's screen, for 10 minutes).
 4. ~~**Fast/deep model router and a measured first-word latency**~~ (done: `ai/model_router.py`, `core/response_timing.py`).
 5. ~~**Captions and typed questions**~~ (done: `ui/captions_window.py`, `ui/question_composer.py`).
-6. **Per-app teaching notes** for the most-used Windows apps (P0, M).
+6. ~~**Per-app teaching notes** for the most-used Windows apps~~ (done: `ai/app_teaching_notes.py`).
 7. **A hands-on Windows onboarding tour** replacing the Mac video (P0, M).
 8. **Accounts, usage metering and checkout** so credits can be sold, plus installer and auto-update (P1, L).
 9. **Persistent memory, web search and the date**, so it knows the user and the present (P1, M).

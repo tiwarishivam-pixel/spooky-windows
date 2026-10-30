@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
 
+from spooky.ai.app_teaching_notes import describe_app_notes_for_claude, find_app_teaching_notes
 from spooky.ai.claude_vision_client import (
     ClaudeResponseCancelled,
     ClaudeVisionClient,
@@ -64,7 +65,7 @@ from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
 from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceState
 from spooky.ui.captions_window import CaptionsWindow
-from spooky.screen.screen_change_watcher import ScreenChangeWatcher
+from spooky.screen.screen_change_watcher import ScreenChangeWatcher, read_foreground_process_name_and_title
 from spooky.ui.drawing_board import DrawingBoard
 from spooky.ui.drawing_planner import DrawingPlanSession, PlannedDrawing, move_planned_drawing
 from spooky.ui.onboarding_media import OnboardingMusicPlayer, OnboardingVideoWindow
@@ -1103,6 +1104,7 @@ class CompanionManager(QObject):
                 cancellation_event=cancellation_event,
                 model=model_route.model,
                 effort=model_route.effort,
+                app_notes_text=self._notes_for_app_in_front(),
             )
             if cancellation_event.is_set():
                 return
@@ -1308,6 +1310,17 @@ class CompanionManager(QObject):
         if self.voice_state == CompanionVoiceState.PROCESSING:
             self._set_voice_state(CompanionVoiceState.IDLE)
         self.buddy_overlay_window.navigate_to_screen_point(target_position, bubble_text=None)
+
+    @staticmethod
+    def _notes_for_app_in_front() -> str | None:
+        process_name_and_title = read_foreground_process_name_and_title()
+        if process_name_and_title is None:
+            return None
+        app_notes = find_app_teaching_notes(*process_name_and_title)
+        if app_notes is None:
+            return None
+        logger.info("Teaching notes for %s", app_notes.app_name)
+        return describe_app_notes_for_claude(app_notes)
 
     def _show_caption(self, cancellation_event: threading.Event, piece_text: str, speech_timing: SpeechTiming) -> None:
         if not cancellation_event.is_set():

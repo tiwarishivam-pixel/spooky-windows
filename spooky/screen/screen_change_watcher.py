@@ -20,9 +20,11 @@ Spooky's own windows are excluded from capture, so they never count as change.
 import ctypes
 import logging
 import os
+import sys
 import threading
 from ctypes import wintypes
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy
 from PySide6.QtCore import QObject, QPointF, QRect, Signal
@@ -44,6 +46,7 @@ CHANGED_TILE_GRID_SIZE = 8
 # More than this share of tiles changed, with no scroll to explain it: a new page.
 PAGE_CHANGED_TILE_SHARE = 0.6
 
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 GDI_SOURCE_COPY = 0x00CC0020
 GDI_HALFTONE_STRETCH_MODE = 4
 
@@ -65,6 +68,37 @@ class ForegroundWindowState:
     @property
     def height(self) -> int:
         return self.bottom - self.top
+
+
+def read_foreground_process_name_and_title() -> tuple[str, str] | None:
+    """The front window's program ("excel.exe") and title, or None if it can't be read or is Spooky's own."""
+    if sys.platform != "win32":
+        return None
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    window_handle = user32.GetForegroundWindow()
+    if not window_handle:
+        return None
+    process_identifier = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window_handle, ctypes.byref(process_identifier))
+    if process_identifier.value == os.getpid():
+        return None
+    process_handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_identifier.value)
+    if not process_handle:
+        return None
+    try:
+        path_buffer = ctypes.create_unicode_buffer(1024)
+        path_length = wintypes.DWORD(1024)
+        if not kernel32.QueryFullProcessImageNameW(process_handle, 0, path_buffer, ctypes.byref(path_length)):
+            return None
+    finally:
+        kernel32.CloseHandle(process_handle)
+    title_buffer = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(window_handle, title_buffer, 512)
+    return Path(path_buffer.value).name, title_buffer.value
 
 
 def read_foreground_window_state() -> ForegroundWindowState | None:
