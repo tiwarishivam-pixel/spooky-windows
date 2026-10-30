@@ -34,6 +34,12 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect as connect_websocket
 
 from spooky.core.app_configuration import AppConfiguration
+from spooky.core.spooky_account import (
+    SpookyAccount,
+    account_error_from_worker_response,
+    build_worker_request_headers,
+    read_response_body,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,14 +67,21 @@ class AssemblyAITranscriptionError(Exception):
     pass
 
 
-def fetch_temporary_assemblyai_token(app_configuration: AppConfiguration) -> str:
+def fetch_temporary_assemblyai_token(
+    app_configuration: AppConfiguration, spooky_account: SpookyAccount | None = None
+) -> str:
     if app_configuration.is_using_worker_proxy:
-        request_headers = {}
-        if app_configuration.worker_app_secret:
-            request_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
         response = httpx.post(
-            f"{app_configuration.worker_base_url}/transcribe-token", headers=request_headers, timeout=15
+            f"{app_configuration.worker_base_url}/transcribe-token",
+            headers=build_worker_request_headers(app_configuration, spooky_account),
+            timeout=15,
         )
+        if response.status_code >= 300:
+            account_error = account_error_from_worker_response(response.status_code, read_response_body(response))
+            if account_error is not None:
+                if spooky_account is not None:
+                    spooky_account.handle_worker_error(account_error)
+                raise account_error
     else:
         response = httpx.get(
             DIRECT_TOKEN_URL,
@@ -89,8 +102,9 @@ def fetch_temporary_assemblyai_token(app_configuration: AppConfiguration) -> str
 class _TokenPrefetcher:
     """Keeps one unused token ready, so starting a session skips the token round trip."""
 
-    def __init__(self, app_configuration: AppConfiguration) -> None:
+    def __init__(self, app_configuration: AppConfiguration, spooky_account: SpookyAccount | None) -> None:
         self.app_configuration = app_configuration
+        self.spooky_account = spooky_account
         self.state_lock = threading.Lock()
         self.ready_token: str | None = None
         self.ready_token_fetched_at = 0.0
@@ -100,7 +114,7 @@ class _TokenPrefetcher:
         with self.state_lock:
             is_fresh = time.monotonic() - self.ready_token_fetched_at < PREFETCHED_TOKEN_MAXIMUM_AGE_SECONDS
             token, self.ready_token = (self.ready_token if is_fresh else None), None
-        return token or fetch_temporary_assemblyai_token(self.app_configuration)
+        return token or fetch_temporary_assemblyai_token(self.app_configuration, self.spooky_account)
 
     def prefetch_in_background(self) -> None:
         with self.state_lock:
@@ -110,7 +124,7 @@ class _TokenPrefetcher:
 
         def fetch() -> None:
             try:
-                token = fetch_temporary_assemblyai_token(self.app_configuration)
+                token = fetch_temporary_assemblyai_token(self.app_configuration, self.spooky_account)
                 with self.state_lock:
                     self.ready_token, self.ready_token_fetched_at = token, time.monotonic()
             except Exception as error:
@@ -138,9 +152,9 @@ def build_websocket_url(temporary_token: str, keyterms: list[str]) -> str:
 class AssemblyAIStreamingTranscriptionProvider:
     display_name = "AssemblyAI"
 
-    def __init__(self, app_configuration: AppConfiguration) -> None:
+    def __init__(self, app_configuration: AppConfiguration, spooky_account: SpookyAccount | None = None) -> None:
         self.app_configuration = app_configuration
-        self.token_prefetcher = _TokenPrefetcher(app_configuration)
+        self.token_prefetcher = _TokenPrefetcher(app_configuration, spooky_account)
 
     def prepare_next_session_in_background(self) -> None:
         self.token_prefetcher.prefetch_in_background()

@@ -44,7 +44,8 @@ class TranscriptionProvider(Protocol):
     ) -> StreamingTranscriptionSession: ...
 
 
-def create_transcription_provider(app_configuration: AppConfiguration) -> TranscriptionProvider:
+def create_transcription_provider(app_configuration: AppConfiguration, spooky_account=None) -> TranscriptionProvider:
+    """spooky_account (proxy mode) signs the worker requests for AssemblyAI tokens."""
     # Imported here so a missing optional dependency only matters if that provider is chosen.
     from spooky.voice.transcription.assemblyai_streaming_provider import AssemblyAIStreamingTranscriptionProvider
     from spooky.voice.transcription.openai_upload_provider import OpenAIUploadTranscriptionProvider
@@ -63,7 +64,7 @@ def create_transcription_provider(app_configuration: AppConfiguration) -> Transc
 
     for provider_name in preference_order:
         if provider_name == "assemblyai" and is_assemblyai_configured:
-            return AssemblyAIStreamingTranscriptionProvider(app_configuration)
+            return AssemblyAIStreamingTranscriptionProvider(app_configuration, spooky_account)
         if provider_name == "openai" and is_openai_configured:
             return OpenAIUploadTranscriptionProvider(app_configuration)
         logger.warning("Transcription: %s preferred but not configured, falling back", provider_name)

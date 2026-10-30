@@ -19,6 +19,7 @@ from spooky.actions.quick_actions import QuickAction, parse_quick_action, run_qu
 from spooky.ai.reply_actions import AgentRequest, ReplyActions, read_yes_or_no
 from spooky.core.background_agents import BackgroundAgentJob, run_background_agent
 from spooky.core.computer_use_session import TakeoverWatcher, run_computer_use_task
+from spooky.core.spooky_account import SpookyAccountError
 from spooky.ui.action_card import ActionCard, ActionCardStack
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ HANDS_OFF_LINE = "okay, hands off the mouse. move it whenever you want control b
 class ActionCenter(QObject):
     def __init__(
         self,
-        anthropic_client,
+        create_task_client: Callable,
         main_thread_invoker,
         user_preferences,
         card_stack: ActionCardStack,
@@ -47,7 +48,8 @@ class ActionCenter(QObject):
         results_folder: Path,
     ) -> None:
         super().__init__()
-        self.anthropic_client = anthropic_client
+        # One per task: the worker charges the first request of a task and not the rest.
+        self.create_task_client = create_task_client
         self.main_thread_invoker = main_thread_invoker
         self.user_preferences = user_preferences
         self.card_stack = card_stack
@@ -180,8 +182,12 @@ class ActionCenter(QObject):
                 capture_screen=lambda: self.main_thread_invoker.run_and_wait(self.capture_screen),
                 on_cursor_moved=takeover_watcher.note_cursor_moved_by_spooky,
             )
-            result = run_computer_use_task(self.anthropic_client, task, driver.run_action, stop_event.is_set)
+            result = run_computer_use_task(self.create_task_client(), task, driver.run_action, stop_event.is_set)
             self.say_line(result.spoken_summary)
+        except SpookyAccountError as error:
+            # Out of questions, for example: the worker's own words say what to do.
+            logger.info("Computer use refused: %s", error)
+            self.say_line(str(error))
         except Exception:
             logger.exception("Computer use failed")
             self.say_line("something went wrong, so i've stopped.")
@@ -215,7 +221,7 @@ class ActionCenter(QObject):
         threading.Thread(
             target=run_background_agent,
             args=(
-                self.anthropic_client,
+                self.create_task_client(),
                 job,
                 self.results_folder,
                 lambda finished_job: self.main_thread_invoker.run_later(lambda: self._finish_agent(finished_job, card)),

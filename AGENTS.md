@@ -52,12 +52,27 @@ The installed app (`SpookySetup.exe`, see `docs/RELEASING.md`) is always in prox
 
 | Worker route | Upstream | Purpose |
 |-------|----------|---------|
-| `POST /v1/messages` (and `/chat`) | `api.anthropic.com/v1/messages` | Claude vision + streaming (the SDK calls `/v1/messages`) |
+| `POST /auth/start` | Resend (email) | `{email}`: emails a 6-digit sign-in code (10 min, 5 tries) |
+| `POST /auth/verify` | | `{email, code}` → `{session_token, account}`; creates the account on first sign-in |
+| `GET /account` | | Plan, questions used and left this month, whether upgrading is set up |
+| `POST /v1/messages` (and `/chat`) | `api.anthropic.com/v1/messages` | Claude vision + streaming (the SDK calls `/v1/messages`). A question uses one credit |
 | `POST /tts` | `api.elevenlabs.io/v1/text-to-speech/{voiceId}` | ElevenLabs audio; query string forwarded |
 | `POST /tts-with-timestamps` | `api.elevenlabs.io/v1/text-to-speech/{voiceId}/with-timestamps` | Audio plus per-character timings (what the app uses) |
 | `POST /transcribe-token` | `streaming.assemblyai.com/v3/token` | Short-lived (480 s) AssemblyAI token |
+| `POST /billing/checkout` | Stripe Checkout | `{url}` of a subscription Checkout for Pro |
+| `POST /billing/portal` | Stripe Customer Portal | `{url}` where a Pro user cancels or changes their card |
+| `POST /stripe/webhook` | from Stripe | Signed subscription events; sets the user's plan from the subscription's current status |
+| `GET /checkout/success`, `/checkout/cancelled`, `/billing/return` | | Short pages Stripe sends the browser back to |
 
-Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, optional `SPOOKY_APP_SECRET`. Worker var: `ELEVENLABS_VOICE_ID`.
+Every app route except signing in needs `Authorization: Bearer <session token>`; the webhook and the pages don't take the app secret.
+
+**Accounts and credits** (`worker/src/accounts.ts`, D1 database `spooky-accounts`, schema in `worker/migrations/`). Free plan: 30 questions a calendar month (UTC); Pro: unlimited, $20 a month, with a fair-use limit of 40 questions per 5 minutes and 600 a day. The app labels each Claude request with `x-spooky-request-kind`: `question` (the voice pipeline, one credit), `pointing-check` or `onboarding-demo` (no credit, but they must be one message with at most one image, and on the free plan only 3 per question asked plus 3). A question Claude fails to answer is given back. Out of questions is a 402 with error type `spooky_out_of_questions`; the app then says so in Spooky's voice (speech needs a session, not credits). Session tokens are HMAC-signed (`SESSION_SIGNING_SECRET`), last 180 days, and are stored by the app in `account.json`, DPAPI-encrypted and tied to the worker URL they came from (`spooky/core/spooky_account.py`).
+
+**Stripe** (`worker/src/stripe-billing.ts`): REST calls with `fetch`, API version pinned. Each user gets a Stripe Customer before their first Checkout, so every subscription event maps back to a user through its customer. The webhook verifies the signature, then re-fetches the subscription and sets `pro` when it is active, trialing or past_due on the Pro price; an event about an older subscription can't undo a newer one.
+
+Worker secrets: `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, `SESSION_SIGNING_SECRET`, `RESEND_API_KEY`, `STRIPE_SECRET_KEY` (a restricted `rk_` key), `STRIPE_WEBHOOK_SECRET`, optional `SPOOKY_APP_SECRET`. Worker vars: `ELEVENLABS_VOICE_ID`, `STRIPE_PRO_PRICE_ID`, `SIGN_IN_EMAIL_FROM`; for local runs only, `SIGN_IN_CODE_DELIVERY=log` prints codes to the wrangler console. Binding: `DB` (D1).
+
+**What a request costs (`x-spooky-request-kind`, checked in `worker/src/claude-requests.ts`)**: a question or the start of a task uses one of the user's questions; walkthrough steps, dictation clean-ups, zoomed pointing checks, the demo and a task's later steps don't, but count towards a helper allowance on the free plan (5 per question used, plus 3). Each kind may only use its own tools and shape, so the worker can't be used as a general Claude proxy. Tasks also have limits on Pro: 150 a month and 300 steps a day. The chosen voice goes as `x-spooky-voice-id`, and only the panel's voices are accepted
 
 ### Key architecture decisions
 
@@ -95,6 +110,8 @@ spooky-windows/
 │   │   ├── response_timing.py      When each stage of an answer happened, for the first-word log line
 │   │   ├── walkthrough_controller.py  Step-by-step walkthroughs: target ring, click check, settle, next step
 │   │   ├── analytics.py            Analytics events (PostHog optional)
+│   │   ├── spooky_account.py       Proxy mode: sign-in by emailed code, session token, plan + questions left
+│   │   ├── windows_data_protection.py  DPAPI encryption for the saved session token
 │   │   └── windows_permissions.py  Microphone privacy check + Settings deep links
 │   ├── ai/                         Talking to Claude
 │   │   ├── claude_vision_client.py Streaming vision requests via the Anthropic SDK
@@ -143,7 +160,7 @@ spooky-windows/
 │   │   ├── question_composer.py    Text box near the cursor for typing a question (ctrl tapped twice)
 │   │   ├── window_layering.py      Above-the-taskbar keeper + exclude-from-capture
 │   │   ├── hand_drawn_strokes.py   Wobbly strokes, loops, boxes, arrowheads (pure geometry)
-│   │   ├── companion_panel_window.py  Tray panel (status, permissions, settings, onboarding)
+│   │   ├── companion_panel_window.py  Tray panel (status, account, permissions, settings, onboarding)
 │   │   ├── onboarding_media.py     Onboarding music
 │   │   ├── action_card.py          Cards near the tray: permission, background jobs
 │   │   ├── tour_card.py            The first-run tour's card: step, Next, Skip
@@ -154,6 +171,16 @@ spooky-windows/
 │       ├── quick_actions.py        Open a link, app or Settings page; media and volume
 │       └── computer_driver.py      Carries out Claude's computer-use actions on the real screen
 ├── worker/                         Cloudflare Worker proxy (TypeScript)
+│   ├── src/index.ts                Routes, app secret, sessions
+│   ├── src/accounts.ts             Sign-in codes, users, monthly question credits
+│   ├── src/claude-requests.ts      What /v1/messages accepts (models, sizes, request kinds)
+│   ├── src/stripe-billing.ts       Checkout, Customer Portal, signed webhook
+│   ├── src/rate-limits.ts          Fixed-window limits in D1
+│   ├── src/session-tokens.ts       HMAC-signed session tokens
+│   ├── src/sign-in-email.ts        Resend, or the console for local runs
+│   ├── src/upstream-proxies.ts     Forwarding to Claude, ElevenLabs, AssemblyAI
+│   ├── migrations/                 D1 schema
+│   └── test/                       node:test suite on Node's built-in SQLite (npm test)
 ├── website/                        hellospooky landing page with the Download for Windows button (static, see its README)
 ├── scripts/                        The installer build
 │   ├── build_installer.ps1         One script: build venv, PyInstaller, key check, licences, Inno Setup
@@ -179,18 +206,36 @@ copy .env.example .env      # then fill in your keys
 .venv\Scripts\python -m pytest
 ```
 
-Logs, preferences and memory live in `%LOCALAPPDATA%\SpookyWindows\` (`spooky.log`, `preferences.json`, `memory.md`, `recent_conversation.json`). The tray menu has "Open log folder".
+Logs, preferences, memory and the signed-in session live in `%LOCALAPPDATA%\SpookyWindows\` (`spooky.log`, `preferences.json`, `memory.md`, `recent_conversation.json`, `account.json`). The tray menu has "Open log folder".
 
-Cloudflare Worker:
+Cloudflare Worker, locally (Node 22.13 or newer for the tests). Copy `worker/.dev.vars.example` to `worker/.dev.vars` and fill it in, then point the app at it with `SPOOKY_WORKER_URL=http://127.0.0.1:8787`. Sign-in codes appear in the wrangler console:
 
 ```bash
 cd worker
 npm install
+npm test
+npx wrangler d1 migrations apply spooky-accounts --local
+npx wrangler dev
+stripe listen --forward-to http://127.0.0.1:8787/stripe/webhook
+```
+
+Deployed (a paid Workers plan is recommended: requests carry screenshots, more than the free plan's CPU allowance likes):
+
+```bash
+cd worker
+npx wrangler d1 create spooky-accounts        # paste the database_id into wrangler.toml
+npx wrangler d1 migrations apply spooky-accounts --remote
 npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler secret put ASSEMBLYAI_API_KEY
 npx wrangler secret put ELEVENLABS_API_KEY
+npx wrangler secret put SESSION_SIGNING_SECRET
+npx wrangler secret put RESEND_API_KEY
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
 npx wrangler deploy
 ```
+
+Then set `STRIPE_PRO_PRICE_ID` and `SIGN_IN_EMAIL_FROM` in `wrangler.toml`, add a Stripe webhook endpoint at `<worker>/stripe/webhook` for `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created/updated/deleted/paused/resumed`, `invoice.paid` and `invoice.payment_failed`, and save the Customer Portal settings once in the Stripe Dashboard.
 
 Installer (`dist\SpookySetup.exe`; needs Inno Setup 6 and a `release.env` with the worker URL, see `docs/RELEASING.md`):
 

@@ -25,6 +25,12 @@ import numpy
 import sounddevice
 
 from spooky.core.app_configuration import AppConfiguration
+from spooky.core.spooky_account import (
+    SpookyAccount,
+    account_error_from_worker_response,
+    build_worker_request_headers,
+    read_response_body,
+)
 from spooky.voice.playback_reference import PlaybackReference
 
 logger = logging.getLogger(__name__)
@@ -78,7 +84,14 @@ class SpeechTiming:
 
 
 class ElevenLabsTTSClient:
-    def __init__(self, app_configuration: AppConfiguration, playback_reference: PlaybackReference | None = None) -> None:
+    def __init__(
+        self,
+        app_configuration: AppConfiguration,
+        playback_reference: PlaybackReference | None = None,
+        spooky_account: SpookyAccount | None = None,
+    ) -> None:
+        self.app_configuration = app_configuration
+        self.spooky_account = spooky_account
         self.is_using_worker_proxy = app_configuration.is_using_worker_proxy
         self.default_voice_id = app_configuration.elevenlabs_voice_id
         # Chosen in the panel; empty means the default voice.
@@ -88,13 +101,12 @@ class ElevenLabsTTSClient:
             self.worker_tts_url = f"{app_configuration.worker_base_url}/tts-with-timestamps"
             # Any request to the worker opens the connection; it has no cheap route of its own.
             self.warm_up_url = f"{app_configuration.worker_base_url}/"
-            self.request_headers = {}
-            if app_configuration.worker_app_secret:
-                self.request_headers["x-spooky-app-secret"] = app_configuration.worker_app_secret
+            # Built per request (request_headers below): the session token arrives when the user signs in.
+            self.direct_request_headers = {}
         else:
             self.worker_tts_url = None
             self.warm_up_url = "https://api.elevenlabs.io/v1/models"
-            self.request_headers = {"xi-api-key": app_configuration.elevenlabs_api_key}
+            self.direct_request_headers = {"xi-api-key": app_configuration.elevenlabs_api_key}
 
         self.http_client = httpx.Client(
             timeout=httpx.Timeout(30.0, read=60.0), limits=httpx.Limits(keepalive_expiry=CONNECTION_KEEPALIVE_SECONDS)
@@ -115,6 +127,12 @@ class ElevenLabsTTSClient:
     def voice_identity(self) -> str:
         """Tells apart clips made with different voices, whichever way the request is sent."""
         return f"{self.tts_url}|{self.selected_voice_id}"
+
+    @property
+    def request_headers(self) -> dict:
+        if self.app_configuration.is_using_worker_proxy:
+            return build_worker_request_headers(self.app_configuration, self.spooky_account)
+        return self.direct_request_headers
 
     def warm_up_connection_in_background(self) -> None:
         """
@@ -167,6 +185,12 @@ class ElevenLabsTTSClient:
             },
         )
         if response.status_code >= 300:
+            if self.app_configuration.is_using_worker_proxy:
+                account_error = account_error_from_worker_response(response.status_code, read_response_body(response))
+                if account_error is not None:
+                    if self.spooky_account is not None:
+                        self.spooky_account.handle_worker_error(account_error)
+                    raise account_error
             raise ElevenLabsTTSError(f"TTS API error ({response.status_code}): {response.text[:500]}")
 
         response_body = response.json()

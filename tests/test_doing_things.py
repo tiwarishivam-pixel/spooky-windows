@@ -313,7 +313,7 @@ def make_center(monkeypatch, tmp_path):
     monkeypatch.setattr("spooky.core.action_center.threading.Thread", lambda target, args=(), **kwargs: SimpleNamespace(start=lambda: (target(*args), started.set())))
     said = []
     center = ActionCenter(
-        anthropic_client=None, main_thread_invoker=None, user_preferences=FakePreferences(),
+        create_task_client=lambda: None, main_thread_invoker=None, user_preferences=FakePreferences(),
         card_stack=ActionCardStack(None, lambda: 0), capture_screen=lambda: None, say_line=said.append, results_folder=Path(tmp_path),
     )
     return center, ran, said

@@ -32,6 +32,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import httpx
 from PySide6.QtCore import QObject, QPointF, QTimer, Signal
@@ -47,6 +48,9 @@ from spooky.actions.text_insertion import (
 )
 from spooky.ai.app_teaching_notes import describe_app_notes_for_claude, find_app_teaching_notes
 from spooky.ai.claude_vision_client import (
+    REQUEST_KIND_ONBOARDING_DEMO,
+    REQUEST_KIND_QUESTION,
+    REQUEST_KIND_WALKTHROUGH_STEP,
     ClaudeResponseCancelled,
     ClaudeVisionClient,
     ConversationExchange,
@@ -75,6 +79,13 @@ from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, 
 from spooky.core.main_thread_invoker import MainThreadInvoker
 from spooky.core.onboarding_tour import OnboardingTour
 from spooky.core.response_timing import ResponseTiming
+from spooky.core.spooky_account import (
+    OutOfQuestionsError,
+    SignInRequiredError,
+    SpookyAccount,
+    SpookyAccountError,
+    WorkerRateLimitedError,
+)
 from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
@@ -114,6 +125,13 @@ ERROR_FALLBACK_UTTERANCE = "sorry, i couldn't reach my brain. check the spooky l
 # Said when the user moves to another page while Spooky explains the old one.
 SCREEN_CHANGED_UTTERANCE = "looks like the screen changed, so i stopped. ask me again about what's there now."
 SCREEN_CHANGED_BUBBLE_TEXT = "screen changed, ask me again"
+# Proxy mode: said instead of the generic error when the worker turns a question down.
+OUT_OF_QUESTIONS_UTTERANCE = (
+    "you've used all your free questions for this month. click my icon in the tray to upgrade to pro."
+)
+OUT_OF_QUESTIONS_BUBBLE_TEXT = "out of free questions"
+SIGN_IN_NEEDED_UTTERANCE = "you'll need to sign in first. i opened the spooky panel for you."
+RATE_LIMITED_UTTERANCE = "you're asking faster than i can keep up. give me a minute and try again."
 # If the answer hasn't started this long after the question, Spooky says "okay, one sec" first.
 ACKNOWLEDGEMENT_DELAY_SECONDS = 0.9
 # Spooky's voice keeps echoing round the room briefly after playback stops.
@@ -163,6 +181,10 @@ class CompanionManager(QObject):
     # Asks the panel to close (pressing the hotkey, starting onboarding).
     panel_dismiss_requested = Signal()
     hands_free_mode_changed = Signal(bool)
+    # Proxy mode: signed in or out, plan or questions left changed (main thread).
+    account_changed = Signal()
+    # Asks the tray to open the panel, where the user signs in.
+    sign_in_requested = Signal()
 
     def __init__(self, app_configuration: AppConfiguration, user_preferences: UserPreferences) -> None:
         super().__init__()
@@ -200,6 +222,12 @@ class CompanionManager(QObject):
         self.drawing_board.became_empty.connect(self._stop_watching_if_answer_finished)
         # True once the current answer turned out to draw or point (main thread only).
         self.is_current_answer_about_screen = False
+
+        # Proxy mode: who is signed in, and their questions left. Every worker request carries its token.
+        self.spooky_account = SpookyAccount(app_configuration)
+        self.spooky_account.add_change_listener(
+            lambda: self.main_thread_invoker.run_later(self._handle_account_changed)
+        )
         # Step-by-step walkthroughs: guided one click at a time, with the task ledger.
         self.walkthrough_controller = WalkthroughController(
             main_thread_invoker=self.main_thread_invoker,
@@ -216,7 +244,9 @@ class CompanionManager(QObject):
 
         # The client's own model is the one for zoomed pointing checks; each question gets its route.
         self.claude_vision_client = ClaudeVisionClient(
-            app_configuration, model=model_for_pointing_checks(user_preferences.selected_claude_model)
+            app_configuration,
+            model=model_for_pointing_checks(user_preferences.selected_claude_model),
+            spooky_account=self.spooky_account,
         )
         # When the user let go of the keys or stopped talking, for the first-word timing (main thread only).
         self.question_finished_time: float | None = None
@@ -226,11 +256,14 @@ class CompanionManager(QObject):
         self.last_exchange_time: float | None = None
         # Everything Spooky plays, so the echo canceller can take it back out of the microphone.
         self.playback_reference = PlaybackReference()
-        self.elevenlabs_tts_client = ElevenLabsTTSClient(app_configuration, self.playback_reference)
+        self.elevenlabs_tts_client = ElevenLabsTTSClient(
+            app_configuration, self.playback_reference, spooky_account=self.spooky_account
+        )
         self.elevenlabs_tts_client.selected_voice_id = user_preferences.selected_voice_id
         self.elevenlabs_tts_client.voice_speed = user_preferences.voice_speed
         self.spoken_acknowledgements = SpokenAcknowledgements(self.elevenlabs_tts_client)
-        self.transcription_provider = create_transcription_provider(app_configuration)
+        self.has_started_preparing_acknowledgements = False
+        self.transcription_provider = create_transcription_provider(app_configuration, self.spooky_account)
         logger.info("Speech to text: %s", self.transcription_provider.display_name)
 
         self.echo_canceller = EchoCanceller(self.playback_reference, enabled=app_configuration.echo_cancellation)
@@ -270,7 +303,7 @@ class CompanionManager(QObject):
         self.captions_window = CaptionsWindow(is_speech_playing=lambda: self.elevenlabs_tts_client.is_playing)
         self.top_layer_keeper.keep_on_top(self.captions_window)
         self.action_center = ActionCenter(
-            anthropic_client=self.claude_vision_client.anthropic_client,
+            create_task_client=self.claude_vision_client.new_task_client,
             main_thread_invoker=self.main_thread_invoker,
             user_preferences=user_preferences,
             card_stack=ActionCardStack(
@@ -345,8 +378,10 @@ class CompanionManager(QObject):
         self.dictation_shortcut_monitor.start()
         self.claude_vision_client.warm_up_connection_in_background()
         self.transcription_provider.prepare_next_session_in_background()
-        if self.app_configuration.speak_acknowledgements:
-            self.spoken_acknowledgements.prepare_in_background()
+        # Through the worker, the clips need a signed-in user; otherwise they're made after signing in.
+        self._prepare_acknowledgements_once_signed_in()
+        if self.spooky_account.is_signed_in:
+            self.refresh_account_in_background()
         # Fetch the offline "hey spooky" model now (once, 41 MB), so hands-free is ready when wanted.
         threading.Thread(target=self._download_wake_word_model_if_missing, name="wake-word-download", daemon=True).start()
         # Returning users get the cursor straight away; first-time users meet it via Start.
@@ -457,6 +492,58 @@ class CompanionManager(QObject):
 
         threading.Thread(target=post_email, name="email-signup", daemon=True).start()
 
+    # MARK: - Account (proxy mode)
+
+    @property
+    def needs_sign_in(self) -> bool:
+        return self.spooky_account.is_required and not self.spooky_account.is_signed_in
+
+    def run_account_request_in_background(
+        self, account_request: Callable[[], object], on_success: Callable[[object], None], on_failure: Callable[[Exception], None]
+    ) -> None:
+        """Runs a blocking account call off the main thread; the callbacks run back on the main thread."""
+
+        def run_request() -> None:
+            try:
+                request_result = account_request()
+            except Exception as error:
+                if not isinstance(error, SpookyAccountError):
+                    logger.exception("Account request failed")
+                self.main_thread_invoker.run_later(lambda failure=error: on_failure(failure))
+                return
+            self.main_thread_invoker.run_later(lambda: on_success(request_result))
+
+        threading.Thread(target=run_request, name="spooky-account", daemon=True).start()
+
+    def refresh_account_in_background(self) -> None:
+        self.run_account_request_in_background(
+            self.spooky_account.refresh_status,
+            on_success=lambda account_status: None,
+            on_failure=lambda error: logger.info("Could not refresh the account: %s", error),
+        )
+
+    def sign_out(self) -> None:
+        self.set_hands_free_enabled(False)
+        self.spooky_account.sign_out()
+
+    def _prepare_acknowledgements_once_signed_in(self) -> None:
+        if self.has_started_preparing_acknowledgements or self.needs_sign_in:
+            return
+        if self.app_configuration.speak_acknowledgements:
+            self.has_started_preparing_acknowledgements = True
+            self.spoken_acknowledgements.prepare_in_background()
+
+    def _handle_account_changed(self) -> None:
+        if self.spooky_account.is_signed_in and not self.has_started_preparing_acknowledgements:
+            # Signed in for the first time this run: the clips and the first token couldn't be fetched before.
+            self._prepare_acknowledgements_once_signed_in()
+            self.transcription_provider.prepare_next_session_in_background()
+        self.account_changed.emit()
+
+    def _ask_to_sign_in(self) -> None:
+        logger.info("Not signed in: opening the panel to sign in")
+        self.sign_in_requested.emit()
+
     # MARK: - Onboarding
 
     def trigger_onboarding(self) -> None:
@@ -531,6 +618,8 @@ class CompanionManager(QObject):
                     user_prompt=ONBOARDING_DEMO_USER_PROMPT,
                     on_text_chunk=lambda accumulated_text: None,
                     cancellation_event=threading.Event(),
+                    # The demo isn't the user's question, so it uses none of their credits.
+                    request_kind=REQUEST_KIND_ONBOARDING_DEMO,
                 )
                 parse_result = parse_pointing_tag(full_response_text)
                 if parse_result.coordinate_in_screenshot_pixels is None:
@@ -581,6 +670,11 @@ class CompanionManager(QObject):
             self.set_hands_free_enabled(True)
 
     def set_hands_free_enabled(self, enabled: bool) -> None:
+        if enabled and self.needs_sign_in:
+            self._ask_to_sign_in()
+            # Puts the tray menu and panel checkboxes back to off.
+            self.hands_free_mode_changed.emit(False)
+            return
         if enabled == self.is_hands_free_enabled:
             return
         self.is_hands_free_enabled = enabled
@@ -765,6 +859,10 @@ class CompanionManager(QObject):
 
     def _start_push_to_talk(self) -> None:
         if self.is_push_to_talk_held:
+            return
+        if self.needs_sign_in:
+            # Nothing can reach the worker yet, so don't record a question that can't be answered.
+            self._ask_to_sign_in()
             return
         if self.active_transcription_session is not None:
             if not self.is_active_session_hands_free:
@@ -992,6 +1090,9 @@ class CompanionManager(QObject):
     # MARK: - Typed questions
 
     def show_question_composer(self) -> None:
+        if self.needs_sign_in:
+            self._ask_to_sign_in()
+            return
         self.question_composer.show_near_cursor()
 
     def _handle_typed_question(self, question_text: str) -> None:
@@ -1288,6 +1389,8 @@ class CompanionManager(QObject):
                 context_notes=self._context_notes_for_question(),
                 # A walkthrough step is about the screen in front of them, and has to stay quick.
                 allow_web_search=not is_walkthrough_step,
+                # Only the question that started a walkthrough uses a credit, not every step.
+                request_kind=REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else REQUEST_KIND_QUESTION,
             )
             if cancellation_event.is_set():
                 return
@@ -1359,6 +1462,12 @@ class CompanionManager(QObject):
                 logger.error("ElevenLabs TTS error: %s", error)
         except ClaudeResponseCancelled:
             return
+        except SpookyAccountError as error:
+            logger.info("The worker turned the question down: %s", error)
+            if streaming_speech is not None:
+                streaming_speech.stop()
+            if not cancellation_event.is_set():
+                self._explain_account_refusal(error)
         except Exception as error:
             logger.exception("Companion response failed")
             self.analytics.track_response_error(str(error))
@@ -1371,6 +1480,27 @@ class CompanionManager(QObject):
                 streaming_speech.stop()
             if not cancellation_event.is_set():
                 self.main_thread_invoker.run_later(lambda: self._finish_response(cancellation_event))
+
+    def _explain_account_refusal(self, account_error: SpookyAccountError) -> None:
+        """Response thread: say why there is no answer (out of questions, signed out), in Spooky's voice if possible."""
+        if isinstance(account_error, OutOfQuestionsError):
+            utterance = OUT_OF_QUESTIONS_UTTERANCE
+            self.main_thread_invoker.run_later(
+                lambda: self.buddy_overlay_window.show_short_message(OUT_OF_QUESTIONS_BUBBLE_TEXT)
+            )
+        elif isinstance(account_error, SignInRequiredError):
+            utterance = SIGN_IN_NEEDED_UTTERANCE
+            self.main_thread_invoker.run_later(self._ask_to_sign_in)
+        elif isinstance(account_error, WorkerRateLimitedError):
+            utterance = RATE_LIMITED_UTTERANCE
+        else:
+            utterance = str(account_error) or ERROR_FALLBACK_UTTERANCE
+        try:
+            # Speech needs no credit, so even "you're out of questions" is said in Spooky's own voice.
+            self.elevenlabs_tts_client.speak_text(utterance)
+        except Exception as error:
+            logger.info("Spooky's voice is unavailable (%s); using the Windows voice", error)
+            speak_with_windows_system_voice(utterance)
 
     def _acknowledge_if_still_waiting(self, streaming_speech: StreamingSpeech, cancellation_event: threading.Event) -> None:
         """Timer thread: the answer hasn't started yet, so say "okay, one sec" (HeyClicky does the same)."""

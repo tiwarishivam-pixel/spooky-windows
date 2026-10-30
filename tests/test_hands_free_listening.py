@@ -303,6 +303,7 @@ def make_fake_manager(user_preferences: UserPreferences, is_hands_free_enabled: 
     fake_manager.user_preferences = user_preferences
     fake_manager.is_hands_free_enabled = is_hands_free_enabled
     fake_manager.has_completed_onboarding = True
+    fake_manager.needs_sign_in = False
     return fake_manager
 
 
