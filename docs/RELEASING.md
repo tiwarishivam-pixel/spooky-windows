@@ -43,6 +43,10 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
    npx wrangler deploy
    ```
 
+   Run these in a real terminal. With its input or output redirected, wrangler refuses your sign-in
+   and asks for a `CLOUDFLARE_API_TOKEN` instead. A new Cloudflare account also has to pick its free
+   `workers.dev` subdomain once, on the dashboard page `wrangler deploy` links to.
+
 4. **Release settings**: copy `release.env.example` to `release.env` (git-ignored) and set
    `SPOOKY_WORKER_URL` to the worker's address. The other settings are optional; read the comments
    (by default the example turns the onboarding video off, since the original one says "Clicky").
@@ -77,6 +81,10 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
    ```
 
    Don't mark it as a pre-release or draft: `releases/latest` skips those.
+
+   If GitHub answers HTTP 500, `gh` discards the draft and the upload with it; it cleared up within
+   minutes the first time. Retry, or do it in steps so an error can't lose the upload:
+   `gh release create --draft`, then `gh release upload`, then `gh release edit --draft=false --latest`.
 6. Open the website's download link and check that it downloads the new version.
 
 People who already have Spooky update by downloading and running the new `SpookySetup.exe`.
