@@ -7,6 +7,7 @@ swaps in the real API key before forwarding to api.anthropic.com.
 """
 
 import base64
+import datetime
 import logging
 import threading
 import time
@@ -40,6 +41,9 @@ class LabeledImage:
 class ConversationExchange:
     user_transcript: str
     assistant_response: str
+    # What the screen looked like when this was asked. Only the latest exchange keeps them,
+    # so "the page I just left" works without every old screenshot riding along each time.
+    screenshot_images: tuple[LabeledImage, ...] = ()
 
 
 class ClaudeResponseCancelled(Exception):
@@ -55,6 +59,60 @@ def detect_image_media_type(image_bytes: bytes) -> str:
     if image_bytes[:4] == b"\x89PNG":
         return "image/png"
     return "image/jpeg"
+
+
+def describe_local_date_and_time(moment: datetime.datetime) -> str:
+    """'Friday, 30 October 2026, 2:05 PM (India Standard Time, UTC+05:30)', for questions about today or deadlines."""
+    utc_offset = moment.strftime("%z")
+    utc_offset_text = f"UTC{utc_offset[:3]}:{utc_offset[3:]}" if utc_offset else "UTC offset unknown"
+    hour_on_twelve_hour_clock = moment.hour % 12 or 12
+    return (
+        f"{moment.strftime('%A')}, {moment.day} {moment.strftime('%B %Y')}, "
+        f"{hour_on_twelve_hour_clock}:{moment.strftime('%M %p')} ({moment.tzname() or 'local time'}, {utc_offset_text})"
+    )
+
+
+def _image_block(image_bytes: bytes) -> dict:
+    return {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": detect_image_media_type(image_bytes),
+            "data": base64.standard_b64encode(image_bytes).decode("ascii"),
+        },
+    }
+
+
+def build_request_messages(
+    labeled_images: list[LabeledImage],
+    conversation_history: list[ConversationExchange],
+    user_prompt: str,
+    local_date_and_time: str,
+) -> list[dict]:
+    """The conversation so far, then the current screenshots, the date and time, and the question."""
+    messages: list[dict] = []
+    for exchange in conversation_history:
+        if exchange.screenshot_images:
+            earlier_screen_blocks: list[dict] = []
+            for earlier_image in exchange.screenshot_images:
+                earlier_screen_blocks.append(_image_block(earlier_image.image_bytes))
+                earlier_screen_blocks.append(
+                    {"type": "text", "text": f"earlier screen, when the user asked this: {earlier_image.label}"}
+                )
+            earlier_screen_blocks.append({"type": "text", "text": exchange.user_transcript})
+            messages.append({"role": "user", "content": earlier_screen_blocks})
+        else:
+            messages.append({"role": "user", "content": exchange.user_transcript})
+        messages.append({"role": "assistant", "content": exchange.assistant_response})
+
+    current_message_content_blocks: list[dict] = []
+    for labeled_image in labeled_images:
+        current_message_content_blocks.append(_image_block(labeled_image.image_bytes))
+        current_message_content_blocks.append({"type": "text", "text": labeled_image.label})
+    current_message_content_blocks.append({"type": "text", "text": f"user's local date and time: {local_date_and_time}"})
+    current_message_content_blocks.append({"type": "text", "text": user_prompt})
+    messages.append({"role": "user", "content": current_message_content_blocks})
+    return messages
 
 
 class ClaudeVisionClient:
@@ -115,34 +173,22 @@ class ClaudeVisionClient:
         model = model or self.model
         effort = effort or self.claude_effort
 
-        messages: list[dict] = []
-        for exchange in conversation_history:
-            messages.append({"role": "user", "content": exchange.user_transcript})
-            messages.append({"role": "assistant", "content": exchange.assistant_response})
+        messages = build_request_messages(
+            labeled_images,
+            conversation_history,
+            user_prompt,
+            describe_local_date_and_time(datetime.datetime.now().astimezone()),
+        )
 
-        current_message_content_blocks: list[dict] = []
-        for labeled_image in labeled_images:
-            current_message_content_blocks.append(
-                {
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": detect_image_media_type(labeled_image.image_bytes),
-                        "data": base64.standard_b64encode(labeled_image.image_bytes).decode("ascii"),
-                    },
-                }
-            )
-            current_message_content_blocks.append({"type": "text", "text": labeled_image.label})
-        current_message_content_blocks.append({"type": "text", "text": user_prompt})
-        messages.append({"role": "user", "content": current_message_content_blocks})
-
-        payload_megabytes = sum(len(image.image_bytes) for image in labeled_images) / 1_048_576
+        earlier_screen_images = [image for exchange in conversation_history for image in exchange.screenshot_images]
+        payload_megabytes = sum(len(image.image_bytes) for image in labeled_images + earlier_screen_images) / 1_048_576
         logger.info(
-            "Claude streaming request: model=%s, effort=%s, %.1fMB, %d image(s)",
+            "Claude streaming request: model=%s, effort=%s, %.1fMB, %d image(s) + %d earlier screen(s)",
             model,
             effort,
             payload_megabytes,
             len(labeled_images),
+            len(earlier_screen_images),
         )
 
         stream_arguments: dict = {

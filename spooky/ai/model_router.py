@@ -1,11 +1,17 @@
 """
-Picks the Claude model for each question, the way HeyClicky's router does:
-questions about the screen, how-to questions and asks for detail go to the
-deeper model; quick general questions go to the fast one.
+Picks the Claude model for each question, as HeyClicky's router does: quick
+questions go to the fast model, anything about the screen or that asks to go
+deeper goes to the smarter one. The user never has to choose.
+
+The rule leans towards the smarter model: a quick question sent there is only
+a little slower, but a screen question sent to the fast model can point or
+draw in the wrong place. So the fast model only gets short questions with no
+sign of the screen in them ("what's the capital of peru", "how many grams in
+an ounce").
 
 Measured on Spooky's real prompt and a screenshot (Oct 2026), Haiku 5.5 was
 not faster to its first word than Sonnet 5.5 (both about 1 to 2.5 s), so the
-reason to route is cost: a Haiku answer costs about a twentieth of a Sonnet
+gain from routing is cost: a Haiku answer costs about a twentieth of a Sonnet
 one. The rules are plain word checks, so routing adds no time and no request.
 """
 
@@ -19,24 +25,35 @@ DEEP_MODEL = "claude-sonnet-5-5"
 # Asking for more thought also raises the effort, not just the model.
 DEEP_DIVE_EFFORT = "medium"
 
-# A question this long is usually a real task, not a quick lookup.
-LONG_QUESTION_WORD_COUNT = 25
-# "and that one?" right after a deep answer is about the same screen.
-SHORT_FOLLOW_UP_WORD_COUNT = 8
+# Longer questions are usually explanations or multi-part asks.
+MOST_WORDS_FOR_A_QUICK_QUESTION = 12
+# "and the second one?" right after a deeper answer is about the same screen.
 FOLLOW_UP_WINDOW_SECONDS = 90.0
 
+# Words that point at something on screen, ask how to do something there, or ask for depth.
+WORDS_THAT_NEED_THE_DEEP_MODEL = {
+    # the screen
+    "this", "that", "these", "those", "here", "there", "screen", "page", "window", "tab", "app",
+    "button", "menu", "icon", "link", "image", "picture", "photo", "video", "chart", "graph", "table",
+    "code", "line", "error", "message", "email", "file", "folder", "document", "doc", "website", "site",
+    "settings", "setting", "option", "it", "its", "it's", "see", "seeing", "look", "showing", "shown",
+    "open", "opened", "left", "click", "clicked", "type", "select", "selected", "highlighted", "cursor",
+    # doing something
+    "where", "find", "show", "point", "guide", "walk", "help", "teach", "fix", "change", "set",
+    "install", "turn", "enable", "disable", "continue", "next",
+    # depth
+    "explain", "why", "draw", "compare", "difference", "detail", "detailed", "deeper", "deep",
+    "step", "steps", "understand", "solve", "debug", "review", "summarize", "summarise", "read",
+}
+
+# "how many grams in an ounce" is quick; "how do i ..." is a task on screen.
+HOW_TO_PATTERN = re.compile(r"\bhow (do|does|did|can|could|would|should|to|is|are)\b")
+# Asking for more thought: the deeper model at a higher effort.
 DEEP_DIVE_PATTERN = re.compile(
     r"\b(go deeper|in (more )?detail|in depth|detailed|thoroughly|think (hard|carefully|it through)|"
     r"step by step|break it down|deep dive)\b"
 )
-# Words that point at something on the screen or ask to be shown or taught.
-SCREEN_OR_TEACHING_PATTERN = re.compile(
-    r"\b(this|that|these|those|here|there|screen|page|window|tab|button|menu|click|icon|cursor|"
-    r"highlighted|selected|see|look|showing|shown|open|app|website|site|file|folder|document|doc|"
-    r"error|message|email|code|line|chart|graph|table|picture|image|photo|video|setting|settings|option|"
-    r"where|explain|why|how do i|how can i|how to|how does|walk me through|show me|teach me|help me|"
-    r"what's wrong|fix|draw|point)\b"
-)
+_WORD_PATTERN = re.compile(r"[a-z']+")
 
 
 @dataclass(frozen=True)
@@ -50,33 +67,31 @@ class ModelRoute:
         return self.model == DEEP_MODEL
 
 
-def model_for_pointing_checks(selected_model: str) -> str:
-    """The zoomed-in pointing check needs the sharper eye, so "auto" means the deep model there."""
-    return DEEP_MODEL if selected_model == AUTO_MODEL_CHOICE else selected_model
+def model_for_pointing_checks(selected_model_choice: str) -> str:
+    """The zoomed pointing check and walkthrough steps are about the screen, so with Auto they use the smarter model."""
+    return DEEP_MODEL if selected_model_choice == AUTO_MODEL_CHOICE else selected_model_choice
 
 
 def route_question(
-    transcript: str,
-    selected_model: str,
+    question: str,
+    selected_model_choice: str,
     default_effort: str,
-    seconds_since_last_deep_answer: float | None = None,
+    seconds_since_last_deep_question: float | None = None,
 ) -> ModelRoute:
-    if selected_model != AUTO_MODEL_CHOICE:
-        return ModelRoute(model=selected_model, effort=default_effort, reason="chosen in the panel")
+    """The model and effort to answer with. A specific model picked in the panel always wins over auto."""
+    if selected_model_choice != AUTO_MODEL_CHOICE:
+        return ModelRoute(model=selected_model_choice, effort=default_effort, reason="chosen in the panel")
 
-    normalized_transcript = " ".join(transcript.lower().replace("’", "'").split())
-    word_count = len(normalized_transcript.split())
-
-    if DEEP_DIVE_PATTERN.search(normalized_transcript):
+    lowercase_question = question.lower().replace("’", "'")
+    words = _WORD_PATTERN.findall(lowercase_question)
+    if DEEP_DIVE_PATTERN.search(lowercase_question):
         return ModelRoute(model=DEEP_MODEL, effort=DEEP_DIVE_EFFORT, reason="asked for detail")
-    if SCREEN_OR_TEACHING_PATTERN.search(normalized_transcript):
+    if HOW_TO_PATTERN.search(lowercase_question) or any(word in WORDS_THAT_NEED_THE_DEEP_MODEL for word in words):
         return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="about the screen or how to do something")
-    if word_count > LONG_QUESTION_WORD_COUNT:
+    if len(words) > MOST_WORDS_FOR_A_QUICK_QUESTION:
         return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="long question")
-    if (
-        seconds_since_last_deep_answer is not None
-        and seconds_since_last_deep_answer < FOLLOW_UP_WINDOW_SECONDS
-        and word_count <= SHORT_FOLLOW_UP_WORD_COUNT
-    ):
+    if seconds_since_last_deep_question is not None and seconds_since_last_deep_question < FOLLOW_UP_WINDOW_SECONDS:
         return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="follow-up to a deeper answer")
+    if not words:
+        return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="nothing to go on")
     return ModelRoute(model=FAST_MODEL, effort=default_effort, reason="quick general question")

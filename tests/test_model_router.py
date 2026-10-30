@@ -12,34 +12,38 @@ from spooky.core.response_timing import ResponseTiming
 
 
 @pytest.mark.parametrize(
-    "transcript",
+    "question",
     [
-        "what's the capital of australia",
+        "what's the capital of peru",
+        "how many grams in an ounce?",
+        "who wrote hamlet",
+        "what's 15 times 12",
         "tell me a joke",
-        "what time is it in tokyo",
-        "how many grams in a pound",
         "thanks",
     ],
 )
-def test_quick_general_questions_go_to_the_fast_model(transcript):
-    model_route = route_question(transcript, AUTO_MODEL_CHOICE, "low")
+def test_quick_general_questions_go_to_the_fast_model(question):
+    model_route = route_question(question, AUTO_MODEL_CHOICE, "low")
     assert model_route.model == FAST_MODEL
     assert model_route.effort == "low"
 
 
 @pytest.mark.parametrize(
-    "transcript",
+    "question",
     [
-        "what does this button do",
-        "where do I make a new note",
+        "what is this?",
+        "where's the save button",
+        "how do i turn on dark mode",
         "How do I change the font in Word?",
-        "why is my code showing an error",
+        "explain the chart",
+        "why does this code fail",
+        "and what about that one",
+        "what did the page i just left say",
         "walk me through setting up dark mode",
-        "can you explain that chart",
     ],
 )
-def test_questions_about_the_screen_or_how_to_go_to_the_deep_model(transcript):
-    model_route = route_question(transcript, AUTO_MODEL_CHOICE, "low")
+def test_screen_and_how_to_questions_go_to_the_deep_model(question):
+    model_route = route_question(question, AUTO_MODEL_CHOICE, "low")
     assert model_route.model == DEEP_MODEL
     assert model_route.effort == "low"
 
@@ -50,9 +54,9 @@ def test_asking_for_detail_also_raises_the_effort():
     assert model_route.effort == DEEP_DIVE_EFFORT
 
 
-def test_a_long_question_goes_to_the_deep_model():
-    long_question = " ".join(["word"] * 30)
-    assert route_question(long_question, AUTO_MODEL_CHOICE, "low").model == DEEP_MODEL
+def test_long_questions_go_to_the_deep_model():
+    question = "tell me about the history of the roman empire and its fall and what came after"
+    assert route_question(question, AUTO_MODEL_CHOICE, "low").model == DEEP_MODEL
 
 
 def test_a_short_follow_up_stays_on_the_deep_model_for_a_while():
@@ -61,15 +65,15 @@ def test_a_short_follow_up_stays_on_the_deep_model_for_a_while():
     assert route_question("and the second one", AUTO_MODEL_CHOICE, "low", None).model == FAST_MODEL
 
 
-def test_a_model_chosen_in_the_panel_is_always_used():
-    model_route = route_question("what does this button do", "claude-haiku-5-5", "low")
-    assert model_route.model == "claude-haiku-5-5"
-    assert model_route.reason == "chosen in the panel"
+def test_a_model_picked_by_hand_always_wins():
+    assert route_question("explain this chart", FAST_MODEL, "low").model == FAST_MODEL
+    assert route_question("who wrote hamlet", DEEP_MODEL, "low").model == DEEP_MODEL
+    assert route_question("who wrote hamlet", DEEP_MODEL, "low").reason == "chosen in the panel"
 
 
-def test_pointing_checks_use_the_deep_model_on_auto():
+def test_pointing_checks_and_walkthrough_steps_use_the_deep_model_on_auto():
     assert model_for_pointing_checks(AUTO_MODEL_CHOICE) == DEEP_MODEL
-    assert model_for_pointing_checks("claude-haiku-5-5") == "claude-haiku-5-5"
+    assert model_for_pointing_checks(FAST_MODEL) == FAST_MODEL
 
 
 def test_first_word_line_splits_the_wait_into_stages():

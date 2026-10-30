@@ -25,6 +25,7 @@ hook, microphone, websocket and response pipeline arrive on other threads and
 are marshalled back here with MainThreadInvoker before touching any UI.
 """
 
+import dataclasses
 import logging
 import re
 import threading
@@ -1001,8 +1002,9 @@ class CompanionManager(QObject):
                 for piece_text in speech_segmenter.take_ready_segments(accumulated_text):
                     speak_piece(piece_text, is_final_piece=False)
 
+            labeled_images = [self._build_labeled_image(screen_capture) for screen_capture in screen_captures]
             full_response_text = self.claude_vision_client.analyze_images_streaming(
-                labeled_images=[self._build_labeled_image(screen_capture) for screen_capture in screen_captures],
+                labeled_images=labeled_images,
                 system_prompt=WALKTHROUGH_STEP_SYSTEM_PROMPT if is_walkthrough_step else COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
                 conversation_history=conversation_history_snapshot,
                 user_prompt=transcript,
@@ -1058,7 +1060,9 @@ class CompanionManager(QObject):
                     self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
 
             if not is_walkthrough_step:
-                self.main_thread_invoker.run_later(lambda: self._remember_exchange(transcript, spoken_text))
+                self.main_thread_invoker.run_later(
+                    lambda: self._remember_exchange(transcript, spoken_text, tuple(labeled_images))
+                )
             self.analytics.track_ai_response_received(spoken_text)
         except _PageChangedBeforeVisuals:
             logger.info("Screen changed while thinking; not giving the answer about the old screen")
@@ -1224,10 +1228,18 @@ class CompanionManager(QObject):
         self.unanswered_hands_free_transcript = None
         self._set_voice_state(CompanionVoiceState.RESPONDING)
 
-    def _remember_exchange(self, transcript: str, spoken_text: str) -> None:
+    def _remember_exchange(
+        self, transcript: str, spoken_text: str, screenshot_images: tuple[LabeledImage, ...] = ()
+    ) -> None:
+        # Only the newest exchange keeps its screenshots ("the page I just left"); older ones are text.
+        self.conversation_history = [
+            dataclasses.replace(exchange, screenshot_images=()) for exchange in self.conversation_history
+        ]
         # Store the reply without its [POINT] tag so it doesn't confuse later turns.
         self.conversation_history.append(
-            ConversationExchange(user_transcript=transcript, assistant_response=spoken_text)
+            ConversationExchange(
+                user_transcript=transcript, assistant_response=spoken_text, screenshot_images=screenshot_images
+            )
         )
         del self.conversation_history[:-MAXIMUM_CONVERSATION_HISTORY_EXCHANGES]
         logger.info("Conversation history: %d exchanges", len(self.conversation_history))
