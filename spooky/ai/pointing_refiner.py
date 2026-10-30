@@ -93,6 +93,9 @@ class RefinedPointingTarget:
     # How the final spot was found, for the log: "ui automation", "zoom",
     # "zoom + ui automation", or "rough guess".
     method: str
+    # The real control pointed at, when UI Automation found it: walkthroughs
+    # check the user's click against its exact edges.
+    control: ControlUnderPoint | None = None
 
 
 # MARK: - Decisions (plain functions, unit-tested)
@@ -353,7 +356,7 @@ def _point_at_control_center(
     center_physical_x, center_physical_y = control.center
     control_center = screen_capture.physical_to_logical(center_physical_x, center_physical_y)
     _log_refinement(f"{method} ({control.control_type} {control.name[:40]!r})", rough_position, control_center)
-    return RefinedPointingTarget(position=control_center, method=method)
+    return RefinedPointingTarget(position=control_center, method=method, control=control)
 
 
 def _log_refinement(method_description: str, rough_position: QPointF, final_position: QPointF) -> None:

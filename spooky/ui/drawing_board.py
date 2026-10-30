@@ -58,6 +58,11 @@ LINGER_AFTER_SPEECH_SECONDS = 0.6
 FADE_OUT_SECONDS = 0.4
 HIGHLIGHT_FADE_SECONDS = 0.35
 
+# A walkthrough's "click here" ring sits this far outside the control it marks.
+TARGET_MARKER_PADDING_IN_PIXELS = 5.0
+TARGET_MARKER_CORNER_RADIUS = 9.0
+TARGET_MARKER_TINT_ALPHA = 22
+
 
 def _ease_out(progress: float) -> float:
     return 1 - (1 - progress) ** 3
@@ -79,6 +84,10 @@ class DrawingBoard(QObject):
         self.canvas_windows_by_screen: dict[tuple[int, int, int, int], DrawingCanvasWindow] = {}
         self.quiet_since_time: float | None = None
         self.fade_out_start_time: float | None = None
+        # A walkthrough's "click here" ring (left, top, right, bottom, logical). Unlike
+        # the marks, it stays after Spooky stops talking, until the user clicks.
+        self.target_marker_box: tuple[float, float, float, float] | None = None
+        self.target_marker_screen_geometry: QRect | None = None
         self.frame_timer = QTimer(self)
         self.frame_timer.setInterval(FRAME_INTERVAL_MILLISECONDS)
         self.frame_timer.timeout.connect(self._advance_frame)
@@ -102,15 +111,49 @@ class DrawingBoard(QObject):
         )
 
     def clear_now(self) -> None:
+        """Wipes everything, a walkthrough's target ring included."""
+        self.target_marker_box = None
+        self.target_marker_screen_geometry = None
+        self._clear_drawings()
+
+    def show_target_marker(self, box: tuple[float, float, float, float], screen_geometry: QRect) -> None:
+        """Rings the control a walkthrough step asks the user to click, until clear_target_marker."""
+        self.target_marker_box = box
+        self.target_marker_screen_geometry = QRect(screen_geometry)
+        self._hide_unused_canvases()
+        self._canvas_for(screen_geometry).show_canvas()
+        self._repaint_visible_canvases()
+
+    def clear_target_marker(self) -> None:
+        if self.target_marker_box is None:
+            return
+        self.target_marker_box = None
+        self.target_marker_screen_geometry = None
+        self._hide_unused_canvases()
+        self._repaint_visible_canvases()
+
+    def _clear_drawings(self) -> None:
         had_drawings = bool(self.planned_drawings)
         self.planned_drawings = []
         self.quiet_since_time = None
         self.fade_out_start_time = None
         self.frame_timer.stop()
-        for canvas_window in self.canvas_windows_by_screen.values():
-            canvas_window.hide()
+        self._hide_unused_canvases()
+        self._repaint_visible_canvases()
         if had_drawings:
             self.became_empty.emit()
+
+    def _hide_unused_canvases(self) -> None:
+        screens_in_use = {self.target_marker_screen_geometry} if self.target_marker_screen_geometry is not None else set()
+        screens_in_use.update(drawing.screen_geometry for drawing in self.planned_drawings)
+        for canvas_window in self.canvas_windows_by_screen.values():
+            if canvas_window.screen_geometry not in screens_in_use:
+                canvas_window.hide()
+
+    def _repaint_visible_canvases(self) -> None:
+        for canvas_window in self.canvas_windows_by_screen.values():
+            if canvas_window.isVisible():
+                canvas_window.update()
 
     @property
     def has_drawings(self) -> bool:
@@ -120,9 +163,10 @@ class DrawingBoard(QObject):
         """Shifts the marks, so they stay on their content when the page scrolls or the window is dragged."""
         for planned_drawing in self.planned_drawings:
             move_planned_drawing(planned_drawing, moved_x, moved_y)
-        for canvas_window in self.canvas_windows_by_screen.values():
-            if canvas_window.isVisible():
-                canvas_window.update()
+        if self.target_marker_box is not None:
+            left, top, right, bottom = self.target_marker_box
+            self.target_marker_box = (left + moved_x, top + moved_y, right + moved_x, bottom + moved_y)
+        self._repaint_visible_canvases()
 
     def pen_position(self, current_time: float) -> QPointF | None:
         """
@@ -192,7 +236,7 @@ class DrawingBoard(QObject):
     def _advance_frame(self) -> None:
         current_time = time.monotonic()
         if not self.planned_drawings:
-            self.clear_now()
+            self._clear_drawings()
             return
 
         if self.fade_out_start_time is None:
@@ -206,7 +250,7 @@ class DrawingBoard(QObject):
             else:
                 self.quiet_since_time = None
         elif current_time >= self.fade_out_start_time + FADE_OUT_SECONDS:
-            self.clear_now()
+            self._clear_drawings()
             return
 
         for canvas_window in self.canvas_windows_by_screen.values():
@@ -306,9 +350,12 @@ class DrawingCanvasWindow(QWidget):
         current_time = time.monotonic()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setOpacity(self.drawing_board.board_opacity)
         # Marks are in global logical coordinates; this window starts at the screen's corner.
         painter.translate(-self.screen_geometry.x(), -self.screen_geometry.y())
+        if self.drawing_board.target_marker_screen_geometry == self.screen_geometry:
+            # Painted at full strength: it doesn't fade with the marks when Spooky stops talking.
+            self._paint_target_marker(painter, self.drawing_board.target_marker_box)
+        painter.setOpacity(self.drawing_board.board_opacity)
         visible_drawings = self.drawing_board.drawings_visible_on(self.screen_geometry, current_time)
         # Highlighter and region tints go under the ink; labels sit on top of everything.
         layer_order = {"highlight": 0, "region": 1, "strokes": 2, "label": 3}
@@ -324,6 +371,21 @@ class DrawingCanvasWindow(QWidget):
             elif planned_drawing.kind == "label":
                 self._paint_label(painter, planned_drawing, progress)
         painter.end()
+
+    def _paint_target_marker(self, painter: QPainter, box: tuple[float, float, float, float]) -> None:
+        left, top, right, bottom = box
+        padding = TARGET_MARKER_PADDING_IN_PIXELS
+        marker_area = QRectF(left - padding, top - padding, right - left + 2 * padding, bottom - top + 2 * padding)
+        tint_color = QColor(INK_COLOR)
+        tint_color.setAlpha(TARGET_MARKER_TINT_ALPHA)
+        painter.save()
+        painter.setBrush(tint_color)
+        painter.setPen(_rounded_pen(INK_EDGE_COLOR, INK_STROKE_WIDTH_IN_PIXELS + INK_EDGE_EXTRA_WIDTH_IN_PIXELS))
+        painter.drawRoundedRect(marker_area, TARGET_MARKER_CORNER_RADIUS, TARGET_MARKER_CORNER_RADIUS)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(_rounded_pen(INK_COLOR, INK_STROKE_WIDTH_IN_PIXELS))
+        painter.drawRoundedRect(marker_area, TARGET_MARKER_CORNER_RADIUS, TARGET_MARKER_CORNER_RADIUS)
+        painter.restore()
 
     def _paint_strokes(self, painter: QPainter, planned_drawing: PlannedDrawing, progress: float) -> None:
         visible_paths = _visible_paths(planned_drawing.strokes, progress)
