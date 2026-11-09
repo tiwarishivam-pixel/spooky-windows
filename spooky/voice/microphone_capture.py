@@ -88,14 +88,14 @@ def find_input_device_index(microphone_name: str) -> int | None:
 class MicrophoneCapture:
     def __init__(
         self,
-        on_audio_chunk: Callable[[bytes, float, float], None],
+        on_audio_chunk: Callable[[bytes, float, float, bytes], None],
         on_audio_power_level: Callable[[float], None],
         echo_canceller: EchoCanceller | None = None,
         on_audio_paused: Callable[[float], None] | None = None,
         use_raw_microphone: bool = False,
     ) -> None:
         # on_audio_chunk(echo-cancelled pcm16 bytes, time.monotonic() of the chunk's first
-        # sample, RMS level before echo cancelling on a -1..1 scale).
+        # sample, RMS level before echo cancelling on a -1..1 scale, the raw pcm16 bytes).
         self.on_audio_chunk = on_audio_chunk
         self.on_audio_power_level = on_audio_power_level
         self.echo_canceller = echo_canceller
@@ -207,11 +207,12 @@ class MicrophoneCapture:
         if previous_chunk_time is not None and current_time - previous_chunk_time > AUDIO_PAUSE_SECONDS:
             if self.on_audio_paused is not None:
                 self.on_audio_paused(current_time - previous_chunk_time)
-        audio_chunk_bytes = bytes(input_data)
-        level_before_echo_cancelling = _root_mean_square_level(audio_chunk_bytes)
+        raw_audio_chunk_bytes = bytes(input_data)
+        level_before_echo_cancelling = _root_mean_square_level(raw_audio_chunk_bytes)
+        audio_chunk_bytes = raw_audio_chunk_bytes
         if self.echo_canceller is not None:
-            audio_chunk_bytes = self.echo_canceller.clean_chunk(audio_chunk_bytes, capture_start_time)
-        self.on_audio_chunk(audio_chunk_bytes, capture_start_time, level_before_echo_cancelling)
+            audio_chunk_bytes = self.echo_canceller.clean_chunk(raw_audio_chunk_bytes, capture_start_time)
+        self.on_audio_chunk(audio_chunk_bytes, capture_start_time, level_before_echo_cancelling, raw_audio_chunk_bytes)
         # The waveform follows the user's voice, not Spooky's echo.
         self.on_audio_power_level(_root_mean_square_level(audio_chunk_bytes))
 

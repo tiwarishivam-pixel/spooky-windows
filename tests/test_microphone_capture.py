@@ -21,7 +21,7 @@ def make_capture(monkeypatch):
     monkeypatch.setattr(microphone_module, "time", fake_clock)
     pauses = []
     capture = MicrophoneCapture(
-        on_audio_chunk=lambda chunk, capture_start_time, level: None,
+        on_audio_chunk=lambda chunk, capture_start_time, level, raw_chunk: None,
         on_audio_power_level=lambda level: None,
         on_audio_paused=pauses.append,
     )
@@ -73,7 +73,7 @@ def test_a_chosen_microphone_that_wont_open_falls_back_to_the_default(monkeypatc
 def test_raw_audio_reaches_the_listener_as_normal_chunks():
     received_chunks = []
     capture = MicrophoneCapture(
-        on_audio_chunk=lambda chunk, capture_start_time, level: received_chunks.append((chunk, level)),
+        on_audio_chunk=lambda chunk, capture_start_time, level, raw_chunk: received_chunks.append((chunk, level)),
         on_audio_power_level=lambda level: None,
     )
     capture.raw_microphone_conditioner = RawMicrophoneConditioner(48_000)
@@ -90,7 +90,7 @@ def test_raw_audio_reaches_the_listener_as_normal_chunks():
 
 def make_raw_capture():
     return MicrophoneCapture(
-        on_audio_chunk=lambda chunk, capture_start_time, level: None,
+        on_audio_chunk=lambda chunk, capture_start_time, level, raw_chunk: None,
         on_audio_power_level=lambda level: None,
         use_raw_microphone=True,
     )

@@ -13,8 +13,15 @@ removes 25 to 40 dB of Spooky's voice but lets much of the user's through.
 So a chunk counts as the user when it lost less than 8 dB to cancelling, and
 0.15 s of such chunks within 0.8 s mean the user is talking over Spooky.
 (Measured on recorded voices in simulated rooms, once the canceller has heard
-8 s of Spooky: no echo-only chunk passes, against 25 to 45% of chunks while
-the user talks over it, and over 80% with headphones.)
+8 s of Spooky: 25 to 45% of chunks pass while the user talks over it, over
+80% with headphones, and in most rooms no echo-only chunk. In one leaky room
+short bursts of echo passed every few seconds; the spotter then only heard
+Spooky's own words, which never hold the wake phrase.)
+
+The first sign of someone talking over Spooky is looser: a chunk that lost
+under 20 dB (is_someone_talking_over_spooky). It only ducks Spooky
+for a moment, and it comes 0.1 to 1 s sooner, while "hey spooky" is still
+being said.
 
 Once "hey spooky" has been heard, start_turn_at_level remembers how loud the
 person who said it was. For the rest of that turn only sound within 12 dB of
@@ -43,6 +50,13 @@ SPEECH_ABOVE_NOISE_RATIO = 3.0  # about 10 dB over the background
 MINIMUM_SPEECH_LEVEL_WHILE_SPOOKY_TALKS = 0.002  # -54 dBFS
 # Chunks that lost less than this to echo cancelling are the user's voice, not Spooky's echo.
 MOST_LOST_BY_THE_USERS_VOICE_DB = 8.0
+# Enough to duck Spooky (see SpeakerOutput): a duck only turns it down for a moment,
+# so it can follow a weaker hint, and the earlier it comes the more of "hey spooky" is clear.
+MOST_LOST_BY_THE_USERS_VOICE_DB_TO_DUCK = 20.0
+# How many chunks in a row must pass before Spooky ducks. One: in simulated rooms,
+# waiting for two heard 10 of 18 talk-overs through speakers instead of 13, while
+# saving only short dips (about 1 s each) in a room whose canceller let echo slip.
+CHUNKS_IN_A_ROW_TO_DUCK = 1
 MINIMUM_VOICE_BAND_FRACTION = 0.5
 VOICE_BAND_LOWEST_HZ = 100
 VOICE_BAND_HIGHEST_HZ = 4000
@@ -94,6 +108,14 @@ class SpeechTurnDetector:
         self.did_last_chunk_sound_like_voice = False
         # For the log: the loudest chunk since the last report.
         self.loudest_level_since_report = 0.0
+        # Chunks in a row, up to the last one, that sounded like someone's voice over Spooky
+        # (before any turn started). Enough of them is the first sign that the user is talking
+        # over Spooky, which is when it ducks: see is_someone_talking_over_spooky.
+        self.voice_over_spooky_chunks_in_a_row = 0
+
+    @property
+    def is_someone_talking_over_spooky(self) -> bool:
+        return self.voice_over_spooky_chunks_in_a_row >= CHUNKS_IN_A_ROW_TO_DUCK
 
     def start_turn_at_level(self, near_speaker_level: float) -> None:
         """The wake phrase was just said at this level: a new turn, which only that speaker keeps going."""
@@ -125,9 +147,18 @@ class SpeechTurnDetector:
         level = float(numpy.sqrt(numpy.mean(samples * samples)))
         self.loudest_level_since_report = max(self.loudest_level_since_report, level)
         if is_spooky_audible and not self.is_in_speech:
-            sounds_like_voice = self._sounds_like_voice_over_spooky(samples, level, level_before_echo_cancelling)
+            sounds_like_voice = self._sounds_like_voice_over_spooky(
+                samples, level, level_before_echo_cancelling, MOST_LOST_BY_THE_USERS_VOICE_DB
+            )
+            if sounds_like_voice or self._sounds_like_voice_over_spooky(
+                samples, level, level_before_echo_cancelling, MOST_LOST_BY_THE_USERS_VOICE_DB_TO_DUCK
+            ):
+                self.voice_over_spooky_chunks_in_a_row += 1
+            else:
+                self.voice_over_spooky_chunks_in_a_row = 0
         else:
             sounds_like_voice = self._sounds_like_voice(samples, level)
+            self.voice_over_spooky_chunks_in_a_row = 0
         if self.is_in_speech and self.near_speaker_level is not None:
             sounds_like_voice = sounds_like_voice and level >= self.near_speaker_level * NEAR_SPEAKER_LEVEL_FRACTION
         self.did_last_chunk_sound_like_voice = sounds_like_voice
@@ -179,14 +210,14 @@ class SpeechTurnDetector:
         return voice_band_fraction(samples) >= MINIMUM_VOICE_BAND_FRACTION
 
     def _sounds_like_voice_over_spooky(
-        self, samples: numpy.ndarray, level: float, level_before_echo_cancelling: float | None
+        self, samples: numpy.ndarray, level: float, level_before_echo_cancelling: float | None, most_decibels_lost: float
     ) -> bool:
         if level < max(MINIMUM_SPEECH_LEVEL_WHILE_SPOOKY_TALKS, self.noise_floor_level * SPEECH_ABOVE_NOISE_RATIO):
             return False
         if level_before_echo_cancelling is None or level_before_echo_cancelling <= 0:
             return False
         decibels_lost = 20 * numpy.log10(level_before_echo_cancelling / max(level, 1e-9))
-        if decibels_lost > MOST_LOST_BY_THE_USERS_VOICE_DB:
+        if decibels_lost > most_decibels_lost:
             return False
         return voice_band_fraction(samples) >= MINIMUM_VOICE_BAND_FRACTION
 
