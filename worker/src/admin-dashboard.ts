@@ -18,6 +18,21 @@ export async function recordOperationalEvent(
   }
 }
 
+export async function areClaudeRequestsPaused(db: D1Database): Promise<boolean> {
+  const setting = await db.prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'claude_requests_paused'")
+    .first<{ setting_value: string }>();
+  return setting?.setting_value === "true";
+}
+
+export async function setClaudeRequestsPaused(db: D1Database, adminUserId: string, paused: boolean, nowSeconds: number): Promise<void> {
+  await db.prepare(
+    `INSERT INTO system_settings (setting_key, setting_value, updated_by, updated_at)
+     VALUES ('claude_requests_paused', ?1, ?2, ?3)
+     ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
+       updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+  ).bind(paused ? "true" : "false", adminUserId, nowSeconds).run();
+}
+
 export function isAdminEmail(email: string, allowlist?: string): boolean {
   if (!allowlist?.trim()) return false;
   const normalized = email.trim().toLowerCase();
@@ -61,12 +76,14 @@ export async function getAdminOverview(db: D1Database, nowSeconds: number) {
   const operational = await db.prepare(
     `SELECT COUNT(*) AS failures_24h FROM operational_events WHERE created_at >= ?1`
   ).bind(nowSeconds - 86_400).first<{ failures_24h: number }>();
+  const requestsPaused = await areClaudeRequestsPaused(db);
   return {
     users: users ?? {},
     estimated_mrr_usd: (users?.pro_users ?? 0) * 15,
     credits_last_30_days: Object.fromEntries(usage.results.map((row) => [row.credit_type, row.credits_consumed])),
     failed_webhooks: webhook?.failed_webhooks ?? 0,
     operational_failures_24h: operational?.failures_24h ?? 0,
+    claude_requests_paused: requestsPaused,
     last_admin_activity: lastActivity ?? null,
     generated_at: nowSeconds,
   };
@@ -129,7 +146,7 @@ export const ADMIN_PAGE = `<!doctype html>
 *{box-sizing:border-box}body{margin:0;background:#101014;color:#eeeef2;font:15px/1.5 "Segoe UI",system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:32px 20px}h1{margin:0;font-size:28px}h2{font-size:18px}.muted{color:#a4a4b2}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:22px 0}.card,section{background:#1b1b23;border:1px solid #30303b;border-radius:12px;padding:16px}.value{font-size:28px;font-weight:700}input,button{background:#111117;color:#eee;border:1px solid #454552;border-radius:8px;padding:10px;font:inherit}button{cursor:pointer;background:#5146e5;border:0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #30303b;vertical-align:top}td button{padding:6px 10px}.scroll{overflow:auto}pre{white-space:pre-wrap;word-break:break-word}.hidden{display:none}.error{color:#ff9b9b}#login{max-width:420px;margin:12vh auto}.split{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:720px){.split{grid-template-columns:1fr}}
 </style></head><body><main>
 <section id="login"><h1>Spooky Admin</h1><p class="muted">Sign in with an owner-approved email.</p><div id="email-step"><input id="email" type="email" placeholder="Owner email" autocomplete="email"><button id="send">Send code</button></div><div id="code-step" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="verify">Verify</button></div><p id="login-error" class="error"></p></section>
-<div id="app" class="hidden"><div class="row"><div><h1>Spooky Admin</h1><span id="owner" class="muted"></span></div><button id="refresh">Refresh</button><button id="signout">Sign out</button></div>
+<div id="app" class="hidden"><div class="row"><div><h1>Spooky Admin</h1><span id="owner" class="muted"></span></div><button id="pause-toggle">Pause new Claude requests</button><button id="refresh">Refresh</button><button id="signout">Sign out</button></div><p id="pause-notice" class="muted">Emergency control: pauses new Claude questions and task requests before they reserve credits. Requests already in progress may finish.</p>
 <div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing, operations and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><pre id="detail-json"></pre></section></div></main>
 <script>
 let token=sessionStorage.getItem('spooky_admin_token')||'';let email=sessionStorage.getItem('spooky_admin_email')||'';const $=id=>document.getElementById(id);const fmt=v=>v?new Date(v*1000).toLocaleString():'—';const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -137,8 +154,9 @@ async function api(path,options={}){const r=await fetch(path,{...options,headers
 async function loginStart(){try{await api('/admin/auth/start',{method:'POST',body:JSON.stringify({email:$('email').value})});$('email-step').classList.add('hidden');$('code-step').classList.remove('hidden');$('login-error').textContent='Code sent if this email is an approved admin.'}catch(e){$('login-error').textContent=e.message}}
 async function loginVerify(){try{const result=await api('/admin/auth/verify',{method:'POST',body:JSON.stringify({email:$('email').value,code:$('code').value,device_label:'Spooky Admin'})});token=result.session_token;email=result.account.email;sessionStorage.setItem('spooky_admin_token',token);sessionStorage.setItem('spooky_admin_email',email);await load()}catch(e){$('login-error').textContent=e.message}}
 function card(label,value){return '<div class="card"><div class="muted">'+label+'</div><div class="value">'+(value??0)+'</div></div>'}
-async function load(){try{const [o,e]=await Promise.all([api('/admin/api/overview'),api('/admin/api/events')]);$('login').classList.add('hidden');$('app').classList.remove('hidden');$('owner').textContent=email+' · refreshed '+new Date().toLocaleTimeString();const u=o.users;$('cards').innerHTML=card('Users',u.total_users)+card('Pro',u.pro_users)+card('Free',u.free_users)+card('Estimated MRR · USD',o.estimated_mrr_usd)+card('Past due',u.past_due)+card('Canceling',u.canceling)+card('Failed webhooks',o.failed_webhooks)+card('Provider/Worker errors · 24h',o.operational_failures_24h)+card('Question credits used · 30d',o.credits_last_30_days.question)+card('Task credits used · 30d',o.credits_last_30_days.task);$('events').innerHTML='<h3>Provider and Worker errors</h3><pre>'+esc(JSON.stringify(e.operational_errors,null,2))+'</pre><h3>Stripe webhooks</h3><pre>'+esc(JSON.stringify(e.billing_webhooks,null,2))+'</pre><h3>Admin access</h3><pre>'+esc(JSON.stringify(e.admin_activity,null,2))+'</pre>';await searchUsers()}catch(err){if(token){sessionStorage.clear();token=''}$('login').classList.remove('hidden');$('app').classList.add('hidden');$('login-error').textContent=err.message}}
+async function load(){try{const [o,e]=await Promise.all([api('/admin/api/overview'),api('/admin/api/events')]);$('login').classList.add('hidden');$('app').classList.remove('hidden');$('owner').textContent=email+' · refreshed '+new Date().toLocaleTimeString();$('pause-toggle').textContent=o.claude_requests_paused?'Resume new Claude requests':'Pause new Claude requests';$('pause-toggle').style.background=o.claude_requests_paused?'#a33d49':'';const u=o.users;$('cards').innerHTML=card('Users',u.total_users)+card('Pro',u.pro_users)+card('Free',u.free_users)+card('Estimated MRR · USD',o.estimated_mrr_usd)+card('Past due',u.past_due)+card('Canceling',u.canceling)+card('Failed webhooks',o.failed_webhooks)+card('Provider/Worker errors · 24h',o.operational_failures_24h)+card('Claude requests',o.claude_requests_paused?'PAUSED':'RUNNING')+card('Question credits used · 30d',o.credits_last_30_days.question)+card('Task credits used · 30d',o.credits_last_30_days.task);$('events').innerHTML='<h3>Provider and Worker errors</h3><pre>'+esc(JSON.stringify(e.operational_errors,null,2))+'</pre><h3>Stripe webhooks</h3><pre>'+esc(JSON.stringify(e.billing_webhooks,null,2))+'</pre><h3>Admin access</h3><pre>'+esc(JSON.stringify(e.admin_activity,null,2))+'</pre>';await searchUsers()}catch(err){if(token){sessionStorage.clear();token=''}$('login').classList.remove('hidden');$('app').classList.add('hidden');$('login-error').textContent=err.message}}
+async function togglePause(){try{const overview=await api('/admin/api/overview');await api('/admin/api/requests/pause',{method:'POST',body:JSON.stringify({paused:!overview.claude_requests_paused})});await load()}catch(e){$('login-error').textContent=e.message}}
 async function searchUsers(){const q=encodeURIComponent($('search').value||'');const data=await api('/admin/api/users?q='+q);$('users').innerHTML=data.users.map(u=>'<tr><td>'+esc(u.email)+'<br><small>'+esc(u.id)+'</small></td><td>'+esc(u.plan)+'</td><td>'+esc(u.stripe_subscription_status)+'<br>'+(u.cancel_at_period_end?'Canceling':'')+'</td><td>'+fmt(u.created_at)+'</td><td><button data-id="'+esc(u.id)+'">View</button></td></tr>').join('');document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>showUser(b.dataset.id))}
 async function showUser(id){const d=await api('/admin/api/users/'+encodeURIComponent(id));$('details').classList.remove('hidden');$('detail-json').textContent=JSON.stringify(d,null,2);$('details').scrollIntoView({behavior:'smooth'})}
-$('send').onclick=loginStart;$('verify').onclick=loginVerify;$('refresh').onclick=load;$('search-button').onclick=searchUsers;$('search').onkeydown=e=>{if(e.key==='Enter')searchUsers()};$('signout').onclick=async()=>{try{await api('/admin/auth/revoke',{method:'POST'})}catch{}sessionStorage.removeItem('spooky_admin_token');sessionStorage.removeItem('spooky_admin_email');location.reload()};if(token)load();
+$('send').onclick=loginStart;$('verify').onclick=loginVerify;$('refresh').onclick=load;$('pause-toggle').onclick=togglePause;$('search-button').onclick=searchUsers;$('search').onkeydown=e=>{if(e.key==='Enter')searchUsers()};$('signout').onclick=async()=>{try{await api('/admin/auth/revoke',{method:'POST'})}catch{}sessionStorage.removeItem('spooky_admin_token');sessionStorage.removeItem('spooky_admin_email');location.reload()};if(token)load();
 </script></body></html>`;

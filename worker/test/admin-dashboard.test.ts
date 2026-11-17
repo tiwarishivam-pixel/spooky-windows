@@ -44,3 +44,36 @@ test("admin sign-in is disabled unless the email is allowlisted", async () => {
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Spooky Admin/);
 });
+
+test("owner can pause and resume Claude requests without consuming customer credits", async () => {
+  const env = createTestEnv({ ADMIN_EMAILS: "owner@example.com" });
+  const mailbox = createFakeMailbox();
+  const fakeFetch = installFakeFetch({ "https://api.resend.com/emails": mailbox.handler });
+  try {
+    const ownerToken = await signIn(env, mailbox, "owner@example.com");
+    const customerToken = await signIn(env, mailbox, "customer@example.com");
+    const ledgerRowsBefore = env.DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger").get()?.count;
+    const paused = await callWorker(env, "POST", "/admin/api/requests/pause", {
+      headers: bearer(ownerToken), body: { paused: true },
+    });
+    assert.deepEqual(await paused.json(), { paused: true });
+
+    const request = await callWorker(env, "POST", "/v1/messages", {
+      headers: bearer(customerToken), body: {},
+    });
+    assert.equal(request.status, 503);
+    const error = await request.json() as any;
+    assert.equal(error.error.type, "spooky_service_paused");
+    assert.match(error.error.message, /credits were not used/);
+    assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger").get()?.count, ledgerRowsBefore);
+
+    const resumed = await callWorker(env, "POST", "/admin/api/requests/pause", {
+      headers: bearer(ownerToken), body: { paused: false },
+    });
+    assert.deepEqual(await resumed.json(), { paused: false });
+    const overview = await callWorker(env, "GET", "/admin/api/overview", { headers: bearer(ownerToken) });
+    assert.equal((await overview.json() as any).claude_requests_paused, false);
+  } finally {
+    fakeFetch.restore();
+  }
+});

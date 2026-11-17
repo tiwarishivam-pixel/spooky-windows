@@ -14,6 +14,7 @@ export const SpookyErrorType = {
   signInCodeExpired: "spooky_sign_in_code_expired",
   alreadyPro: "spooky_already_pro",
   notConfigured: "spooky_not_configured",
+  servicePaused: "spooky_service_paused",
   upstreamFailed: "spooky_upstream_failed",
 } as const;
 

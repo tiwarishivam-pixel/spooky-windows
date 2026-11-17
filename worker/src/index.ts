@@ -50,7 +50,7 @@ import {
   recordTaskStep,
 } from "./credit-ledger.ts";
 import type { Env } from "./environment.ts";
-import { ADMIN_PAGE, getAdminEvents, getAdminOverview, getAdminUserDetails, isAdminEmail, recordAdminAction, recordOperationalEvent, searchAdminUsers } from "./admin-dashboard.ts";
+import { ADMIN_PAGE, areClaudeRequestsPaused, getAdminEvents, getAdminOverview, getAdminUserDetails, isAdminEmail, recordAdminAction, recordOperationalEvent, searchAdminUsers, setClaudeRequestsPaused } from "./admin-dashboard.ts";
 import { RATE_LIMITS, checkRateLimit, deleteExpiredRows } from "./rate-limits.ts";
 import type { RateLimit } from "./rate-limits.ts";
 import { hashSessionToken, verifySessionToken } from "./session-tokens.ts";
@@ -101,6 +101,7 @@ const ROUTES_NEEDING_A_SESSION = new Set([
   "GET /admin/api/overview",
   "GET /admin/api/events",
   "GET /admin/api/users",
+  "POST /admin/api/requests/pause",
   "GET /account/sessions",
   "POST /account/sessions/revoke",
   "POST /account/sessions/revoke-others",
@@ -188,7 +189,7 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     return handleAdminSignInVerification(env, body, nowSeconds);
   }
 
-  if (route.startsWith("GET /admin/api/")) {
+  if (route.startsWith("GET /admin/api/") || route === "POST /admin/api/requests/pause") {
     const adminUserId = await authenticate(request, env, nowSeconds);
     if (!adminUserId) return signInRequiredResponse();
     const admin = await findUserById(env.DB, adminUserId);
@@ -206,6 +207,15 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     if (route === "GET /admin/api/users") {
       await recordAdminAction(env.DB, adminUserId, "search_users", nowSeconds);
       return jsonResponse({ users: await searchAdminUsers(env.DB, url.searchParams.get("q") ?? "") });
+    }
+    if (route === "POST /admin/api/requests/pause") {
+      const body = await readJsonObject(request);
+      if (typeof body.paused !== "boolean") {
+        return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "The paused setting must be true or false.");
+      }
+      await setClaudeRequestsPaused(env.DB, adminUserId, body.paused, nowSeconds);
+      await recordAdminAction(env.DB, adminUserId, body.paused ? "pause_claude_requests" : "resume_claude_requests", nowSeconds);
+      return jsonResponse({ paused: body.paused });
     }
     const userMatch = /^\/admin\/api\/users\/([^/]+)$/.exec(url.pathname);
     if (userMatch) {
@@ -279,6 +289,9 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
       return jsonResponse({ revoked: true });
     case "POST /v1/messages":
     case "POST /chat":
+      if (await areClaudeRequestsPaused(env.DB)) {
+        return spookyErrorResponse(503, SpookyErrorType.servicePaused, "Spooky has temporarily paused new Claude requests. Your credits were not used. Please try again later.");
+      }
       return handleClaudeRequest(request, env, userId, nowSeconds);
     case "POST /tts":
       return handleSpeech(request, url, env, userId, nowSeconds, "");

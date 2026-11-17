@@ -9,12 +9,13 @@ This is the source of truth for the first public paid release. It records the de
 - **Product decisions:** pricing, free/pro limits, credit rules, account deletion, retention, tax approach, support shape, and rollout are recorded below.
 - **Customer and owner features built:** D1 billing ledger and credit enforcement; Stripe Checkout/webhooks/reconciliation; passwordless sign-in and revocable sessions; account deletion; current usage shown in the app; `/admin` user/subscription/credit/task history; content-free provider/Worker error events.
 - **Recent correctness fixes:** task tool-use events charge/count as work; Pro Auto is billed at 3 credits even when it routes to Haiku; paid task states close in D1; account balances refresh after billed use; website copy reflects the actual wake-phrase data flow.
-- **Verification:** Worker tests pass **62/62**; the full Python suite passes **363/363**; latest changes have passed `git diff --check`. Wrangler’s production bundle check has not run because Wrangler is not installed in this checkout and package installation stalled.
-- **GitHub:** work is on `codex/v1-launch-foundation`, pushed through commit `9a64819` (`Refresh account balances after usage`).
+- **Owner emergency control:** `/admin` can pause/resume new Claude requests. A paused request is rejected before credit reservation and customers see that credits were preserved. This pauses new Claude questions/tasks only; it does not stop TTS/transcription for work already in progress and is not the automatic $100 cap.
+- **Verification:** Worker tests pass **63/63**; the full Python suite passes **363/363**; the emergency-pause change passes `git diff --check`. Wrangler’s production bundle check has not run because Wrangler is not installed in this checkout and package installation stalled.
+- **GitHub:** work is on `codex/v1-launch-foundation`, with the previous pushed baseline at `7bc5238` (`Summarize current launch readiness`); the emergency-pause change is being finalized now.
 
 ### Remaining launch blockers, in priority order
 
-1. Implement real provider-usage/cost tracking and the chosen **$100/month automatic request pause**. Current monitoring records content-free failures only; it does not measure total provider spend or enforce the cap.
+1. Implement real provider-usage/cost tracking and the chosen **$100/month automatic request pause**. Current monitoring records content-free failures only; the new admin pause is manual and Claude-only, not a total provider-spend meter or automatic cap.
 2. Finish crash-safe resume for computer-use and background-agent tasks. Walkthroughs resume; the other task types currently report accurate status but do not persist progress for recovery.
 3. Configure production Cloudflare D1, apply migrations, set Worker secrets/vars and owner `ADMIN_EMAILS`; configure daily backups and complete a restore drill.
 4. Complete Stripe test-mode lifecycle checks, tax setup, and validate the country gate against billing-address country. The current checkout gate uses Cloudflare source-IP country, which can differ from a customer’s billing country.
@@ -65,6 +66,7 @@ No new product-policy decision is blocking the code work right now. The remainin
 
 - Initial provider budget: **$100/month**. Alert before the cap; at the cap, pause new AI requests, preserve customer credits, and show a clear service-limit message.
 - Add per-user provider-cost tracking without content logging. Validate the 1-credit Haiku / 3-credit Auto-or-Sonnet weighting and answer-length limit against real API bills; these are launch assumptions, not guaranteed margins.
+- **Metering constraint:** Anthropic says organization usage/cost analytics typically refresh within 4 hours and can take up to 24 hours, so that API can reconcile spend but cannot trigger an exact real-time stop. AssemblyAI exposes streaming `session_duration_seconds` in its termination event; ElevenLabs exposes usage analytics. Build the cap around real-time app-side reservations, then reconcile against provider reports and configure provider-side limits as backstops. See [Anthropic Usage and Cost Analytics](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api), [AssemblyAI account and usage docs](https://www.assemblyai.com/docs/faq/how-to-get-your-api-key), and [ElevenLabs account and usage analytics](https://elevenlabs.io/docs/overview/administration/account).
 - Require error and spend alerts for the Worker and providers, with no content in operational logs.
 - D1 backups: daily, 30-day retention, and a tested restore before launch.
 - Sign the installer. Evaluate Azure Trusted Signing first. Use manually downloaded signed installers for v1; defer auto-update.
@@ -90,7 +92,8 @@ No new product-policy decision is blocking the code work right now. The remainin
 - **Done:** The app sends the selected model choice to the Worker so Pro Auto costs 3 credits even when the router chooses Haiku; explicit Haiku costs 1. Worker rejects a mismatch between a forced model choice and the model actually sent.
 - **Done:** Public plan copy now spells out weighted question credits, UTC limits, task caps, no overages, cancellation timing, and the actual hands-free wake-phrase confirmation data flow. It no longer claims that no audio leaves the PC before wake-phrase confirmation.
 - **Done:** Signed-in account balances refresh in the background after a normal question, walkthrough task start/resume, computer-use task, or background-agent task, so an open panel can show the latest server balance without delaying the response.
-- **Verified:** Worker suite passes 62 tests after operational error, task-status, tool-use-only billing, and model-choice weighting coverage; full Python suite passes 363 tests. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
+- **Done:** The owner can pause/resume new Claude requests from `/admin`; paused requests fail before credit reservation. This is an emergency control while automatic cross-provider spend enforcement remains open.
+- **Verified:** Worker suite passes 63 tests after operational error, task-status, tool-use-only billing, model-choice weighting, and owner-pause coverage; full Python suite passes 363 tests. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
 
 ### P0 — credits, subscriptions, and account correctness
 
