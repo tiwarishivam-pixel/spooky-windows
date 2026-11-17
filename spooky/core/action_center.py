@@ -46,6 +46,7 @@ class ActionCenter(QObject):
         capture_screen: Callable,
         say_line: Callable[[str], None],
         results_folder: Path,
+        refresh_account: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         # One per task: the worker charges the first request of a task and not the rest.
@@ -55,6 +56,7 @@ class ActionCenter(QObject):
         self.card_stack = card_stack
         self.capture_screen = capture_screen
         self.say_line = say_line
+        self.refresh_account = refresh_account
         self.results_folder = results_folder
         self.permission_card: ActionCard | None = None
         self.answer_permission: Callable[[bool], None] | None = None
@@ -201,6 +203,8 @@ class ActionCenter(QObject):
         if self.drive_card is not None:
             self.drive_card.dismiss()
             self.drive_card = None
+        if self.refresh_account is not None:
+            self.refresh_account()
 
     # MARK: Background jobs
 
@@ -232,6 +236,8 @@ class ActionCenter(QObject):
 
     def _finish_agent(self, job: BackgroundAgentJob, card: ActionCard) -> None:
         self.running_jobs.remove(job)
+        if self.refresh_account is not None:
+            self.refresh_account()
         if job.was_stopped:
             card.dismiss()
         elif job.result_file_path is not None:

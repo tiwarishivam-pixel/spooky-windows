@@ -67,6 +67,7 @@ This is the source of truth for the first public paid release. It records the de
 - **Done:** Task reservations now commit on the first streamed text or tool action, and tool-use-only continuations count toward the shared 10-step task limit. Questions still commit on first answer text. This matches the chosen charge-on-first-work rule.
 - **Done:** The app sends the selected model choice to the Worker so Pro Auto costs 3 credits even when the router chooses Haiku; explicit Haiku costs 1. Worker rejects a mismatch between a forced model choice and the model actually sent.
 - **Done:** Public plan copy now spells out weighted question credits, UTC limits, task caps, no overages, cancellation timing, and the actual hands-free wake-phrase confirmation data flow. It no longer claims that no audio leaves the PC before wake-phrase confirmation.
+- **Done:** Signed-in account balances refresh in the background after a normal question, walkthrough task start/resume, computer-use task, or background-agent task, so an open panel can show the latest server balance without delaying the response.
 - **Verified:** Worker suite passes 62 tests after operational error, task-status, tool-use-only billing, and model-choice weighting coverage; full Python suite passes 363 tests. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
 
 ### P0 — credits, subscriptions, and account correctness
@@ -77,7 +78,7 @@ This is the source of truth for the first public paid release. It records the de
 - Verify retries, cancellation, duplicate request IDs, and concurrent reservations/steps end to end.
 - Configure `ADMIN_EMAILS` with the owner email(s) before using `/admin`; without it, all admin access is denied. Provider-spend metrics and the $100 hard cap remain unimplemented; operational error events are now visible in the dashboard.
 - Exercise session revocation and account deletion in the full desktop + Stripe test-mode flow, including active background task shutdown and cancellation failure handling.
-- Finish account-panel refresh behavior after usage and add task status/progress plus clearer daily-limit and monthly-exhaustion messaging.
+- Add customer-visible task status/progress plus clearer daily-limit and monthly-exhaustion messaging; server-side task history and balance refresh are implemented.
 - Configure Stripe Tax, product tax category and registrations; set the reviewed country allowlist. The Worker gates checkout by Cloudflare request country, but launch verification must check that this policy matches actual billing-address country behavior. Ensure live product/price and webhook configuration match $15 USD monthly.
 
 ### P0 — production launch setup

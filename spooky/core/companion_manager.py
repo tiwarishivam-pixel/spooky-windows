@@ -325,6 +325,7 @@ class CompanionManager(QObject):
             capture_screen=self._capture_cursor_screen_for_driving,
             say_line=self._say_short_line,
             results_folder=Path.home() / "Documents" / "Spooky",
+            refresh_account=self.refresh_account_in_background,
         )
         self.tour_card = TourCard()
         self.top_layer_keeper.keep_on_top(self.tour_card)
@@ -528,6 +529,8 @@ class CompanionManager(QObject):
         threading.Thread(target=run_request, name="spooky-account", daemon=True).start()
 
     def refresh_account_in_background(self) -> None:
+        if not self.spooky_account.is_signed_in:
+            return
         self.run_account_request_in_background(
             self.spooky_account.refresh_status,
             on_success=lambda account_status: None,
@@ -1524,7 +1527,7 @@ class CompanionManager(QObject):
                     # A plain spoken answer still fits if the user moves on, so nothing to watch.
                     self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
 
-            if not is_walkthrough_step:
+            if not is_walkthrough_step or is_walkthrough_start:
                 self.main_thread_invoker.run_later(
                     lambda: self._remember_exchange(transcript, spoken_text, tuple(labeled_images))
                 )
@@ -1558,6 +1561,9 @@ class CompanionManager(QObject):
         finally:
             if cancellation_event.is_set() and streaming_speech is not None:
                 streaming_speech.stop()
+            if not is_walkthrough_step:
+                # The question or walkthrough-start reservation may have committed or been refunded.
+                self.main_thread_invoker.run_later(self.refresh_account_in_background)
             if not cancellation_event.is_set():
                 self.main_thread_invoker.run_later(lambda: self._finish_response(cancellation_event))
 
