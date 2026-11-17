@@ -75,4 +75,5 @@ export async function deleteExpiredRows(database: D1Database, nowSeconds: number
   await database.prepare("DELETE FROM paid_tasks WHERE created_at < ?1").bind(usageCutoff).run();
   await database.prepare("DELETE FROM admin_audit_events WHERE created_at < ?1").bind(usageCutoff).run();
   await database.prepare("DELETE FROM stripe_webhook_events WHERE received_at < ?1").bind(usageCutoff).run();
+  await database.prepare("DELETE FROM operational_events WHERE created_at < ?1").bind(usageCutoff).run();
 }

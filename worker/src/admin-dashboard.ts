@@ -1,5 +1,23 @@
 import type { D1Database } from "./environment.ts";
 
+export async function recordOperationalEvent(
+  db: D1Database,
+  userId: string | null,
+  provider: "worker" | "anthropic" | "elevenlabs" | "assemblyai",
+  eventType: "request_failed" | "unhandled_error",
+  statusCode: number,
+  nowSeconds: number
+): Promise<void> {
+  try {
+    await db.prepare(
+      `INSERT INTO operational_events (id, user_id, provider, event_type, status_code, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+    ).bind(crypto.randomUUID(), userId, provider, eventType, statusCode, nowSeconds).run();
+  } catch {
+    // Monitoring must never turn an upstream failure into a second user-facing failure.
+  }
+}
+
 export function isAdminEmail(email: string, allowlist?: string): boolean {
   if (!allowlist?.trim()) return false;
   const normalized = email.trim().toLowerCase();
@@ -40,11 +58,15 @@ export async function getAdminOverview(db: D1Database, nowSeconds: number) {
   const lastActivity = await db.prepare(
     `SELECT created_at, action FROM admin_audit_events ORDER BY created_at DESC LIMIT 1`
   ).first<{ created_at: number; action: string }>();
+  const operational = await db.prepare(
+    `SELECT COUNT(*) AS failures_24h FROM operational_events WHERE created_at >= ?1`
+  ).bind(nowSeconds - 86_400).first<{ failures_24h: number }>();
   return {
     users: users ?? {},
     estimated_mrr_usd: (users?.pro_users ?? 0) * 15,
     credits_last_30_days: Object.fromEntries(usage.results.map((row) => [row.credit_type, row.credits_consumed])),
     failed_webhooks: webhook?.failed_webhooks ?? 0,
+    operational_failures_24h: operational?.failures_24h ?? 0,
     last_admin_activity: lastActivity ?? null,
     generated_at: nowSeconds,
   };
@@ -83,7 +105,7 @@ export async function getAdminUserDetails(db: D1Database, userId: string) {
 }
 
 export async function getAdminEvents(db: D1Database, limit = 100) {
-  const [billing, admin] = await Promise.all([
+  const [billing, admin, operational] = await Promise.all([
     db.prepare(
       `SELECT event_type, processing_status, attempt_count, received_at, processed_at
        FROM stripe_webhook_events ORDER BY received_at DESC LIMIT ?1`
@@ -93,8 +115,12 @@ export async function getAdminEvents(db: D1Database, limit = 100) {
        FROM admin_audit_events a JOIN users u ON u.id = a.admin_user_id
        ORDER BY a.created_at DESC LIMIT ?1`
     ).bind(limit).all(),
+    db.prepare(
+      `SELECT user_id, provider, event_type, status_code, created_at
+       FROM operational_events ORDER BY created_at DESC LIMIT ?1`
+    ).bind(limit).all(),
   ]);
-  return { billing_webhooks: billing.results, admin_activity: admin.results };
+  return { billing_webhooks: billing.results, admin_activity: admin.results, operational_errors: operational.results };
 }
 
 export const ADMIN_PAGE = `<!doctype html>
@@ -104,14 +130,14 @@ export const ADMIN_PAGE = `<!doctype html>
 </style></head><body><main>
 <section id="login"><h1>Spooky Admin</h1><p class="muted">Sign in with an owner-approved email.</p><div id="email-step"><input id="email" type="email" placeholder="Owner email" autocomplete="email"><button id="send">Send code</button></div><div id="code-step" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="verify">Verify</button></div><p id="login-error" class="error"></p></section>
 <div id="app" class="hidden"><div class="row"><div><h1>Spooky Admin</h1><span id="owner" class="muted"></span></div><button id="refresh">Refresh</button><button id="signout">Sign out</button></div>
-<div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><pre id="detail-json"></pre></section></div></main>
+<div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing, operations and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><pre id="detail-json"></pre></section></div></main>
 <script>
 let token=sessionStorage.getItem('spooky_admin_token')||'';let email=sessionStorage.getItem('spooky_admin_email')||'';const $=id=>document.getElementById(id);const fmt=v=>v?new Date(v*1000).toLocaleString():'—';const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,options={}){const r=await fetch(path,{...options,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(options.headers||{})}});if(r.status===401||r.status===403)throw new Error('Access denied. Sign in with an approved owner email.');const data=await r.json();if(!r.ok)throw new Error(data.error?.message||'Request failed');return data}
 async function loginStart(){try{await api('/admin/auth/start',{method:'POST',body:JSON.stringify({email:$('email').value})});$('email-step').classList.add('hidden');$('code-step').classList.remove('hidden');$('login-error').textContent='Code sent if this email is an approved admin.'}catch(e){$('login-error').textContent=e.message}}
 async function loginVerify(){try{const result=await api('/admin/auth/verify',{method:'POST',body:JSON.stringify({email:$('email').value,code:$('code').value,device_label:'Spooky Admin'})});token=result.session_token;email=result.account.email;sessionStorage.setItem('spooky_admin_token',token);sessionStorage.setItem('spooky_admin_email',email);await load()}catch(e){$('login-error').textContent=e.message}}
 function card(label,value){return '<div class="card"><div class="muted">'+label+'</div><div class="value">'+(value??0)+'</div></div>'}
-async function load(){try{const [o,e]=await Promise.all([api('/admin/api/overview'),api('/admin/api/events')]);$('login').classList.add('hidden');$('app').classList.remove('hidden');$('owner').textContent=email+' · refreshed '+new Date().toLocaleTimeString();const u=o.users;$('cards').innerHTML=card('Users',u.total_users)+card('Pro',u.pro_users)+card('Free',u.free_users)+card('Estimated MRR · USD',o.estimated_mrr_usd)+card('Past due',u.past_due)+card('Canceling',u.canceling)+card('Failed webhooks',o.failed_webhooks)+card('Question credits used · 30d',o.credits_last_30_days.question)+card('Task credits used · 30d',o.credits_last_30_days.task);$('events').innerHTML='<h3>Stripe webhooks</h3><pre>'+esc(JSON.stringify(e.billing_webhooks,null,2))+'</pre><h3>Admin access</h3><pre>'+esc(JSON.stringify(e.admin_activity,null,2))+'</pre>';await searchUsers()}catch(err){if(token){sessionStorage.clear();token=''}$('login').classList.remove('hidden');$('app').classList.add('hidden');$('login-error').textContent=err.message}}
+async function load(){try{const [o,e]=await Promise.all([api('/admin/api/overview'),api('/admin/api/events')]);$('login').classList.add('hidden');$('app').classList.remove('hidden');$('owner').textContent=email+' · refreshed '+new Date().toLocaleTimeString();const u=o.users;$('cards').innerHTML=card('Users',u.total_users)+card('Pro',u.pro_users)+card('Free',u.free_users)+card('Estimated MRR · USD',o.estimated_mrr_usd)+card('Past due',u.past_due)+card('Canceling',u.canceling)+card('Failed webhooks',o.failed_webhooks)+card('Provider/Worker errors · 24h',o.operational_failures_24h)+card('Question credits used · 30d',o.credits_last_30_days.question)+card('Task credits used · 30d',o.credits_last_30_days.task);$('events').innerHTML='<h3>Provider and Worker errors</h3><pre>'+esc(JSON.stringify(e.operational_errors,null,2))+'</pre><h3>Stripe webhooks</h3><pre>'+esc(JSON.stringify(e.billing_webhooks,null,2))+'</pre><h3>Admin access</h3><pre>'+esc(JSON.stringify(e.admin_activity,null,2))+'</pre>';await searchUsers()}catch(err){if(token){sessionStorage.clear();token=''}$('login').classList.remove('hidden');$('app').classList.add('hidden');$('login-error').textContent=err.message}}
 async function searchUsers(){const q=encodeURIComponent($('search').value||'');const data=await api('/admin/api/users?q='+q);$('users').innerHTML=data.users.map(u=>'<tr><td>'+esc(u.email)+'<br><small>'+esc(u.id)+'</small></td><td>'+esc(u.plan)+'</td><td>'+esc(u.stripe_subscription_status)+'<br>'+(u.cancel_at_period_end?'Canceling':'')+'</td><td>'+fmt(u.created_at)+'</td><td><button data-id="'+esc(u.id)+'">View</button></td></tr>').join('');document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>showUser(b.dataset.id))}
 async function showUser(id){const d=await api('/admin/api/users/'+encodeURIComponent(id));$('details').classList.remove('hidden');$('detail-json').textContent=JSON.stringify(d,null,2);$('details').scrollIntoView({behavior:'smooth'})}
 $('send').onclick=loginStart;$('verify').onclick=loginVerify;$('refresh').onclick=load;$('search-button').onclick=searchUsers;$('search').onkeydown=e=>{if(e.key==='Enter')searchUsers()};$('signout').onclick=async()=>{try{await api('/admin/auth/revoke',{method:'POST'})}catch{}sessionStorage.removeItem('spooky_admin_token');sessionStorage.removeItem('spooky_admin_email');location.reload()};if(token)load();

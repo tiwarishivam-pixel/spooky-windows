@@ -15,6 +15,8 @@ test("daily cleanup removes expired sessions and request metadata after twelve m
     .run(userId, now - 400 * 86_400, now - 10);
   DB.sqlite.prepare("INSERT INTO paid_tasks (id, user_id, task_kind, period_key, created_at, updated_at) VALUES ('task-old', ?1, 'walkthrough', 'pro:1', ?2, ?2), ('task-new', ?1, 'walkthrough', 'pro:1', ?3, ?3)")
     .run(userId, now - 400 * 86_400, now - 10);
+  DB.sqlite.prepare("INSERT INTO operational_events (id, user_id, provider, event_type, status_code, created_at) VALUES ('op-old', ?1, 'worker', 'unhandled_error', 500, ?2), ('op-new', ?1, 'worker', 'unhandled_error', 500, ?3)")
+    .run(userId, now - 400 * 86_400, now - 10);
 
   await deleteExpiredRows(DB, now);
 
@@ -24,4 +26,6 @@ test("daily cleanup removes expired sessions and request metadata after twelve m
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger WHERE id = 'grant-old'").get()?.count, 1);
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM paid_tasks WHERE id = 'task-old'").get()?.count, 0);
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM paid_tasks WHERE id = 'task-new'").get()?.count, 1);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM operational_events WHERE id = 'op-old'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM operational_events WHERE id = 'op-new'").get()?.count, 1);
 });

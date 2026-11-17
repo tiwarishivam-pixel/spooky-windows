@@ -90,6 +90,13 @@ test("a question Claude fails to answer is given back", async () => {
   assert.equal(failedAnswer.status, 529);
   const balance = env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type = 'question'").get() as { balance: number };
   assert.equal(balance.balance, 30);
+  const operationalEvent = env.DB.sqlite.prepare(
+    "SELECT provider, event_type, status_code, user_id FROM operational_events"
+  ).get() as { provider: string; event_type: string; status_code: number; user_id: string };
+  assert.equal(operationalEvent.provider, "anthropic");
+  assert.equal(operationalEvent.event_type, "request_failed");
+  assert.equal(operationalEvent.status_code, 529);
+  assert.ok(operationalEvent.user_id);
 });
 
 test("a stream that closes before answer text refunds its reservation", async () => {

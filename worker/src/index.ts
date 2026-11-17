@@ -50,7 +50,7 @@ import {
   recordTaskStep,
 } from "./credit-ledger.ts";
 import type { Env } from "./environment.ts";
-import { ADMIN_PAGE, getAdminEvents, getAdminOverview, getAdminUserDetails, isAdminEmail, recordAdminAction, searchAdminUsers } from "./admin-dashboard.ts";
+import { ADMIN_PAGE, getAdminEvents, getAdminOverview, getAdminUserDetails, isAdminEmail, recordAdminAction, recordOperationalEvent, searchAdminUsers } from "./admin-dashboard.ts";
 import { RATE_LIMITS, checkRateLimit, deleteExpiredRows } from "./rate-limits.ts";
 import type { RateLimit } from "./rate-limits.ts";
 import { hashSessionToken, verifySessionToken } from "./session-tokens.ts";
@@ -116,10 +116,19 @@ interface ExecutionContext {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const nowSeconds = Math.floor(Date.now() / 1000);
     try {
-      return await routeRequest(request, env, url, Math.floor(Date.now() / 1000));
+      return await routeRequest(request, env, url, nowSeconds);
     } catch (error) {
-      console.error(`[${url.pathname}] Unhandled error:`, error);
+      console.error(`[${url.pathname}] Unhandled Worker error (${error instanceof Error ? error.name : "unknown"})`);
+      const provider = url.pathname.startsWith("/v1/messages") || url.pathname === "/chat"
+        ? "anthropic"
+        : url.pathname.startsWith("/tts")
+          ? "elevenlabs"
+          : url.pathname === "/transcribe-token"
+            ? "assemblyai"
+            : "worker";
+      await recordOperationalEvent(env.DB, null, provider, "unhandled_error", 500, nowSeconds);
       return spookyErrorResponse(500, SpookyErrorType.upstreamFailed, "Something went wrong on Spooky's server.");
     }
   },
@@ -273,10 +282,15 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     case "POST /tts-with-timestamps":
       return handleSpeech(request, url, env, userId, nowSeconds, "/with-timestamps");
     case "POST /transcribe-token":
-      return (
-        (await rateLimitedResponseIfOver(env, RATE_LIMITS.transcriptionTokensPerUser, userId, nowSeconds)) ??
-        fetchAssemblyAIToken(env)
-      );
+      {
+        const tokenResponse = (
+          (await rateLimitedResponseIfOver(env, RATE_LIMITS.transcriptionTokensPerUser, userId, nowSeconds)) ??
+          fetchAssemblyAIToken(env)
+        );
+        const response = await tokenResponse;
+        if (!response.ok) await recordOperationalEvent(env.DB, userId, "assemblyai", "request_failed", response.status, nowSeconds);
+        return response;
+      }
     case "POST /billing/checkout":
     case "POST /billing/portal":
       return handleBilling(route, request, env, userId, nowSeconds);
@@ -610,6 +624,7 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
   try {
     upstreamResponse = await forwardToAnthropic(requestBodyText, request.headers, env);
   } catch (error) {
+    await recordOperationalEvent(env.DB, userId, "anthropic", "request_failed", 0, nowSeconds);
     if (questionCreditReservation) {
       await refundCreditReservation(env.DB, questionCreditReservation.requestId, "question", nowSeconds, "provider-request-failed");
     }
@@ -619,6 +634,9 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
         .bind(taskCreditReservation.taskId, userId).run();
     }
     throw error;
+  }
+  if (!upstreamResponse.ok) {
+    await recordOperationalEvent(env.DB, userId, "anthropic", "request_failed", upstreamResponse.status, nowSeconds);
   }
   if (!upstreamResponse.ok && questionCreditReservation) {
     // Claude failed (overloaded, for example); the SDK may retry, and that retry pays instead.
@@ -730,6 +748,7 @@ function creditLifecycleStream(
         }
         controller.enqueue(result.value);
       } catch (error) {
+        await recordOperationalEvent(env.DB, userId, "anthropic", "request_failed", 0, nowSeconds);
         await settleRefund("stream-failed-before-answer");
         controller.error(error);
       }
@@ -774,7 +793,14 @@ async function handleSpeech(
   // Only voices the app offers, so nobody spends the owner's plan on an expensive library voice.
   const requestedVoiceId = request.headers.get("x-spooky-voice-id");
   const voiceId = requestedVoiceId && ALLOWED_VOICE_IDS.has(requestedVoiceId) ? requestedVoiceId : env.ELEVENLABS_VOICE_ID;
-  return forwardToElevenLabs(requestBodyText, url, env, endpointSuffix, voiceId);
+  try {
+    const response = await forwardToElevenLabs(requestBodyText, url, env, endpointSuffix, voiceId);
+    if (!response.ok) await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", response.status, nowSeconds);
+    return response;
+  } catch (error) {
+    await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", 0, nowSeconds);
+    throw error;
+  }
 }
 
 async function handleBilling(route: string, request: Request, env: Env, userId: string, nowSeconds: number): Promise<Response> {

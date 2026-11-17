@@ -62,7 +62,9 @@ This is the source of truth for the first public paid release. It records the de
 - **Done:** Resuming a saved walkthrough preserves its ledger but starts a new server task ID and reserves a fresh task credit. Free accounts are told that resuming a paid task requires Pro.
 - **Done:** Daily Worker cleanup now removes expired/revoked sessions and 12-month-old usage/task/admin/webhook metadata. Older credit grant records remain as billing history; old request-level credit events are deleted.
 - **Done:** Stripe Checkout is fail-closed until `STRIPE_TAX_ENABLED=true` and `STRIPE_ALLOWED_COUNTRIES` are configured. It enables Stripe automatic tax, collects needed billing-address fields, and denies Checkout requests whose Cloudflare IP country is outside the configured list.
+- **Done:** Added a content-free operational error feed to `/admin` for Worker, Anthropic, ElevenLabs, and AssemblyAI failures. The dashboard shows the last 100 errors and a 24-hour count; daily cleanup removes events after 12 months. Worker logs now omit raw upstream error bodies. This is error monitoring only; provider spend metering and the $100 hard cap remain open.
 - **Verified:** Latest Worker suite passes 59 tests, including owner allowlist, tax/country checkout gating, webhook duplicate/retry handling, daily reconciliation, session revocation, account deletion, and retention. Python suite passes 363 tests. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
+- **Verified:** Worker suite passes 59 tests after operational error feed and retention coverage; `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
 
 ### P0 — credits, subscriptions, and account correctness
 
@@ -70,7 +72,7 @@ This is the source of truth for the first public paid release. It records the de
 - Exercise failed payments, cancellation-at-period-end, unpaid/canceled status, refunds, and out-of-order events in Stripe test mode. The webhook inbox and daily subscription reconciliation are implemented, but require live test-mode validation.
 - Finish task recovery for computer-use/background-agent jobs: preserve progress at the 10-step cap, then resume through a new task credit without losing task history. Saved walkthrough resume is implemented.
 - Verify retries, cancellation, duplicate request IDs, and concurrent reservations/steps end to end.
-- Configure `ADMIN_EMAILS` with the owner email(s) before using `/admin`; without it, all admin access is denied. Add provider-spend and operational error metrics to this dashboard once their content-free event sources are implemented.
+- Configure `ADMIN_EMAILS` with the owner email(s) before using `/admin`; without it, all admin access is denied. Provider-spend metrics and the $100 hard cap remain unimplemented; operational error events are now visible in the dashboard.
 - Exercise session revocation and account deletion in the full desktop + Stripe test-mode flow, including active background task shutdown and cancellation failure handling.
 - Finish account-panel refresh behavior after usage and add task status/progress plus clearer daily-limit and monthly-exhaustion messaging.
 - Configure Stripe Tax, product tax category and registrations; set the reviewed country allowlist. The Worker gates checkout by Cloudflare request country, but launch verification must check that this policy matches actual billing-address country behavior. Ensure live product/price and webhook configuration match $15 USD monthly.
