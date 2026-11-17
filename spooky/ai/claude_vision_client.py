@@ -219,7 +219,9 @@ class ClaudeVisionClient:
                 timeout=120.0,
             )
 
-    def _worker_request_headers(self, request_kind: str, task_id: str | None = None, task_kind: str | None = None) -> dict:
+    def _worker_request_headers(
+        self, request_kind: str, task_id: str | None = None, task_kind: str | None = None, model_choice: str | None = None
+    ) -> dict:
         """Empty in direct mode, so requests to api.anthropic.com are exactly as before."""
         if not self.app_configuration.is_using_worker_proxy:
             return {}
@@ -230,6 +232,8 @@ class ClaudeVisionClient:
             request_headers["x-spooky-task-id"] = task_id
         if task_kind:
             request_headers["x-spooky-task-kind"] = task_kind
+        if model_choice:
+            request_headers["x-spooky-model-choice"] = model_choice
         return request_headers
 
     def new_task_client(self, task_kind: str = "background_agent") -> "TaskClaudeClient":
@@ -276,6 +280,7 @@ class ClaudeVisionClient:
         allow_web_search: bool = False,
         request_kind: str = REQUEST_KIND_QUESTION,
         task_id: str | None = None,
+        model_choice: str | None = None,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
@@ -316,7 +321,7 @@ class ClaudeVisionClient:
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
             "output_config": {"effort": effort},
-            "extra_headers": self._worker_request_headers(request_kind, task_id),
+            "extra_headers": self._worker_request_headers(request_kind, task_id, model_choice=model_choice),
         }
         if allow_web_search:
             stream_arguments["tools"] = [WEB_SEARCH_TOOL]

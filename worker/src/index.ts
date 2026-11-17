@@ -541,11 +541,23 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
     }
     const requestPayload = JSON.parse(requestBodyText) as { model?: string };
     const model = requestPayload.model;
-    const credits = model === "claude-haiku-5-5" ? 1 : 3;
+    const requestedModelChoice = request.headers.get("x-spooky-model-choice");
+    if (requestedModelChoice && !["auto", "claude-haiku-5-5", "claude-sonnet-5-5"].includes(requestedModelChoice)) {
+      return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "That question model choice isn't available.");
+    }
+    if (
+      (requestedModelChoice === "claude-haiku-5-5" && model !== "claude-haiku-5-5") ||
+      (requestedModelChoice === "claude-sonnet-5-5" && model !== "claude-sonnet-5-5")
+    ) {
+      return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "The selected model doesn't match this request.");
+    }
     if (user.plan !== "pro" && model !== "claude-haiku-5-5") {
       return spookyErrorResponse(403, SpookyErrorType.invalidRequest, "Free accounts can use Haiku. Upgrade to Pro to choose another model.");
     }
     const isPro = user.plan === "pro";
+    const credits = isPro && requestedModelChoice
+      ? requestedModelChoice === "claude-haiku-5-5" ? 1 : 3
+      : model === "claude-haiku-5-5" ? 1 : 3;
     const periodKey = isPro
       ? user.billing_period_start && user.billing_period_end && user.billing_period_end > nowSeconds
         ? `pro:${user.billing_period_start}`

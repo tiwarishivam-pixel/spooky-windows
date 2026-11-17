@@ -35,5 +35,7 @@ To host the installer somewhere else, replace that address in `index.html` (it a
 
 ## Before launch
 
-- Prices and plan limits are in the `pricing` section of `index.html`. Pro shows "Coming soon" until payments exist.
-- The FAQ describes hands-free listening for "hey spooky" on the PC, and Windows' "More info, Run anyway" prompt for an installer that isn't code-signed yet. Update those answers if that changes.
+- Prices, weighted question credits, task credits, and UTC reset rules are in the `pricing` and FAQ sections of `index.html`; Pro shows "Coming soon" until payments are configured.
+- The FAQ explains that possible wake-phrase audio is sent to AssemblyAI for confirmation, while the wake-phrase detector runs locally. Keep this wording aligned with any voice pipeline changes.
+- Add reviewed privacy, terms, billing/cancellation, and refund pages and link them here before accepting payments. Add the real support email and feedback form URL after the owner selects them.
+- The Windows SmartScreen FAQ currently describes an unsigned installer. Update it after the signed installer is built and verified.

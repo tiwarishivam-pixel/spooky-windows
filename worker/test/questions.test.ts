@@ -138,6 +138,36 @@ test("Pro Sonnet answers use three credits and Free Sonnet requests are refused"
   assert.equal(balance.balance, 147);
 });
 
+test("Pro Auto is charged three credits even when the router selects Haiku", async () => {
+  const { env, sessionToken } = await setUpSignedInUser();
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "auto-choice", nowSeconds: start, reason: "test" });
+
+  const autoHaiku = await callWorker(env, "POST", "/v1/messages", {
+    body: questionBody("claude-haiku-5-5"),
+    headers: { ...bearer(sessionToken), "x-spooky-model-choice": "auto" },
+  });
+  assert.equal(autoHaiku.status, 200);
+  await autoHaiku.text();
+  assert.equal(env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type='question' AND period_key=?1").get(`pro:${start}`)?.balance, 147);
+
+  const forcedHaiku = await callWorker(env, "POST", "/v1/messages", {
+    body: questionBody("claude-haiku-5-5"),
+    headers: { ...bearer(sessionToken), "x-spooky-model-choice": "claude-haiku-5-5" },
+  });
+  assert.equal(forcedHaiku.status, 200);
+  await forcedHaiku.text();
+  assert.equal(env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type='question' AND period_key=?1").get(`pro:${start}`)?.balance, 146);
+
+  const mismatchedChoice = await callWorker(env, "POST", "/v1/messages", {
+    body: questionBody("claude-sonnet-5-5"),
+    headers: { ...bearer(sessionToken), "x-spooky-model-choice": "claude-haiku-5-5" },
+  });
+  assert.equal(mismatchedChoice.status, 400);
+});
+
 test("a new month starts again from 30", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
   env.DB.sqlite.exec("UPDATE users SET usage_month = '2000-01', questions_used = 30, helper_requests_used = 50");

@@ -1186,6 +1186,9 @@ class CompanionManager(QObject):
             if is_walkthrough_step and self.walkthrough_controller.ledger
             else str(uuid.uuid4()) if is_walkthrough_start else None
         )
+        selected_model = self.user_preferences.selected_claude_model
+        account_status = self.spooky_account.account_status
+        question_model_choice = selected_model if account_status is None or account_status.is_pro else "claude-haiku-5-5"
         model_route = self._pick_model_route(transcript, is_walkthrough_step, is_walkthrough_start)
         now = time.monotonic()
         response_timing = ResponseTiming(
@@ -1206,6 +1209,7 @@ class CompanionManager(QObject):
                 is_walkthrough_start,
                 walkthrough_task_id,
                 model_route,
+                question_model_choice,
                 response_timing,
                 should_show_captions,
             ),
@@ -1346,6 +1350,7 @@ class CompanionManager(QObject):
         is_walkthrough_start: bool,
         walkthrough_task_id: str | None,
         model_route: ModelRoute,
+        question_model_choice: str,
         response_timing: ResponseTiming,
         should_show_captions: bool,
     ) -> None:
@@ -1461,6 +1466,7 @@ class CompanionManager(QObject):
                     REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else REQUEST_KIND_QUESTION
                 ),
                 task_id=walkthrough_task_id,
+                model_choice=None if is_walkthrough_step or is_walkthrough_start else question_model_choice,
             )
             if cancellation_event.is_set():
                 return

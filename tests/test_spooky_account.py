@@ -281,11 +281,13 @@ def test_a_question_carries_the_token_and_out_of_questions_is_its_own_error(tmp_
             user_prompt="what is this?",
             on_text_chunk=lambda accumulated_text: None,
             cancellation_event=threading.Event(),
+            model_choice="auto",
         )
     question_request = recording_transport.received_requests[0]
     assert question_request.headers["authorization"] == "Bearer spooky1.payload.signature"
     assert question_request.headers["x-spooky-app-secret"] == "app-secret"
     assert question_request.headers["x-spooky-request-kind"] == "question"
+    assert question_request.headers["x-spooky-model-choice"] == "auto"
     # The panel now shows none left, without waiting for the next refresh.
     assert spooky_account.account_status.questions_left_this_month == 0
     assert spooky_account.account_status.is_out_of_questions
