@@ -42,7 +42,7 @@ export function isBillingConfigured(env: Env): boolean {
 
 async function callStripe(
   env: Env,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   formFields?: Record<string, string>,
   idempotencyKey?: string
@@ -121,6 +121,12 @@ export async function createBillingPortalUrl(env: Env, user: UserRow, workerOrig
     return_url: `${workerOrigin}/billing/return`,
   });
   return portalSession.url;
+}
+
+/** Cancels a subscription immediately as part of a confirmed account deletion. */
+export async function cancelStripeSubscription(env: Env, subscriptionId: string): Promise<void> {
+  if (!env.STRIPE_SECRET_KEY) throw new StripeRequestError("Stripe cancellation is not configured.", 503);
+  await callStripe(env, "DELETE", `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`);
 }
 
 // MARK: - Webhook

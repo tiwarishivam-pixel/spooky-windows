@@ -83,6 +83,14 @@ class FakeWorker:
             return httpx.Response(200, json={"session_token": "spooky1.payload.signature", "account": FREE_ACCOUNT_JSON})
         if request.url.path == "/account":
             return self.account_response
+        if request.url.path == "/account/sessions":
+            return httpx.Response(200, json={"sessions": [{"id": "session-1", "current": True}]})
+        if request.url.path == "/account/sessions/revoke":
+            return httpx.Response(200, json={"revoked": True})
+        if request.url.path == "/account/sessions/revoke-others":
+            return httpx.Response(200, json={"revoked_count": 2})
+        if request.url.path == "/account/delete":
+            return httpx.Response(200, json={"deleted": True})
         if request.url.path == "/billing/checkout":
             return httpx.Response(200, json={"url": "https://checkout.stripe.com/c/pay/cs_test_1"})
         return httpx.Response(404)
@@ -115,6 +123,7 @@ def test_signing_in_stores_the_token_encrypted_and_the_next_launch_reads_it(tmp_
     assert json.loads(fake_worker.received_requests[0].content) == {"email": "asker@example.com"}
 
     account_status = spooky_account.verify_sign_in_code("asker@example.com", "123456")
+    assert json.loads(fake_worker.received_requests[-1].content)["device_label"] == "Spooky for Windows"
     assert account_status.questions_left_this_month == 27
     assert spooky_account.worker_request_headers() == {
         "x-spooky-app-secret": "app-secret",
@@ -126,6 +135,21 @@ def test_signing_in_stores_the_token_encrypted_and_the_next_launch_reads_it(tmp_
     next_launch_account = make_account(tmp_path, FakeWorker())
     assert next_launch_account.session_token == "spooky1.payload.signature"
     assert next_launch_account.signed_in_email == "asker@example.com"
+
+
+def test_signed_in_users_can_manage_sessions_and_delete_their_account(tmp_path):
+    fake_worker = FakeWorker()
+    spooky_account = signed_in_account(tmp_path, fake_worker)
+    assert spooky_account.list_sessions() == [{"id": "session-1", "current": True}]
+    assert spooky_account.revoke_session("another-session")
+    assert json.loads(fake_worker.received_requests[-1].content) == {"session_id": "another-session"}
+    assert spooky_account.revoke_other_sessions() == 2
+
+    result = spooky_account.delete_account()
+    assert result["deleted"] is True
+    assert not spooky_account.is_signed_in
+    assert not (tmp_path / "account.json").exists()
+    assert fake_worker.received_requests[-1].url.path == "/account/delete"
 
 
 def test_a_wrong_code_explains_itself_and_signs_nobody_in(tmp_path):

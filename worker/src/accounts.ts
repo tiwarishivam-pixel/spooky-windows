@@ -13,7 +13,7 @@
 
 import type { D1Database, Env } from "./environment.ts";
 import { RATE_LIMITS, checkRateLimit } from "./rate-limits.ts";
-import { createSessionToken, bytesToHex, constantTimeEqual, hmacSha256 } from "./session-tokens.ts";
+import { createSessionToken, bytesToHex, constantTimeEqual, hashSessionToken, hmacSha256, SESSION_TOKEN_LIFETIME_SECONDS } from "./session-tokens.ts";
 import { SignInEmailNotConfiguredError, deliverSignInCode } from "./sign-in-email.ts";
 import { SpookyErrorType, jsonResponse, rateLimitedResponse, spookyErrorResponse } from "./worker-responses.ts";
 
@@ -305,8 +305,18 @@ export async function handleSignInCodeVerification(
     throw new Error(`User row missing right after creating it for ${email}`);
   }
 
+  const sessionToken = await createSessionToken(user.id, env.SESSION_SIGNING_SECRET, nowSeconds);
+  const sessionId = crypto.randomUUID();
+  const deviceLabel = typeof requestBody.device_label === "string"
+    ? requestBody.device_label.trim().slice(0, 64) || "Spooky app"
+    : "Spooky app";
+  await env.DB.prepare(
+    "INSERT INTO account_sessions (id, user_id, token_hash, issued_at, expires_at, device_label) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+  ).bind(sessionId, user.id, await hashSessionToken(sessionToken), nowSeconds, nowSeconds + SESSION_TOKEN_LIFETIME_SECONDS, deviceLabel).run();
+
   return jsonResponse({
-    session_token: await createSessionToken(user.id, env.SESSION_SIGNING_SECRET, nowSeconds),
+    session_token: sessionToken,
+    session_id: sessionId,
     account: describeAccount(user, nowSeconds),
   });
 }

@@ -214,7 +214,9 @@ class SpookyAccount:
         self._call_worker("POST", "/auth/start", {"email": email.strip()})
 
     def verify_sign_in_code(self, email: str, code: str) -> AccountStatus:
-        response_body = self._call_worker("POST", "/auth/verify", {"email": email.strip(), "code": code.strip()})
+        response_body = self._call_worker(
+            "POST", "/auth/verify", {"email": email.strip(), "code": code.strip(), "device_label": "Spooky for Windows"}
+        )
         account_status = AccountStatus.from_worker_json(response_body["account"])
         with self.state_lock:
             self.session_token = response_body["session_token"]
@@ -243,9 +245,39 @@ class SpookyAccount:
     def create_billing_portal_url(self) -> str:
         return self._call_worker("POST", "/billing/portal")["url"]
 
+    def list_sessions(self) -> list[dict]:
+        return self._call_worker("GET", "/account/sessions").get("sessions", [])
+
+    def revoke_session(self, session_id: str) -> bool:
+        return bool(self._call_worker("POST", "/account/sessions/revoke", {"session_id": session_id}).get("revoked"))
+
+    def revoke_other_sessions(self) -> int:
+        return int(self._call_worker("POST", "/account/sessions/revoke-others", {}).get("revoked_count", 0))
+
+    def delete_account(self) -> dict:
+        result = self._call_worker("POST", "/account/delete", {})
+        self._forget_session()
+        logger.info("Account deleted")
+        return result
+
     def sign_out(self) -> None:
         logger.info("Signed out")
+        with self.state_lock:
+            token = self.session_token
+        if token:
+            # Revoke remotely without holding the tray UI open for a network round trip.
+            threading.Thread(target=self._revoke_server_session, args=(token,), daemon=True).start()
         self._forget_session()
+
+    def _revoke_server_session(self, token: str) -> None:
+        request_headers = {}
+        if self.app_configuration.worker_app_secret:
+            request_headers["x-spooky-app-secret"] = self.app_configuration.worker_app_secret
+        request_headers["authorization"] = f"Bearer {token}"
+        try:
+            self.http_client.post(f"{self.app_configuration.worker_base_url}/auth/revoke", headers=request_headers)
+        except httpx.HTTPError as error:
+            logger.info("Could not revoke the signed-out session remotely: %s", type(error).__name__)
 
     def _call_worker(self, method: str, path: str, json_body: dict | None = None) -> dict:
         try:

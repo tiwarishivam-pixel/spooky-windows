@@ -11,6 +11,11 @@
 const TOKEN_PREFIX = "spooky1";
 export const SESSION_TOKEN_LIFETIME_SECONDS = 180 * 24 * 60 * 60;
 
+/** Stores only a one-way digest of bearer tokens in D1. */
+export async function hashSessionToken(token: string): Promise<string> {
+  return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))));
+}
+
 export interface SessionTokenClaims {
   userId: string;
   issuedAt: number;
@@ -18,7 +23,7 @@ export interface SessionTokenClaims {
 }
 
 export async function createSessionToken(userId: string, signingSecret: string, nowSeconds: number): Promise<string> {
-  const payloadJson = JSON.stringify({ sub: userId, iat: nowSeconds, exp: nowSeconds + SESSION_TOKEN_LIFETIME_SECONDS });
+  const payloadJson = JSON.stringify({ sub: userId, iat: nowSeconds, exp: nowSeconds + SESSION_TOKEN_LIFETIME_SECONDS, jti: crypto.randomUUID() });
   const encodedPayload = encodeBase64Url(new TextEncoder().encode(payloadJson));
   const signedPart = `${TOKEN_PREFIX}.${encodedPayload}`;
   const signature = await hmacSha256(signingSecret, signedPart);

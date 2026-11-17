@@ -18,6 +18,7 @@ export interface TestDatabase extends D1Database {
 
 export function createTestDatabase(): TestDatabase {
   const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON");
   for (const migrationSql of MIGRATION_SQL) {
     sqlite.exec(migrationSql);
   }

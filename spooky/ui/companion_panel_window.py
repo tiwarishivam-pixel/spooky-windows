@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -479,6 +480,15 @@ class CompanionPanelWindow(QWidget):
         sign_out_button.clicked.connect(self._sign_out)
         sign_out_row.addWidget(sign_out_button)
         self.panel_layout.addLayout(sign_out_row)
+        device_button = _make_button("Manage signed-in devices", "linkButton")
+        device_button.clicked.connect(lambda: self._load_device_sessions(device_button))
+        self.panel_layout.addWidget(device_button)
+        revoke_devices_button = _make_button("Sign out other devices", "linkButton")
+        revoke_devices_button.clicked.connect(lambda: self._confirm_revoke_other_sessions(revoke_devices_button))
+        self.panel_layout.addWidget(revoke_devices_button)
+        delete_button = _make_button("Delete account…", "linkButton")
+        delete_button.clicked.connect(lambda: self._confirm_account_deletion(delete_button))
+        self.panel_layout.addWidget(delete_button)
 
     def _open_billing_page(self, clicked_button: QPushButton, create_page_url, message_once_open: str) -> None:
         """Stripe Checkout or the Customer Portal, opened in the browser."""
@@ -493,6 +503,76 @@ class CompanionPanelWindow(QWidget):
         self.sign_in_email_draft = ""
         self._set_account_message("", is_error=False)
         self.companion_manager.sign_out()
+
+    def _load_device_sessions(self, button: QPushButton) -> None:
+        account = self.companion_manager.spooky_account
+        if account is None:
+            return
+        self._start_account_request(
+            button,
+            "Loading…",
+            account.list_sessions,
+            lambda sessions: self._show_device_sessions(button, sessions),
+        )
+
+    def _show_device_sessions(self, button: QPushButton, sessions: list[dict]) -> None:
+        if not sessions:
+            message = "There are no active device sessions."
+        else:
+            lines = []
+            for session in sessions:
+                current = " (this device)" if session.get("current") else ""
+                label = session.get("device_label") or "Spooky app"
+                issued = session.get("issued_at")
+                if issued:
+                    label += f" · signed in {datetime.fromtimestamp(issued).strftime('%b %d, %Y')}"
+                lines.append(f"• {label}{current}")
+            message = "\n".join(lines)
+        QMessageBox.information(self, "Signed-in devices", message)
+
+    def _confirm_revoke_other_sessions(self, button: QPushButton) -> None:
+        account = self.companion_manager.spooky_account
+        if account is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Sign out other devices?",
+            "Other signed-in devices will need to sign in again. This device stays signed in.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_account_request(
+            button,
+            "Signing out…",
+            account.revoke_other_sessions,
+            lambda count: self._set_account_message(f"Signed out {count} other device session(s).", is_error=False),
+        )
+
+    def _confirm_account_deletion(self, button: QPushButton) -> None:
+        account = self.companion_manager.spooky_account
+        if account is None:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Delete Spooky account?",
+            "This cancels Pro immediately and permanently deletes your Spooky account, credits, and app data. Billing records Stripe must retain may remain there. This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_account_request(
+            button,
+            "Deleting…",
+            account.delete_account,
+            lambda _result: self._finish_account_deletion(),
+        )
+
+    def _finish_account_deletion(self) -> None:
+        self.companion_manager.delete_account_local_data()
+        self._set_account_message("Account and local conversation data deleted.", is_error=False)
 
     def _start_account_request(self, clicked_button: QPushButton, busy_text: str, account_request, on_success) -> None:
         """Runs the account call in the background, with the button showing it's busy meanwhile."""

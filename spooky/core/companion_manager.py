@@ -1701,6 +1701,16 @@ class CompanionManager(QObject):
         self.conversation_history = []
         logger.info("Memory: forgot everything, as the user asked")
 
+    def delete_account_local_data(self) -> None:
+        """Clear local user context after the Worker has deleted the account."""
+        self.walkthrough_controller.stop(announce=False)
+        self.user_memory.forget_everything()
+        self.conversation_history = []
+        try:
+            WALKTHROUGH_LEDGER_FILE_PATH.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("Could not remove the saved walkthrough after account deletion: %s", type(error).__name__)
+
     def _show_caption(self, cancellation_event: threading.Event, piece_text: str, speech_timing: SpeechTiming) -> None:
         if not cancellation_event.is_set():
             self.captions_window.show_piece(piece_text, speech_timing)

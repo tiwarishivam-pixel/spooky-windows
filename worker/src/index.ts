@@ -53,7 +53,7 @@ import type { Env } from "./environment.ts";
 import { ADMIN_PAGE, getAdminEvents, getAdminOverview, getAdminUserDetails, isAdminEmail, recordAdminAction, searchAdminUsers } from "./admin-dashboard.ts";
 import { RATE_LIMITS, checkRateLimit, deleteExpiredRows } from "./rate-limits.ts";
 import type { RateLimit } from "./rate-limits.ts";
-import { verifySessionToken } from "./session-tokens.ts";
+import { hashSessionToken, verifySessionToken } from "./session-tokens.ts";
 import {
   StripeRequestError,
   createBillingPortalUrl,
@@ -61,6 +61,7 @@ import {
   handleStripeEvent,
   isBillingConfigured,
   reconcileStripeSubscriptions,
+  cancelStripeSubscription,
   verifyStripeSignature,
 } from "./stripe-billing.ts";
 import { fetchAssemblyAIToken, forwardToAnthropic, forwardToElevenLabs } from "./upstream-proxies.ts";
@@ -98,6 +99,12 @@ const ROUTES_NEEDING_A_SESSION = new Set([
   "GET /admin/api/overview",
   "GET /admin/api/events",
   "GET /admin/api/users",
+  "GET /account/sessions",
+  "POST /account/sessions/revoke",
+  "POST /account/sessions/revoke-others",
+  "POST /account/delete",
+  "POST /auth/revoke",
+  "POST /admin/auth/revoke",
 ]);
 
 interface ExecutionContext {
@@ -197,6 +204,17 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     }
   }
 
+  if (route === "POST /admin/auth/revoke") {
+    const adminUserId = await authenticate(request, env, nowSeconds);
+    if (!adminUserId) return signInRequiredResponse();
+    const admin = await findUserById(env.DB, adminUserId);
+    if (!admin || !isAdminEmail(admin.email, env.ADMIN_EMAILS)) {
+      return spookyErrorResponse(403, SpookyErrorType.signInRequired, "Admin access is not enabled for this account.");
+    }
+    await revokeCurrentSession(request, env);
+    return jsonResponse({ revoked: true });
+  }
+
   const ipAddress = request.headers.get("cf-connecting-ip") ?? "unknown";
   if (route === "POST /auth/start") {
     return handleSignInCodeRequest(env, await readJsonObject(request), ipAddress, nowSeconds);
@@ -234,6 +252,17 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
   switch (route) {
     case "GET /account":
       return handleAccount(env, userId, nowSeconds);
+    case "GET /account/sessions":
+      return listAccountSessions(request, env, userId, nowSeconds);
+    case "POST /account/sessions/revoke":
+      return revokeAccountSession(request, env, userId, await readJsonObject(request));
+    case "POST /account/sessions/revoke-others":
+      return revokeOtherAccountSessions(request, env, userId, nowSeconds);
+    case "POST /account/delete":
+      return deleteAccount(request, env, userId, nowSeconds);
+    case "POST /auth/revoke":
+      await revokeCurrentSession(request, env);
+      return jsonResponse({ revoked: true });
     case "POST /v1/messages":
     case "POST /chat":
       return handleClaudeRequest(request, env, userId, nowSeconds);
@@ -271,7 +300,85 @@ async function authenticate(request: Request, env: Env, nowSeconds: number): Pro
     return null;
   }
   const claims = await verifySessionToken(bearerMatch[1], env.SESSION_SIGNING_SECRET, nowSeconds);
-  return claims?.userId ?? null;
+  if (!claims) return null;
+  const activeSession = await env.DB.prepare(
+    `SELECT id FROM account_sessions WHERE user_id = ?1 AND token_hash = ?2
+      AND revoked_at IS NULL AND expires_at > ?3`
+  ).bind(claims.userId, await hashSessionToken(bearerMatch[1]), nowSeconds).first<{ id: string }>();
+  return activeSession ? claims.userId : null;
+}
+
+function getBearerToken(request: Request): string | null {
+  return /^Bearer\s+(\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
+}
+
+async function revokeCurrentSession(request: Request, env: Env): Promise<void> {
+  const token = getBearerToken(request);
+  if (!token) return;
+  await env.DB.prepare("UPDATE account_sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL")
+    .bind(Math.floor(Date.now() / 1000), await hashSessionToken(token)).run();
+}
+
+async function listAccountSessions(request: Request, env: Env, userId: string, nowSeconds: number): Promise<Response> {
+  const token = getBearerToken(request);
+  if (!token) return signInRequiredResponse();
+  const tokenHash = await hashSessionToken(token);
+  const sessions = await env.DB.prepare(
+    `SELECT id, device_label, issued_at, expires_at, CASE WHEN token_hash = ?2 THEN 1 ELSE 0 END AS current
+     FROM account_sessions WHERE user_id = ?1 AND revoked_at IS NULL AND expires_at > ?3 ORDER BY issued_at DESC`
+  ).bind(userId, tokenHash, nowSeconds).all();
+  return jsonResponse({ sessions: sessions.results });
+}
+
+async function revokeAccountSession(request: Request, env: Env, userId: string, body: Record<string, unknown>): Promise<Response> {
+  const sessionId = typeof body.session_id === "string" ? body.session_id : "";
+  if (!sessionId) return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "Choose a device session to revoke.");
+  const token = getBearerToken(request);
+  if (token) {
+    const current = await env.DB.prepare("SELECT id FROM account_sessions WHERE token_hash = ?1").bind(await hashSessionToken(token)).first<{ id: string }>();
+    if (current?.id === sessionId) return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "Use Sign out to revoke this device.");
+  }
+  const result = await env.DB.prepare(
+    "UPDATE account_sessions SET revoked_at = ?1 WHERE id = ?2 AND user_id = ?3 AND revoked_at IS NULL"
+  ).bind(Math.floor(Date.now() / 1000), sessionId, userId).run();
+  return jsonResponse({ revoked: result.meta.changes === 1 });
+}
+
+async function revokeOtherAccountSessions(request: Request, env: Env, userId: string, nowSeconds: number): Promise<Response> {
+  const token = getBearerToken(request);
+  if (!token) return signInRequiredResponse();
+  const result = await env.DB.prepare(
+    `UPDATE account_sessions SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL
+      AND token_hash != ?3`
+  ).bind(nowSeconds, userId, await hashSessionToken(token)).run();
+  return jsonResponse({ revoked_count: result.meta.changes });
+}
+
+async function deleteAccount(request: Request, env: Env, userId: string, nowSeconds: number): Promise<Response> {
+  const user = await findUserById(env.DB, userId);
+  if (!user) return signInRequiredResponse();
+  if (user.stripe_subscription_id) {
+    try {
+      await cancelStripeSubscription(env, user.stripe_subscription_id);
+    } catch (error) {
+      if (error instanceof StripeRequestError) {
+        console.error("[account/delete] Stripe subscription cancellation failed", error.status);
+        return spookyErrorResponse(503, SpookyErrorType.upstreamFailed, "We couldn't cancel your subscription yet. Your account is still active; try again shortly or contact support.");
+      }
+      throw error;
+    }
+  }
+  const token = getBearerToken(request);
+  if (token) {
+    await env.DB.prepare("UPDATE account_sessions SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL")
+      .bind(nowSeconds, userId).run();
+  }
+  await env.DB.prepare("UPDATE admin_audit_events SET target_user_id = NULL WHERE target_user_id = ?1").bind(userId).run();
+  await env.DB.prepare("DELETE FROM sign_in_codes WHERE email = ?1").bind(user.email).run();
+  await env.DB.prepare("DELETE FROM rate_limit_windows WHERE bucket = ?1").bind(`sign-in-code-email:${user.email}`).run();
+  await env.DB.prepare("DELETE FROM rate_limit_windows WHERE bucket LIKE ?1").bind(`%:${userId}`).run();
+  await env.DB.prepare("DELETE FROM users WHERE id = ?1").bind(userId).run();
+  return jsonResponse({ deleted: true, billing_records: "retained by Stripe where required" });
 }
 
 function signInRequiredResponse(): Response {
