@@ -696,7 +696,7 @@ function requestIdForAttempt(request: Request): string {
     : baseId;
 }
 
-/** Charge only when Claude sends answer text; release a reservation if the stream fails first. */
+/** Charge questions on answer text and tasks on their first answer/action; refund if none starts. */
 function creditLifecycleStream(
   source: ReadableStream<Uint8Array> | null,
   env: Env,
@@ -737,16 +737,29 @@ function creditLifecycleStream(
         pending += decoder.decode(result.value, { stream: true });
         const events = pending.split(/\r?\n\r?\n/);
         pending = events.pop() ?? "";
-        const hasAnswerText = events.some((event) => event.split(/\r?\n/).some((line) => {
-          if (!line.startsWith("data:")) return false;
-          try {
-            const parsed = JSON.parse(line.slice(5).trim());
-            return parsed?.type === "content_block_delta" && parsed?.delta?.type === "text_delta" && parsed?.delta?.text;
-          } catch {
-            return false;
-          }
-        }));
-        if (!committed && hasAnswerText) {
+        const eventData = events.flatMap((event) => event.split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .flatMap((line) => {
+            try {
+              return [JSON.parse(line.slice(5).trim())];
+            } catch {
+              return [];
+            }
+          }));
+        const hasAnswerText = eventData.some((parsed) =>
+          parsed?.type === "content_block_delta" && parsed?.delta?.type === "text_delta" && parsed?.delta?.text
+        );
+        const hasTaskStep = eventData.some((parsed) =>
+          (parsed?.type === "content_block_delta" && parsed?.delta?.type === "text_delta" && parsed?.delta?.text) ||
+          (parsed?.type === "content_block_start" &&
+            ["tool_use", "server_tool_use"].includes(parsed?.content_block?.type))
+        );
+        const shouldSettle = reservationType === "question"
+          ? hasAnswerText
+          : reservationType === "task" || taskId !== null
+            ? hasTaskStep
+            : false;
+        if (!committed && shouldSettle) {
           if (reservationType) {
             committed = await commitCreditReservation(env.DB, requestId, reservationType, nowSeconds);
           }

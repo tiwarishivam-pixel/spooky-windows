@@ -347,6 +347,38 @@ test("starting a task uses one task credit, not a question credit", async () => 
   assert.equal((await account()).task_credits_left, 4);
 });
 
+test("task start and continuation tool-use events charge and count as steps without text", async () => {
+  const { env, sessionToken: token } = await setUpSignedInUser({}, () => new Response(
+    [
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tool_1","name":"web_search","input":{}}}',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}',
+      'event: message_stop\ndata: {"type":"message_stop"}',
+    ].join("\n\n") + "\n\n",
+    { status: 200, headers: { "content-type": "text/event-stream" } }
+  ));
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(env.DB, { userId, creditType: "task", credits: 5, periodKey: `pro:${start}`, idempotencyKey: "tool-task-credits", nowSeconds: start, reason: "test" });
+  const taskId = "tool-use-task";
+  const started = await callWorker(env, "POST", "/v1/messages", {
+    bodyText: helperBody({ tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 8 }] }),
+    headers: { ...bearer(token, "agent-task"), "x-spooky-task-id": taskId, "x-spooky-task-kind": "background_agent" },
+  });
+  assert.equal(started.status, 200);
+  await started.text();
+  assert.equal(env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type='task' AND period_key=?1").get(`pro:${start}`)?.balance, 4);
+  assert.equal(env.DB.sqlite.prepare("SELECT steps_used FROM paid_tasks WHERE id=?1").get(taskId)?.steps_used, 1);
+
+  const continued = await callWorker(env, "POST", "/v1/messages", {
+    bodyText: helperBody({ messages: [{ role: "user", content: "task" }, { role: "assistant", content: [{ type: "tool_use", id: "tool_1", name: "web_search", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "tool_1", content: "results" }] }] }),
+    headers: { ...bearer(token, "agent-step"), "x-spooky-task-id": taskId },
+  });
+  assert.equal(continued.status, 200);
+  await continued.text();
+  assert.equal(env.DB.sqlite.prepare("SELECT steps_used FROM paid_tasks WHERE id=?1").get(taskId)?.steps_used, 2);
+});
+
 test("task status updates are session-bound and visible in stored task history", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
   const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
