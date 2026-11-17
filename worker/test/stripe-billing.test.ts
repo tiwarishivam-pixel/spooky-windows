@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { bytesToHex, hmacSha256 } from "../src/session-tokens.ts";
-import { STRIPE_API_VERSION, verifyStripeSignature } from "../src/stripe-billing.ts";
+import { STRIPE_API_VERSION, reconcileStripeSubscriptions, verifyStripeSignature } from "../src/stripe-billing.ts";
 import {
   TEST_STRIPE_PRO_PRICE_ID,
   TEST_STRIPE_WEBHOOK_SECRET,
@@ -190,6 +190,38 @@ test("a renewal invoice (newer API shape) keeps the subscription in step", async
     data: { object: { id: "in_1", parent: { subscription_details: { subscription: "sub_test_1" } } } },
   });
   assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger WHERE event_type = 'grant' AND period_key LIKE 'pro:%'").get()?.count, 2);
+});
+
+test("webhook receipts skip an already processed event and record a retry after failure", async () => {
+  const { env, sessionToken } = await setUpSignedInUser();
+  mock.method(console, "error", () => {});
+  await callWorker(env, "POST", "/billing/checkout", { headers: bearer(sessionToken) });
+  const event = { id: "evt_receipt", type: "customer.subscription.updated", data: { object: { id: "sub_receipt" } } };
+  const failed = await sendWebhook(env, event);
+  assert.equal(failed.status, 500);
+  let receipt = { ...env.DB.sqlite.prepare("SELECT processing_status, attempt_count, last_error FROM stripe_webhook_events WHERE event_id = ?1").get("evt_receipt") as any };
+  assert.deepEqual(receipt, { processing_status: "failed", attempt_count: 1, last_error: "stripe-404" });
+
+  fakeSubscription("sub_receipt", "cus_test_1", "active");
+  const processed = await sendWebhook(env, event);
+  assert.equal(processed.status, 200);
+  receipt = { ...env.DB.sqlite.prepare("SELECT processing_status, attempt_count, last_error FROM stripe_webhook_events WHERE event_id = ?1").get("evt_receipt") as any };
+  assert.deepEqual(receipt, { processing_status: "processed", attempt_count: 2, last_error: null });
+  const requestCount = stripeRequests("/v1/subscriptions/").length;
+  const duplicate = await sendWebhook(env, event);
+  assert.deepEqual(await duplicate.json(), { received: true, duplicate: true });
+  assert.equal(stripeRequests("/v1/subscriptions/").length, requestCount);
+});
+
+test("daily Stripe reconciliation refreshes stale linked subscriptions", async () => {
+  const { env, sessionToken } = await setUpSignedInUser();
+  await callWorker(env, "POST", "/billing/checkout", { headers: bearer(sessionToken) });
+  fakeSubscription("sub_reconcile", "cus_test_1", "active");
+  env.DB.sqlite.prepare("UPDATE users SET stripe_subscription_id = ?1, stripe_last_synced_at = NULL WHERE stripe_customer_id = ?2").run("sub_reconcile", "cus_test_1");
+  const result = await reconcileStripeSubscriptions(env, 1_900_000_000);
+  assert.deepEqual(result, { checked: 1, failed: 0 });
+  assert.equal(userPlan(env).plan, "pro");
+  assert.equal(env.DB.sqlite.prepare("SELECT stripe_last_synced_at FROM users").get()?.stripe_last_synced_at, 1_900_000_000);
 });
 
 test("an unsigned or wrongly signed webhook changes nothing", async () => {

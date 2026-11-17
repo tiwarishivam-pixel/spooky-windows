@@ -60,6 +60,7 @@ import {
   createProCheckoutUrl,
   handleStripeEvent,
   isBillingConfigured,
+  reconcileStripeSubscriptions,
   verifyStripeSignature,
 } from "./stripe-billing.ts";
 import { fetchAssemblyAIToken, forwardToAnthropic, forwardToElevenLabs } from "./upstream-proxies.ts";
@@ -116,7 +117,11 @@ export default {
 
   // Daily (see [triggers] in wrangler.toml): drops old rate limit windows and expired codes.
   async scheduled(_controller: unknown, env: Env, executionContext: ExecutionContext): Promise<void> {
-    executionContext.waitUntil(deleteExpiredRows(env.DB, Math.floor(Date.now() / 1000)));
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    executionContext.waitUntil(Promise.all([
+      deleteExpiredRows(env.DB, nowSeconds),
+      isBillingConfigured(env) ? reconcileStripeSubscriptions(env, nowSeconds) : Promise.resolve({ checked: 0, failed: 0 }),
+    ]));
   },
 };
 
@@ -715,6 +720,34 @@ async function handleStripeWebhook(request: Request, env: Env, nowSeconds: numbe
     return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "Invalid Stripe signature.");
   }
   // A failure here returns 500 (see fetch above), so Stripe retries the event later.
-  await handleStripeEvent(env, JSON.parse(payloadText));
+  let event: { id?: unknown; type?: unknown; data?: { object?: unknown } };
+  try {
+    event = JSON.parse(payloadText);
+  } catch {
+    return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "Invalid Stripe event payload.");
+  }
+  if (typeof event.id !== "string" || typeof event.type !== "string" || !event.data?.object) {
+    return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "Invalid Stripe event payload.");
+  }
+  const existing = await env.DB.prepare("SELECT processing_status FROM stripe_webhook_events WHERE event_id = ?1")
+    .bind(event.id).first<{ processing_status: string }>();
+  if (existing?.processing_status === "processed") return jsonResponse({ received: true, duplicate: true });
+  await env.DB.prepare(
+    `INSERT INTO stripe_webhook_events (event_id, event_type, received_at, processing_status, attempt_count)
+     VALUES (?1, ?2, ?3, 'received', 1)
+     ON CONFLICT(event_id) DO UPDATE SET attempt_count = attempt_count + 1, processing_status = 'received'`
+  ).bind(event.id, event.type, nowSeconds).run();
+  try {
+    await handleStripeEvent(env, event as { type: string; data: { object: any } }, nowSeconds);
+    await env.DB.prepare(
+      "UPDATE stripe_webhook_events SET processing_status = 'processed', processed_at = ?2, last_error = NULL WHERE event_id = ?1"
+    ).bind(event.id, nowSeconds).run();
+  } catch (error) {
+    // Keep only the error class, not provider response text or user content.
+    await env.DB.prepare(
+      "UPDATE stripe_webhook_events SET processing_status = 'failed', last_error = ?2 WHERE event_id = ?1"
+    ).bind(event.id, error instanceof StripeRequestError ? `stripe-${error.status}` : "worker-error").run();
+    throw error;
+  }
   return jsonResponse({ received: true });
 }

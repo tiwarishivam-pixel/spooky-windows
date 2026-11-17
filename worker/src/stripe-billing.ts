@@ -158,7 +158,11 @@ export async function verifyStripeSignature(
   return signatures.some((signature) => constantTimeEqual(signature, expectedSignature));
 }
 
-export async function handleStripeEvent(env: Env, stripeEvent: { type: string; data: { object: any } }): Promise<void> {
+export async function handleStripeEvent(
+  env: Env,
+  stripeEvent: { type: string; data: { object: any } },
+  nowSeconds = Math.floor(Date.now() / 1000)
+): Promise<void> {
   const eventObject = stripeEvent.data.object;
   switch (stripeEvent.type) {
     case "checkout.session.completed":
@@ -173,7 +177,7 @@ export async function handleStripeEvent(env: Env, stripeEvent: { type: string; d
           .bind(customerId, eventObject.client_reference_id)
           .run();
       }
-      await syncSubscription(env, stripeObjectId(eventObject.subscription)!);
+      await syncSubscription(env, stripeObjectId(eventObject.subscription)!, undefined, nowSeconds);
       return;
     }
     case "customer.subscription.created":
@@ -181,7 +185,7 @@ export async function handleStripeEvent(env: Env, stripeEvent: { type: string; d
     case "customer.subscription.deleted":
     case "customer.subscription.paused":
     case "customer.subscription.resumed":
-      await syncSubscription(env, eventObject.id);
+      await syncSubscription(env, eventObject.id, undefined, nowSeconds);
       return;
     case "invoice.paid": {
       const subscriptionId = stripeObjectId(
@@ -192,7 +196,7 @@ export async function handleStripeEvent(env: Env, stripeEvent: { type: string; d
           invoiceId: eventObject.id,
           periodStart: eventObject.period_start,
           periodEnd: eventObject.period_end,
-        });
+        }, nowSeconds);
       }
       return;
     }
@@ -202,7 +206,7 @@ export async function handleStripeEvent(env: Env, stripeEvent: { type: string; d
         eventObject.subscription ?? eventObject.parent?.subscription_details?.subscription
       );
       if (subscriptionId) {
-        await syncSubscription(env, subscriptionId);
+        await syncSubscription(env, subscriptionId, undefined, nowSeconds);
       }
       return;
     }
@@ -211,11 +215,34 @@ export async function handleStripeEvent(env: Env, stripeEvent: { type: string; d
   }
 }
 
+/** Daily bounded catch-up for subscriptions whose webhook delivery was missed. */
+export async function reconcileStripeSubscriptions(env: Env, nowSeconds: number, batchSize = 50): Promise<{ checked: number; failed: number }> {
+  const staleBefore = nowSeconds - 86_400;
+  const rows = await env.DB.prepare(
+    `SELECT stripe_subscription_id FROM users
+     WHERE stripe_subscription_id IS NOT NULL
+       AND (stripe_last_synced_at IS NULL OR stripe_last_synced_at <= ?1)
+     ORDER BY COALESCE(stripe_last_synced_at, 0) ASC LIMIT ?2`
+  ).bind(staleBefore, Math.max(1, Math.min(batchSize, 100))).all<{ stripe_subscription_id: string }>();
+  let failed = 0;
+  for (const row of rows.results) {
+    try {
+      await syncSubscription(env, row.stripe_subscription_id, undefined, nowSeconds);
+    } catch (error) {
+      failed += 1;
+      // Keep diagnostics content-free. A stale row will be retried on the next daily run.
+      console.error("[stripe-reconciliation] subscription sync failed", error instanceof StripeRequestError ? error.status : "worker-error");
+    }
+  }
+  return { checked: rows.results.length, failed };
+}
+
 /** Fetches the subscription and sets its customer's plan from its current status. */
 export async function syncSubscription(
   env: Env,
   subscriptionId: string,
-  paidInvoice?: { invoiceId: string; periodStart?: number; periodEnd?: number }
+  paidInvoice?: { invoiceId: string; periodStart?: number; periodEnd?: number },
+  nowSeconds = Math.floor(Date.now() / 1000)
 ): Promise<void> {
   const subscription = await callStripe(env, "GET", `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`);
   const customerId = stripeObjectId(subscription.customer);
@@ -236,7 +263,7 @@ export async function syncSubscription(
        billing_period_start = CASE WHEN ?4 > 0 THEN ?4 ELSE billing_period_start END,
        billing_period_end = CASE WHEN ?5 > 0 THEN ?5 ELSE billing_period_end END,
        cancel_at_period_end = ?6,
-       stripe_price_id = ?7
+       stripe_price_id = ?7, stripe_last_synced_at = ?9
      WHERE stripe_customer_id = ?8 AND (?1 = 'pro' OR stripe_subscription_id IS NULL OR stripe_subscription_id = ?2)`
   )
     .bind(
@@ -247,7 +274,8 @@ export async function syncSubscription(
       periodEnd,
       subscription.cancel_at_period_end ? 1 : 0,
       isForProPrice ? env.STRIPE_PRO_PRICE_ID : null,
-      customerId
+      customerId,
+      nowSeconds
     )
     .run();
 
@@ -260,7 +288,7 @@ export async function syncSubscription(
       const common = {
         userId: user.id,
         periodKey,
-        nowSeconds: Math.floor(Date.now() / 1000),
+        nowSeconds,
         expiresAt: periodEnd,
       };
       await grantCredits(env.DB, {
