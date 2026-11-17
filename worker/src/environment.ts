@@ -34,6 +34,8 @@ export interface Env {
   SIGN_IN_EMAIL_FROM?: string;
   // Local development only: "log" prints sign-in codes to the wrangler console instead of emailing them.
   SIGN_IN_CODE_DELIVERY?: string;
+  // Comma-separated owner/admin email allowlist. Empty means admin access is disabled.
+  ADMIN_EMAILS?: string;
 
   // Payments (Stripe). Without them, sign-in and the free plan still work.
   STRIPE_SECRET_KEY?: string;

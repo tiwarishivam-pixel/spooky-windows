@@ -50,6 +50,7 @@ import {
   recordTaskStep,
 } from "./credit-ledger.ts";
 import type { Env } from "./environment.ts";
+import { ADMIN_PAGE, getAdminEvents, getAdminOverview, getAdminUserDetails, isAdminEmail, recordAdminAction, searchAdminUsers } from "./admin-dashboard.ts";
 import { RATE_LIMITS, checkRateLimit, deleteExpiredRows } from "./rate-limits.ts";
 import type { RateLimit } from "./rate-limits.ts";
 import { verifySessionToken } from "./session-tokens.ts";
@@ -93,6 +94,9 @@ const ROUTES_NEEDING_A_SESSION = new Set([
   "POST /transcribe-token",
   "POST /billing/checkout",
   "POST /billing/portal",
+  "GET /admin/api/overview",
+  "GET /admin/api/events",
+  "GET /admin/api/users",
 ]);
 
 interface ExecutionContext {
@@ -119,6 +123,10 @@ export default {
 async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: number): Promise<Response> {
   const route = `${request.method} ${url.pathname}`;
 
+  if (route === "GET /admin") {
+    return new Response(ADMIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  }
+
   switch (route) {
     case "GET /checkout/success":
       // Only a page: the plan changes when Stripe's webhook confirms the payment.
@@ -135,11 +143,53 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
   }
 
   if (env.SPOOKY_APP_SECRET && request.headers.get("x-spooky-app-secret") !== env.SPOOKY_APP_SECRET) {
-    return new Response("Unauthorized", { status: 401 });
+    if (!route.startsWith("POST /admin/auth/") && !route.startsWith("GET /admin/api/")) {
+      return new Response("Unauthorized", { status: 401 });
+    }
   }
   if (!env.DB || !env.SESSION_SIGNING_SECRET) {
     console.error("Accounts are not set up: bind the D1 database as DB and set the SESSION_SIGNING_SECRET secret.");
     return spookyErrorResponse(503, SpookyErrorType.notConfigured, "Spooky's server isn't set up for accounts yet.");
+  }
+
+  if (route === "POST /admin/auth/start" || route === "POST /admin/auth/verify") {
+    const body = await readJsonObject(request);
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!isAdminEmail(email, env.ADMIN_EMAILS)) {
+      return spookyErrorResponse(403, SpookyErrorType.signInRequired, "This email isn't approved for admin access.");
+    }
+    if (route.endsWith("/start")) {
+      return handleSignInCodeRequest(env, body, request.headers.get("cf-connecting-ip") ?? "unknown", nowSeconds);
+    }
+    return handleAdminSignInVerification(env, body, nowSeconds);
+  }
+
+  if (route.startsWith("GET /admin/api/")) {
+    const adminUserId = await authenticate(request, env, nowSeconds);
+    if (!adminUserId) return signInRequiredResponse();
+    const admin = await findUserById(env.DB, adminUserId);
+    if (!admin || !isAdminEmail(admin.email, env.ADMIN_EMAILS)) {
+      return spookyErrorResponse(403, SpookyErrorType.signInRequired, "Admin access is not enabled for this account.");
+    }
+    if (route === "GET /admin/api/overview") {
+      await recordAdminAction(env.DB, adminUserId, "view_overview", nowSeconds);
+      return jsonResponse(await getAdminOverview(env.DB, nowSeconds));
+    }
+    if (route === "GET /admin/api/events") {
+      await recordAdminAction(env.DB, adminUserId, "view_events", nowSeconds);
+      return jsonResponse(await getAdminEvents(env.DB));
+    }
+    if (route === "GET /admin/api/users") {
+      await recordAdminAction(env.DB, adminUserId, "search_users", nowSeconds);
+      return jsonResponse({ users: await searchAdminUsers(env.DB, url.searchParams.get("q") ?? "") });
+    }
+    const userMatch = /^\/admin\/api\/users\/([^/]+)$/.exec(url.pathname);
+    if (userMatch) {
+      const targetUserId = decodeURIComponent(userMatch[1]);
+      await recordAdminAction(env.DB, adminUserId, "view_user", nowSeconds, targetUserId);
+      const details = await getAdminUserDetails(env.DB, targetUserId);
+      return details ? jsonResponse(details) : spookyErrorResponse(404, SpookyErrorType.invalidRequest, "User not found.");
+    }
   }
 
   const ipAddress = request.headers.get("cf-connecting-ip") ?? "unknown";
@@ -196,6 +246,16 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
       return handleBilling(route, request, env, userId, nowSeconds);
   }
   return new Response("Not found", { status: 404 });
+}
+
+async function handleAdminSignInVerification(env: Env, body: Record<string, unknown>, nowSeconds: number): Promise<Response> {
+  const verified = await handleSignInCodeVerification(env, body, "admin-dashboard", nowSeconds);
+  if (!verified.ok) return verified;
+  const responseBody = await verified.json() as { session_token?: string; account?: { email?: string } };
+  if (!responseBody.account?.email || !isAdminEmail(responseBody.account.email, env.ADMIN_EMAILS)) {
+    return spookyErrorResponse(403, SpookyErrorType.signInRequired, "This email isn't approved for admin access.");
+  }
+  return jsonResponse(responseBody);
 }
 
 // MARK: - Sessions

@@ -9,6 +9,8 @@ ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
 # The $15 USD monthly price of the Spooky Pro product (Stripe Dashboard > Product catalog).
 # Test mode and live mode have different price IDs.
 STRIPE_PRO_PRICE_ID = ""
+# Comma-separated owner emails for the read-only dashboard at /admin. Empty disables admin access.
+ADMIN_EMAILS = ""
 # The sign-in email's From address, on a domain verified with Resend.
 SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 

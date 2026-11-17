@@ -58,6 +58,8 @@ This is the source of truth for the first public paid release. It records the de
 - **Done:** Explicit walkthrough phrases are classified before sending and billed to task credits; computer/background task requests carry a task ID and type. The account API and tray panel show cycle balances, daily usage, resets, renewal and payment-retry status. The model picker limits Free to Haiku and keeps tasks on Sonnet.
 - **Verified:** Latest local run passed 49 Worker tests and 362 Python tests. Stripe test-mode lifecycle and clean Windows install are still launch gates.
 - **Still blocking launch:** Task resume after the 10-step pause is not connected to a new task credit. Stripe event receipts/reconciliation, revocable sessions, account deletion, provider cap controls, tax/country setup, production operations, installer signing and launch verification remain.
+- **Done:** Added an owner dashboard at `/admin`, protected by a comma-separated `ADMIN_EMAILS` allowlist and passwordless email-code sign-in. It shows account/subscription counts, estimated MRR, credit usage, account details, task/credit history, Stripe webhook delivery state, and admin access history. It deliberately excludes prompts, screenshots, audio, transcripts, and raw provider errors. Admin access checks and audit recording are covered by Worker tests.
+- **Verified:** Worker suite now passes 51 tests, including owner allowlist, unauthenticated denial, non-owner denial, admin activity audit, and dashboard availability. Python suite and release checks have not yet been rerun against this branch.
 
 ### P0 — credits, subscriptions, and account correctness
 
@@ -66,6 +68,7 @@ This is the source of truth for the first public paid release. It records the de
 - Finish task recovery: preserve progress at the 10-step cap, then resume through a new task credit without losing task history.
 - Verify retries, cancellation, duplicate request IDs, and concurrent reservations/steps end to end.
 - Add a daily Stripe subscription reconciliation job and audit logs for corrections.
+- Configure `ADMIN_EMAILS` with the owner email(s) before using `/admin`; without it, all admin access is denied. Add provider-spend and operational error metrics to this dashboard once their content-free event sources are implemented.
 - Add revocable sessions, account deletion, subscription cancellation on deletion, and removal of account data/credits.
 - Finish account-panel refresh behavior after usage and add task status/progress plus clearer daily-limit and monthly-exhaustion messaging.
 - Integrate Stripe Tax and restrict Checkout to the approved country list. Ensure the live product/price and webhook configuration match $15 USD monthly.

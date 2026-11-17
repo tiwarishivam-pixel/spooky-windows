@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { D1Database, D1PreparedStatement, Env } from "../src/environment.ts";
 import worker from "../src/index.ts";
 
-const MIGRATION_SQL = ["0001_accounts.sql", "0002_billing_ledger.sql"]
+const MIGRATION_SQL = ["0001_accounts.sql", "0002_billing_ledger.sql", "0003_admin_audit.sql"]
   .map((migrationFileName) => readFileSync(new URL(`../migrations/${migrationFileName}`, import.meta.url), "utf-8"));
 
 export interface TestDatabase extends D1Database {
