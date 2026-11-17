@@ -38,6 +38,6 @@ export interface Env {
   // Payments (Stripe). Without them, sign-in and the free plan still work.
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
-  // The $20 a month price of the Spooky Pro product.
+  // The $15 USD monthly price of the Spooky Pro product.
   STRIPE_PRO_PRICE_ID?: string;
 }

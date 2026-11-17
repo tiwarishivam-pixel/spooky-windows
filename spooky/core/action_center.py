@@ -182,7 +182,7 @@ class ActionCenter(QObject):
                 capture_screen=lambda: self.main_thread_invoker.run_and_wait(self.capture_screen),
                 on_cursor_moved=takeover_watcher.note_cursor_moved_by_spooky,
             )
-            result = run_computer_use_task(self.create_task_client(), task, driver.run_action, stop_event.is_set)
+            result = run_computer_use_task(self.create_task_client("computer_use"), task, driver.run_action, stop_event.is_set)
             self.say_line(result.spoken_summary)
         except SpookyAccountError as error:
             # Out of questions, for example: the worker's own words say what to do.
@@ -221,7 +221,7 @@ class ActionCenter(QObject):
         threading.Thread(
             target=run_background_agent,
             args=(
-                self.create_task_client(),
+                self.create_task_client("background_agent"),
                 job,
                 self.results_folder,
                 lambda finished_job: self.main_thread_invoker.run_later(lambda: self._finish_agent(finished_job, card)),

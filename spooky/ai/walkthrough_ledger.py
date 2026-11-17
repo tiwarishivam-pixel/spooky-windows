@@ -26,12 +26,21 @@ logger = logging.getLogger(__name__)
 
 # Also matches an unclosed tag at the very end, so a cut-off reply never gets it read out.
 STEP_TAG_PATTERN = re.compile(r"<step>(.*?)(?:</step>|\Z)", re.DOTALL)
+EXPLICIT_WALKTHROUGH_PATTERN = re.compile(
+    r"\b(walk me through|guide me through|step[ -]by[ -]step|one step at a time|take me through)\b",
+    re.IGNORECASE,
+)
 STEP_KINDS = ("click", "type", "look")
 # Older finished steps are only counted, so a long task keeps a short ledger.
 MAXIMUM_DETAILED_COMPLETED_STEPS = 25
 MAXIMUM_FAILED_ATTEMPTS_KEPT = 8
 MAXIMUM_PLAN_STAGES = 12
 MAXIMUM_FIELD_LENGTH = 160
+
+
+def is_explicit_walkthrough_request(text: str) -> bool:
+    """Only requests that explicitly ask for guided steps use a task credit."""
+    return EXPLICIT_WALKTHROUGH_PATTERN.search(text) is not None
 
 
 @dataclass
@@ -60,6 +69,7 @@ class StepReport:
 @dataclass
 class WalkthroughLedger:
     goal: str
+    task_id: str | None = None
     plan: list[str] = field(default_factory=list)
     completed_steps: list[str] = field(default_factory=list)
     earlier_completed_step_count: int = 0

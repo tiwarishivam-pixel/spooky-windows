@@ -30,6 +30,7 @@ import logging
 import re
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -51,6 +52,7 @@ from spooky.ai.claude_vision_client import (
     REQUEST_KIND_ONBOARDING_DEMO,
     REQUEST_KIND_QUESTION,
     REQUEST_KIND_WALKTHROUGH_STEP,
+    REQUEST_KIND_WALKTHROUGH_TASK,
     ClaudeResponseCancelled,
     ClaudeVisionClient,
     ConversationExchange,
@@ -66,13 +68,13 @@ from spooky.ai.companion_prompts import (
 )
 from spooky.ai.dictation_cleanup import choose_cleaned_text, needs_ai_cleanup, remove_filler_words
 from spooky.ai.drawing_script_parser import parse_drawing_script
-from spooky.ai.model_router import ModelRoute, model_for_pointing_checks, route_question
+from spooky.ai.model_router import DEEP_MODEL, FAST_MODEL, ModelRoute, model_for_pointing_checks, route_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.reply_actions import read_reply_actions, remove_action_tags
 from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.ai.user_memory import UserMemory, split_memory_updates, split_write_request
-from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
+from spooky.ai.walkthrough_ledger import extract_step_report, is_explicit_walkthrough_request, is_resume_request
 from spooky.core.action_center import ActionCenter
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
@@ -1024,8 +1026,16 @@ class CompanionManager(QObject):
             return
         if is_resume_request(question_text) and self.walkthrough_controller.resume_saved():
             return
+        is_walkthrough_start = is_explicit_walkthrough_request(question_text)
+        account_status = self.spooky_account.account_status if self.spooky_account is not None else None
+        if is_walkthrough_start and account_status is not None and not account_status.is_pro:
+            self._say_short_line("Guided tasks use Pro task credits. You can see the Pro plan in the Spooky panel.")
+            return
         self._send_transcript_to_claude_with_screenshot(
-            question_text, question_finished_time=question_finished_time, is_typed_question=is_typed_question
+            question_text,
+            question_finished_time=question_finished_time,
+            is_typed_question=is_typed_question,
+            is_walkthrough_start=is_walkthrough_start,
         )
 
     # MARK: - Dictation and writing into other apps
@@ -1142,6 +1152,7 @@ class CompanionManager(QObject):
         self,
         transcript: str,
         is_walkthrough_step: bool = False,
+        is_walkthrough_start: bool = False,
         question_finished_time: float | None = None,
         is_typed_question: bool = False,
     ) -> None:
@@ -1152,7 +1163,12 @@ class CompanionManager(QObject):
         self._set_voice_state(CompanionVoiceState.PROCESSING)
         # A walkthrough step carries its own ledger instead of the conversation, so step 50 costs what step 5 does.
         conversation_history_snapshot = [] if is_walkthrough_step else self._conversation_history_for_request()
-        model_route = self._pick_model_route(transcript, is_walkthrough_step)
+        walkthrough_task_id = (
+            self.walkthrough_controller.ledger.task_id
+            if is_walkthrough_step and self.walkthrough_controller.ledger
+            else str(uuid.uuid4()) if is_walkthrough_start else None
+        )
+        model_route = self._pick_model_route(transcript, is_walkthrough_step, is_walkthrough_start)
         now = time.monotonic()
         response_timing = ResponseTiming(
             question_finished_time=question_finished_time,
@@ -1169,6 +1185,8 @@ class CompanionManager(QObject):
                 cancellation_event,
                 conversation_history_snapshot,
                 is_walkthrough_step,
+                is_walkthrough_start,
+                walkthrough_task_id,
                 model_route,
                 response_timing,
                 should_show_captions,
@@ -1188,14 +1206,14 @@ class CompanionManager(QObject):
         seconds_since_last_exchange = None if self.last_exchange_time is None else time.monotonic() - self.last_exchange_time
         return drop_stale_earlier_screens(self.conversation_history, seconds_since_last_exchange)
 
-    def _pick_model_route(self, transcript: str, is_walkthrough_step: bool) -> ModelRoute:
+    def _pick_model_route(self, transcript: str, is_walkthrough_step: bool, is_walkthrough_start: bool = False) -> ModelRoute:
         selected_model = self.user_preferences.selected_claude_model
-        if is_walkthrough_step:
-            # Each step has to find the right control on a new screen: always the sharper model.
+        if is_walkthrough_step or is_walkthrough_start:
+            # Task and walkthrough requests always use Sonnet, independent of the normal-question picker.
             model_route = ModelRoute(
-                model=model_for_pointing_checks(selected_model),
+                model=DEEP_MODEL,
                 effort=self.app_configuration.claude_effort,
-                reason="walkthrough step",
+                reason="task always uses Sonnet",
             )
         else:
             seconds_since_last_deep_question = (
@@ -1208,6 +1226,11 @@ class CompanionManager(QObject):
                 seconds_since_last_deep_question,
                 user_drew_on_screen=bool(self.pointer_trail_recorder.trail_points),
             )
+        account_status = self.spooky_account.account_status if self.spooky_account is not None else None
+        if account_status is not None and not account_status.is_pro and not is_walkthrough_step:
+            # Free accounts are Haiku-only. Keep Auto useful without letting the router
+            # choose a model the Worker will reject (or bill at Pro rates).
+            model_route = ModelRoute(model=FAST_MODEL, effort=model_route.effort, reason="Free plan: Haiku only")
         if model_route.is_deep:
             self.last_deep_question_time = time.monotonic()
         logger.info("Model: %s at %s effort (%s)", model_route.model, model_route.effort, model_route.reason)
@@ -1299,6 +1322,8 @@ class CompanionManager(QObject):
         cancellation_event: threading.Event,
         conversation_history_snapshot: list[ConversationExchange],
         is_walkthrough_step: bool,
+        is_walkthrough_start: bool,
+        walkthrough_task_id: str | None,
         model_route: ModelRoute,
         response_timing: ResponseTiming,
         should_show_captions: bool,
@@ -1410,7 +1435,11 @@ class CompanionManager(QObject):
                 # A walkthrough step is about the screen in front of them, and has to stay quick.
                 allow_web_search=not is_walkthrough_step,
                 # Only the question that started a walkthrough uses a credit, not every step.
-                request_kind=REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else REQUEST_KIND_QUESTION,
+                request_kind=(
+                    REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else
+                    REQUEST_KIND_WALKTHROUGH_TASK if is_walkthrough_start else REQUEST_KIND_QUESTION
+                ),
+                task_id=walkthrough_task_id,
             )
             if cancellation_event.is_set():
                 return
@@ -1434,7 +1463,9 @@ class CompanionManager(QObject):
             if is_walkthrough_step:
                 self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.handle_step_reply(step_report))
             elif step_report is not None and step_report.step is not None:
-                self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.start(step_report, transcript))
+                self.main_thread_invoker.run_later(
+                    lambda: self.walkthrough_controller.start(step_report, transcript, walkthrough_task_id)
+                )
             pointing = answer_so_far.pointing
             if pointing is not None and pointing.coordinate_in_screenshot_pixels is not None:
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, pointing.screen_number)

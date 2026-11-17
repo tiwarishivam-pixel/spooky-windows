@@ -25,10 +25,10 @@ from spooky.actions.computer_driver import ComputerActionError, read_cursor_posi
 
 logger = logging.getLogger(__name__)
 
-COMPUTER_TOOLSET = {"type": "computer_toolset_20260801", "configs": {"zoom": {"enabled": False}}}
+COMPUTER_TOOLSET = {"type": "computer_toolset_20260801", "max_uses": 10, "configs": {"zoom": {"enabled": False}}}
 COMPUTER_USE_MODEL = "claude-sonnet-5-5"
 COMPUTER_USE_MAX_TOKENS = 4096
-MAXIMUM_STEPS = 25
+MAXIMUM_STEPS = 10
 # Anthropic's advice is 20 images or fewer in a request.
 MAXIMUM_SCREENSHOTS = 18
 # Further than this from where Spooky left the cursor, and it was the user who moved it.

@@ -14,6 +14,7 @@ import datetime
 import logging
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Callable
 
@@ -50,6 +51,7 @@ REQUEST_KIND_QUESTION = "question"
 REQUEST_KIND_POINTING_CHECK = "pointing-check"
 REQUEST_KIND_ONBOARDING_DEMO = "onboarding-demo"
 REQUEST_KIND_WALKTHROUGH_STEP = "walkthrough-step"
+REQUEST_KIND_WALKTHROUGH_TASK = "walkthrough-task"
 REQUEST_KIND_DICTATION_CLEANUP = "dictation-cleanup"
 REQUEST_KIND_AGENT_TASK = "agent-task"
 REQUEST_KIND_AGENT_STEP = "agent-step"
@@ -161,9 +163,11 @@ class TaskClaudeClient:
     messages.create, with the task's labels on it and the worker's refusals as account errors.
     """
 
-    def __init__(self, vision_client: "ClaudeVisionClient") -> None:
+    def __init__(self, vision_client: "ClaudeVisionClient", task_kind: str = "background_agent") -> None:
         self.vision_client = vision_client
+        self.task_kind = task_kind
         self.has_started = False
+        self.task_id = str(uuid.uuid4())
         self.messages = self
 
     def create(self, **request_arguments):
@@ -171,7 +175,8 @@ class TaskClaudeClient:
         self.has_started = True
         try:
             return self.vision_client.anthropic_client.messages.create(
-                **request_arguments, extra_headers=self.vision_client._worker_request_headers(request_kind)
+                **request_arguments,
+                extra_headers=self.vision_client._worker_request_headers(request_kind, self.task_id, self.task_kind),
             )
         except anthropic.APIStatusError as error:
             self.vision_client._raise_account_error_if_any(error)
@@ -201,17 +206,22 @@ class ClaudeVisionClient:
                 timeout=120.0,
             )
 
-    def _worker_request_headers(self, request_kind: str) -> dict:
+    def _worker_request_headers(self, request_kind: str, task_id: str | None = None, task_kind: str | None = None) -> dict:
         """Empty in direct mode, so requests to api.anthropic.com are exactly as before."""
         if not self.app_configuration.is_using_worker_proxy:
             return {}
         request_headers = build_worker_request_headers(self.app_configuration, self.spooky_account)
         request_headers["x-spooky-request-kind"] = request_kind
+        request_headers["x-spooky-request-id"] = str(uuid.uuid4())
+        if task_id:
+            request_headers["x-spooky-task-id"] = task_id
+        if task_kind:
+            request_headers["x-spooky-task-kind"] = task_kind
         return request_headers
 
-    def new_task_client(self) -> "TaskClaudeClient":
-        """For one task Spooky does for the user: its first request uses a question, the rest don't."""
-        return TaskClaudeClient(self)
+    def new_task_client(self, task_kind: str = "background_agent") -> "TaskClaudeClient":
+        """For one task: its first request reserves a task credit, and later requests use its step budget."""
+        return TaskClaudeClient(self, task_kind)
 
     def _raise_account_error_if_any(self, error: anthropic.APIStatusError) -> None:
         """Out of questions, signed out, too fast: the worker's own refusals, raised as account errors."""
@@ -252,6 +262,7 @@ class ClaudeVisionClient:
         context_notes: tuple[str, ...] = (),
         allow_web_search: bool = False,
         request_kind: str = REQUEST_KIND_QUESTION,
+        task_id: str | None = None,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
@@ -292,7 +303,7 @@ class ClaudeVisionClient:
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
             "output_config": {"effort": effort},
-            "extra_headers": self._worker_request_headers(request_kind),
+            "extra_headers": self._worker_request_headers(request_kind, task_id),
         }
         if allow_web_search:
             stream_arguments["tools"] = [WEB_SEARCH_TOOL]

@@ -345,12 +345,21 @@ def test_a_task_labels_its_first_request_and_the_rest_differently():
     from spooky.ai.claude_vision_client import REQUEST_KIND_AGENT_STEP, REQUEST_KIND_AGENT_TASK, TaskClaudeClient
 
     sent_kinds = []
+    sent_task_ids = []
     fake_vision_client = SimpleNamespace(
-        anthropic_client=SimpleNamespace(messages=SimpleNamespace(create=lambda **arguments: sent_kinds.append(arguments["extra_headers"]["kind"]))),
-        _worker_request_headers=lambda request_kind: {"kind": request_kind},
+        anthropic_client=SimpleNamespace(messages=SimpleNamespace(create=lambda **arguments: (
+            sent_kinds.append(arguments["extra_headers"]["kind"]),
+            sent_task_ids.append(arguments["extra_headers"]["task_id"]),
+        ))),
+        _worker_request_headers=lambda request_kind, task_id=None, task_kind=None: {
+            "kind": request_kind,
+            "task_id": task_id,
+            "task_kind": task_kind,
+        },
     )
     task_client = TaskClaudeClient(fake_vision_client)
     task_client.messages.create(model="m")
     task_client.messages.create(model="m")
     task_client.messages.create(model="m")
     assert sent_kinds == [REQUEST_KIND_AGENT_TASK, REQUEST_KIND_AGENT_STEP, REQUEST_KIND_AGENT_STEP]
+    assert all(task_id == task_client.task_id for task_id in sent_task_ids)

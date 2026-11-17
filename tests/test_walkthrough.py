@@ -13,6 +13,7 @@ from spooky.ai.walkthrough_ledger import (
     WalkthroughLedger,
     WalkthroughStep,
     extract_step_report,
+    is_explicit_walkthrough_request,
     is_resume_request,
     is_stop_request,
 )
@@ -28,6 +29,14 @@ from spooky.screen.ui_automation_lookup import ControlUnderPoint
 
 def step_record(**fields) -> str:
     return f"<step>{json.dumps(fields)}</step>"
+
+
+def test_only_explicit_guided_requests_start_task_billing():
+    assert is_explicit_walkthrough_request("Walk me through changing this setting")
+    assert is_explicit_walkthrough_request("Show me step-by-step how to do this")
+    assert is_explicit_walkthrough_request("Let's do this one step at a time")
+    assert not is_explicit_walkthrough_request("How do I change this setting?")
+    assert not is_explicit_walkthrough_request("Can you explain the setting?")
 
 
 # MARK: Step records

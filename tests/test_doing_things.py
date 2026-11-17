@@ -237,7 +237,7 @@ def test_it_stops_after_too_many_screenshots():
     client = FakeClient(responses)
     capture = make_capture()
     result = run_computer_use_task(client, "a task", lambda name, tool_input: capture, lambda: False)
-    assert len(client.requests) == 19
+    assert len(client.requests) == MAXIMUM_STEPS
     assert "stopped" in result.spoken_summary
 
 

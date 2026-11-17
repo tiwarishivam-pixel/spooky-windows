@@ -193,10 +193,10 @@ class WalkthroughController(QObject):
 
     # MARK: Starting and stopping
 
-    def start(self, step_report: StepReport, user_request: str) -> None:
+    def start(self, step_report: StepReport, user_request: str, task_id: str | None = None) -> None:
         """A normal answer just began a walkthrough: its first step is being spoken now."""
         self._cancel_settling()
-        self.ledger = WalkthroughLedger(goal=step_report.goal or user_request[:160])
+        self.ledger = WalkthroughLedger(goal=step_report.goal or user_request[:160], task_id=task_id)
         self.ledger.apply_step_report(step_report)
         self.ledger.save(self.ledger_file_path)
         self.target = None

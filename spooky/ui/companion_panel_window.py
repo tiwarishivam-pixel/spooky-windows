@@ -53,7 +53,7 @@ PANEL_CORNER_RADIUS = 14
 PANEL_BACKGROUND_COLOR = QColor(24, 24, 27)
 PERMISSION_POLL_INTERVAL_MILLISECONDS = 1500
 # Matches the Pro plan on the website and the Stripe price.
-PRO_PLAN_PRICE_TEXT = "$20 a month"
+PRO_PLAN_PRICE_TEXT = "$15 a month"
 
 PANEL_STYLE_SHEET = """
 QLabel { color: #E4E4E7; font-family: 'Segoe UI'; font-size: 12px; }
@@ -427,7 +427,21 @@ class CompanionPanelWindow(QWidget):
         if account_status is None:
             self.panel_layout.addWidget(_make_label("Checking your plan…", "mutedText"))
         elif account_status.is_pro:
-            self.panel_layout.addWidget(_make_label("Unlimited questions.", "mutedText"))
+            renewal_text = (
+                f" · renews { _format_reset_date(account_status.renewal_at) }"
+                if account_status.renewal_at and not account_status.cancel_at_period_end
+                else " · ends at the paid period end" if account_status.cancel_at_period_end else ""
+            )
+            self.panel_layout.addWidget(
+                _make_label(
+                    f"{account_status.questions_left_this_month} of {account_status.questions_per_month} question credits this cycle · "
+                    f"{account_status.question_credits_left_today} of {account_status.question_credits_per_day} today (resets 00:00 UTC)\n"
+                    f"{account_status.task_credits_left} of {account_status.task_credits_per_month} task credits · "
+                    f"{account_status.task_credits_left_today} available today · "
+                    f"{ 'payment retrying' if account_status.subscription_status == 'past_due' else 'Pro active' }{renewal_text}",
+                    "mutedText",
+                )
+            )
             manage_plan_button = _make_button("Manage plan")
             manage_plan_button.clicked.connect(
                 lambda: self._open_billing_page(manage_plan_button, spooky_account.create_billing_portal_url, "")
@@ -437,13 +451,14 @@ class CompanionPanelWindow(QWidget):
             reset_date_text = _format_reset_date(account_status.usage_resets_at)
             if account_status.is_out_of_questions:
                 self.panel_layout.addWidget(
-                    _make_label(f"You've used all {account_status.questions_per_month} free questions. More on {reset_date_text}.", "warningText")
+                    _make_label(f"You've used this month's free question credits. They reset {reset_date_text}.", "warningText")
                 )
             else:
                 self.panel_layout.addWidget(
                     _make_label(
-                        f"{account_status.questions_left_this_month} of {account_status.questions_per_month} free "
-                        f"questions left this month. More on {reset_date_text}.",
+                        f"{account_status.questions_left_this_month} of {account_status.questions_per_month} free question credits left this month · "
+                        f"{account_status.question_credits_left_today} of {account_status.question_credits_per_day} today (resets 00:00 UTC).\n"
+                        f"Resets {reset_date_text}; free accounts have no task credits.",
                         "mutedText",
                     )
                 )
@@ -602,15 +617,30 @@ class CompanionPanelWindow(QWidget):
 
         self.panel_layout.addWidget(_make_label("Model", word_wrap=False))
         model_row = QHBoxLayout()
-        for model_id, model_display_name in AVAILABLE_CLAUDE_MODELS.items():
+        account = self.companion_manager.spooky_account
+        account_status = account.account_status if account is not None else None
+        is_free_proxy_account = self.companion_manager.app_configuration.is_using_worker_proxy and (
+            account_status is None or not account_status.is_pro
+        )
+        selectable_models = (
+            {"claude-haiku-5-5": AVAILABLE_CLAUDE_MODELS["claude-haiku-5-5"]}
+            if is_free_proxy_account
+            else AVAILABLE_CLAUDE_MODELS
+        )
+        selected_model = self.companion_manager.selected_claude_model
+        if selected_model not in selectable_models:
+            selected_model = "claude-haiku-5-5"
+        for model_id, model_display_name in selectable_models.items():
             short_model_name = model_display_name.split(" (")[0]
-            is_selected_model = model_id == self.companion_manager.selected_claude_model
+            is_selected_model = model_id == selected_model
             model_button = _make_button(short_model_name, "selectedModelButton" if is_selected_model else None)
             model_button.clicked.connect(
                 lambda checked=False, chosen_model_id=model_id: self._select_model(chosen_model_id)
             )
             model_row.addWidget(model_button)
         self.panel_layout.addLayout(model_row)
+        if is_free_proxy_account:
+            self.panel_layout.addWidget(_make_label("Pro unlocks Auto and Sonnet; guided tasks also use Pro credits.", "mutedText"))
         self._add_memory_row()
 
     def _add_choice_row(self, label_text: str, choices: list, current_value, on_chosen) -> None:

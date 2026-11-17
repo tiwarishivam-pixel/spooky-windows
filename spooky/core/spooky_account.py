@@ -93,6 +93,15 @@ class AccountStatus:
     usage_resets_at: str
     # False when the worker has no Stripe keys yet.
     can_upgrade: bool = True
+    question_credits_left_today: int = 0
+    question_credits_per_day: int = 0
+    task_credits_left: int = 0
+    task_credits_per_month: int = 0
+    task_credits_left_today: int = 0
+    task_credits_per_day: int = 0
+    renewal_at: str | None = None
+    subscription_status: str | None = None
+    cancel_at_period_end: bool = False
 
     @property
     def is_pro(self) -> bool:
@@ -112,6 +121,15 @@ class AccountStatus:
             questions_left_this_month=account_json["questions_left_this_month"],
             usage_resets_at=account_json["usage_resets_at"],
             can_upgrade=can_upgrade,
+            question_credits_left_today=account_json.get("question_credits_left_today", 0),
+            question_credits_per_day=account_json.get("question_credits_per_day", 0),
+            task_credits_left=account_json.get("task_credits_left", 0),
+            task_credits_per_month=account_json.get("task_credits_per_month", 0),
+            task_credits_left_today=account_json.get("task_credits_left_today", 0),
+            task_credits_per_day=account_json.get("task_credits_per_day", 0),
+            renewal_at=account_json.get("renewal_at"),
+            subscription_status=account_json.get("subscription_status"),
+            cancel_at_period_end=account_json.get("cancel_at_period_end", False),
         )
 
 

@@ -1,0 +1,97 @@
+# Spooky v1 Launch Plan
+
+This is the source of truth for the first public paid release. It records the decisions made on 2026-11-17/18 and the work required to ship them. Revisit the credit limits after the first month of measured production usage.
+
+## Product and pricing decisions
+
+- **Launch:** public paid launch after the launch gates in this document pass.
+- **Market and currency:** global audience, one **$15 USD monthly** plan. Checkout is enabled only in countries approved after tax and policy review; expand the country list gradually.
+- **Billing provider:** Stripe Checkout and Billing, using the existing Worker integration.
+- **Trial / annual / top-ups:** no Pro trial, no annual plan, no top-up packs, and no overage billing in v1. Free is the evaluation tier. When an allowance runs out, pause that use until its reset.
+- **Free:** 30 question credits per UTC calendar month, at most 5 per UTC day, Haiku only, and no task credits.
+- **Pro question allowance:** 150 question credits per paid billing cycle, with a daily cap of 20 question credits resetting at 00:00 UTC. The daily number is credit units, not a guaranteed number of questions.
+- **Model weights for regular questions:** Haiku costs 1 question credit; Auto and Sonnet cost 3. Pro users may choose Auto, Haiku, or Sonnet. Free users may use Haiku only. Tasks always use Sonnet; the model picker applies to ordinary questions.
+- **Answer length:** aim for at most about 100 spoken words for one question credit. “Continue” consumes another question credit.
+- **Pro task allowance:** one task credit per task start, at most 1 per UTC day and 5 per paid billing cycle. One task credit covers up to 10 model steps across walkthroughs, computer use, and background agents. Free users have no task credits.
+- **Walkthrough billing:** classify an explicit walkthrough request before it is sent; use a task credit for that task start, not a question credit. Ordinary how-to questions that do not start a walkthrough use question credits.
+- **Task overrun:** at 10 steps, pause and preserve progress. Continuing later requires another task credit.
+- **Task launch gate:** computer use may ship only after supervised tests on real apps. Walkthroughs and background-agent tasks are also covered by the task allowance.
+
+## Credit and billing rules
+
+- Grant Pro question and task allowances after Stripe confirms each invoice is paid. Process each invoice at most once.
+- Pro monthly allowances reset at each paid renewal; unused credits expire at renewal. Free questions reset on the first day of each UTC month.
+- For both questions and tasks, reserve the credit before starting. Charge when the first answer content / task step is produced. Refund if the upstream service fails before any answer/work begins. Once output/work starts, a user cancellation does not refund the credit.
+- Daily limit reached: wait for the next UTC midnight. Monthly limit reached: wait until the next grant. No automatic charge or top-up.
+- Renewal payment failure: retain Pro while Stripe retries; downgrade when Stripe marks the subscription unpaid or canceled.
+- Normal cancellation: stop future renewal; retain access through the paid period end.
+- Account deletion: cancel renewal and Pro access immediately, delete account data and credits, revoke sessions, and retain only billing records that must be kept.
+- Refund policy: refund billing errors, review service-failure cases fairly, and follow the rules applicable to each enabled country.
+- Add a daily Stripe-to-D1 reconciliation job to repair missed or delayed webhook state.
+
+## Account, data, and customer visibility
+
+- Keep Cloudflare D1 for v1. Extend the schema with an auditable credit ledger, subscription state, idempotent Stripe-event receipts, and revocable device sessions.
+- Keep per-request billing metadata only (request type, credit delta, timestamp, status, idempotency reference, and provider cost). Do not store prompts, screenshots, audio, or transcripts in billing records.
+- Retain usage metadata for 12 months, then delete or aggregate it. On account deletion, erase app data and balances while preserving only legally required billing records.
+- Keep passwordless six-digit email-code sign-in.
+- Show in the app panel: plan and subscription status, question/task balance, daily/monthly usage, reset/renewal dates, and a billing-management link.
+- Provide a support email and feedback form. Attach diagnostic logs only with the user's consent.
+- Publish privacy, terms, renewal/cancellation, and refund information; have legal and tax setup reviewed before accepting global payments. Correct website claims about hands-free listening and data handling.
+
+## Cost controls and operations
+
+- Initial provider budget: **$100/month**. Alert before the cap; at the cap, pause new AI requests, preserve customer credits, and show a clear service-limit message.
+- Add per-user provider-cost tracking without content logging. Validate the 1-credit Haiku / 3-credit Auto-or-Sonnet weighting and answer-length limit against real API bills; these are launch assumptions, not guaranteed margins.
+- Require error and spend alerts for the Worker and providers, with no content in operational logs.
+- D1 backups: daily, 30-day retention, and a tested restore before launch.
+- Sign the installer. Evaluate Azure Trusted Signing first. Use manually downloaded signed installers for v1; defer auto-update.
+- Run the Python and Worker test suites, Stripe/credit lifecycle in test mode, and a clean Windows install/uninstall test. Exercise computer use under supervision on real apps before enabling it.
+
+## Remaining implementation work
+
+### Progress started
+
+- **Done:** Recorded the v1 decisions, added migration `0002_billing_ledger.sql`, and added idempotent ledger primitives for grants, reservations, commits, and refunds.
+- **Done:** Stripe `invoice.paid` now creates one 150-question / 5-task grant per invoice when the subscription period is available; duplicate delivery is covered by a Worker test. The desktop Pro price label is now $15/month.
+- **Done:** Worker requests enforce Free/Pro question balances and daily caps, Haiku/Sonnet weighting, Pro-only task credits, 10-step task caps, and first-text commit / pre-output refund handling. Free usage from the legacy monthly counter carries into its first ledger grant.
+- **Done:** Explicit walkthrough phrases are classified before sending and billed to task credits; computer/background task requests carry a task ID and type. The account API and tray panel show cycle balances, daily usage, resets, renewal and payment-retry status. The model picker limits Free to Haiku and keeps tasks on Sonnet.
+- **Verified:** Latest local run passed 49 Worker tests and 362 Python tests. Stripe test-mode lifecycle and clean Windows install are still launch gates.
+- **Still blocking launch:** Task resume after the 10-step pause is not connected to a new task credit. Stripe event receipts/reconciliation, revocable sessions, account deletion, provider cap controls, tax/country setup, production operations, installer signing and launch verification remain.
+
+### P0 — credits, subscriptions, and account correctness
+
+- Add ledger expiry/adjustment operations and finish edge-case coverage for grant/reserve/commit/refund behavior.
+- Persist Stripe webhook event receipts; implement missed-webhook reconciliation and verify failed payments, cancellation-at-period-end, unpaid/canceled status, refunds, and out-of-order events.
+- Finish task recovery: preserve progress at the 10-step cap, then resume through a new task credit without losing task history.
+- Verify retries, cancellation, duplicate request IDs, and concurrent reservations/steps end to end.
+- Add a daily Stripe subscription reconciliation job and audit logs for corrections.
+- Add revocable sessions, account deletion, subscription cancellation on deletion, and removal of account data/credits.
+- Finish account-panel refresh behavior after usage and add task status/progress plus clearer daily-limit and monthly-exhaustion messaging.
+- Integrate Stripe Tax and restrict Checkout to the approved country list. Ensure the live product/price and webhook configuration match $15 USD monthly.
+
+### P0 — production launch setup
+
+- Create production D1, apply migrations, configure secrets, verified Resend sender/domain, Stripe live product/price/key/webhook/portal, and the initial provider budgets.
+- Configure daily D1 backups and complete a restore drill. Set up Worker/provider error and spend alerts and the $100 monthly pause behavior.
+- Supply the support email/form and publish reviewed privacy, terms, billing/cancellation, and refund pages. Update inaccurate website copy and Pro pricing/feature details.
+- Set up the signing provider and sign the executable and installer. Update the version, create `release.env`, build the installer, and verify it contains no API keys.
+- Release the app and Worker together so account enforcement cannot strand older builds. Publish `SpookySetup.exe`, verify the download link, and document manual updates.
+
+### P0 — verification before opening sales
+
+- Run the Python and Worker suites.
+- In Stripe test mode, verify signup, first payment, renewal grant exactly once, failed payment/retry, cancellation at period end, portal actions, refund handling, deletion, and webhook replay/out-of-order recovery.
+- Verify limits at boundaries and under concurrent requests: 150 Pro question credits/cycle, 20/day, 5 tasks/cycle, 1/day, 10 steps/task, Free 30/month/5/day, and exhausted-credit behavior.
+- Verify model weighting and response-length behavior, credit refunds before first output, no charges after upstream pre-output failure, and no duplicate charges/grants on retries.
+- Install on a clean Windows machine; test sign-in, voice, typed questions, captions, Free/Pro usage display, billing return, supervised computer use, update by rerunning installer, and uninstall.
+- Observe provider cost per account and overall spend during controlled rollout; revisit the limits and weighting if measured costs threaten margin.
+
+## Deferred after v1
+
+- Auto-update, annual billing, credit top-ups, free task credits, broader tax-country availability, and any Pro trial.
+- Features outside the first paid workflow (for example app connectors, full-document reading, routines, and a Home/chat window) unless customer feedback makes one launch-critical.
+
+## Known commercial assumption to validate
+
+At the current listed ElevenLabs Flash/Turbo rate of $0.04 per 1,000 characters, 150 answers averaging 600 characters would be about $3.60 in TTS alone; Claude, transcription, payment fees, taxes, tasks, and infrastructure are additional. Provider pricing changes, and actual answer lengths vary, so measure bills before raising allowances. See [ElevenLabs API pricing](https://elevenlabs.io/pricing/api), [Anthropic model pricing](https://www.anthropic.com/claude-haiku-5-5), and [AssemblyAI pricing](https://www.assemblyai.com/pricing/).

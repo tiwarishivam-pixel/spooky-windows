@@ -66,7 +66,7 @@ with another `name`), then deploy the worker and publish the release together.
    ElevenLabs and AssemblyAI. A limit is what stops a bad day from becoming a large bill.
 2. **Sign-in email.** Create a Resend account, verify a domain you own, and create an API key. Put
    the From address in `SIGN_IN_EMAIL_FROM` in `worker/wrangler.toml`.
-3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $20 a month price, and
+3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $15 USD monthly price, and
    put its `price_...` ID in `STRIPE_PRO_PRICE_ID`. Create a restricted `rk_live_` key with write
    access to Customers, Checkout Sessions and Customer Portal sessions, and read access to
    Subscriptions. Turn on the Customer Portal. Add a webhook endpoint at `<worker>/stripe/webhook` for

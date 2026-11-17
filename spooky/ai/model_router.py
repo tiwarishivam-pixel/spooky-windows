@@ -1,7 +1,7 @@
 """
-Picks the Claude model for each question, as HeyClicky's router does: quick
-questions go to the fast model, anything about the screen or that asks to go
-deeper goes to the smarter one. The user never has to choose.
+Picks the Claude model for each normal question. Free accounts are limited to
+Haiku; Pro can choose Haiku, Sonnet or Auto. Tasks and pointing checks always
+use Sonnet, regardless of the normal-question picker.
 
 The rule leans towards the smarter model: a quick question sent there is only
 a little slower, but a screen question sent to the fast model can point or
@@ -70,8 +70,8 @@ class ModelRoute:
 
 
 def model_for_pointing_checks(selected_model_choice: str) -> str:
-    """The zoomed pointing check and walkthrough steps are about the screen, so with Auto they use the smarter model."""
-    return DEEP_MODEL if selected_model_choice == AUTO_MODEL_CHOICE else selected_model_choice
+    """Point checks and guided tasks always use Sonnet; the picker applies to normal questions only."""
+    return DEEP_MODEL
 
 
 def route_question(

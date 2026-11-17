@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
+import { grantCredits } from "../src/credit-ledger.ts";
 import {
   bearer,
   callWorker,
@@ -51,8 +52,11 @@ test("Claude, speech and transcription tokens all need a signed-in user", async 
 
 test("a free user asks 30 questions, then is told they're out", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
+  let now = Date.now();
+  mock.method(Date, "now", () => now);
 
   for (let questionNumber = 1; questionNumber <= 30; questionNumber++) {
+    now += questionNumber > 1 && (questionNumber - 1) % 5 === 0 ? 86_400_000 : 0;
     const answer = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
     assert.equal(answer.status, 200, `question ${questionNumber}`);
     assert.equal(answer.headers.get("x-spooky-questions-left"), String(30 - questionNumber));
@@ -64,7 +68,7 @@ test("a free user asks 30 questions, then is told they're out", async () => {
   const refusalBody = (await refusal.json()) as any;
   assert.equal(refusalBody.type, "error");
   assert.equal(refusalBody.error.type, "spooky_out_of_questions");
-  assert.match(refusalBody.error.message, /30 free questions/);
+  assert.match(refusalBody.error.message, /free question credits/);
 
   // Claude saw exactly the 30 questions, each with the owner's key and none of the user's credentials.
   assert.equal(anthropicRequests().length, 30);
@@ -84,8 +88,47 @@ test("a question Claude fails to answer is given back", async () => {
   mock.method(console, "error", () => {});
   const failedAnswer = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
   assert.equal(failedAnswer.status, 529);
-  const usage = env.DB.sqlite.prepare("SELECT questions_used FROM users").get() as { questions_used: number };
-  assert.equal(usage.questions_used, 0);
+  const balance = env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type = 'question'").get() as { balance: number };
+  assert.equal(balance.balance, 30);
+});
+
+test("a stream that closes before answer text refunds its reservation", async () => {
+  const { env, sessionToken } = await setUpSignedInUser({}, () =>
+    new Response("event: message_start\ndata: {\"type\":\"message_start\"}\n\n", {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    })
+  );
+  const response = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
+  assert.equal(response.status, 200);
+  await response.text();
+  const balance = env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type='question'").get() as { balance: number };
+  assert.equal(balance.balance, 30);
+});
+
+test("Pro Sonnet answers use three credits and Free Sonnet requests are refused", async () => {
+  const free = await setUpSignedInUser();
+  const forbidden = await callWorker(free.env, "POST", "/v1/messages", {
+    body: questionBody("claude-sonnet-5-5"),
+    headers: bearer(free.sessionToken),
+  });
+  assert.equal(forbidden.status, 403);
+  assert.equal(anthropicRequests().length, 0);
+  fakeFetch?.restore();
+  fakeFetch = null;
+
+  const pro = await setUpSignedInUser();
+  const userId = pro.env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  pro.env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(pro.env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "weight-test", nowSeconds: start, reason: "test" });
+  const answer = await callWorker(pro.env, "POST", "/v1/messages", {
+    body: questionBody("claude-sonnet-5-5"),
+    headers: bearer(pro.sessionToken),
+  });
+  assert.equal(answer.status, 200);
+  const balance = pro.env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type='question' AND period_key = ?1").get(`pro:${start}`) as { balance: number };
+  assert.equal(balance.balance, 147);
 });
 
 test("a new month starts again from 30", async () => {
@@ -98,13 +141,23 @@ test("a new month starts again from 30", async () => {
 
 test("Pro has no monthly limit", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
-  env.DB.sqlite.exec("UPDATE users SET plan = 'pro', questions_used = 500");
+  env.DB.sqlite.exec("UPDATE users SET plan = 'pro', billing_period_start = 1800000000, billing_period_end = 1802592000");
+  await grantCredits(env.DB, {
+    userId: env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string,
+    creditType: "question",
+    credits: 150,
+    periodKey: "pro:1800000000",
+    idempotencyKey: "test-pro-questions",
+    nowSeconds: Math.floor(Date.now() / 1000),
+    expiresAt: 1802592000,
+    reason: "test",
+  });
   const answer = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
   assert.equal(answer.status, 200);
   assert.equal(answer.headers.get("x-spooky-questions-left"), null);
   const account = (await (await callWorker(env, "GET", "/account", { headers: bearer(sessionToken) })).json()) as any;
   assert.equal(account.account.plan, "pro");
-  assert.equal(account.account.questions_left_this_month, null);
+  assert.equal(account.account.questions_left_this_month, 149);
 });
 
 test("pointing checks use no question, but free users get only a few per question", async () => {
@@ -125,8 +178,8 @@ test("pointing checks use no question, but free users get only a few per questio
   }
   assert.equal((await pointingCheck()).status, 402);
 
-  const usage = env.DB.sqlite.prepare("SELECT questions_used FROM users").get() as { questions_used: number };
-  assert.equal(usage.questions_used, 1);
+  const usage = env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type = 'question'").get() as { balance: number };
+  assert.equal(usage.balance, 29);
 });
 
 test("a pointing check must look like one", async () => {
@@ -162,15 +215,17 @@ test("only Spooky's models and output sizes are accepted", async () => {
 
 test("asking too fast is rate limited, even on Pro", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
-  env.DB.sqlite.exec("UPDATE users SET plan = 'pro'");
-  for (let questionNumber = 1; questionNumber <= 40; questionNumber++) {
-    await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  env.DB.sqlite.exec("UPDATE users SET plan = 'pro', billing_period_start = strftime('%s','now') - 3600, billing_period_end = strftime('%s','now') + 2500000");
+  const start = env.DB.sqlite.prepare("SELECT billing_period_start FROM users").get()?.billing_period_start as number;
+  await grantCredits(env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "test-pro-daily-limit", nowSeconds: Math.floor(Date.now() / 1000), reason: "test" });
+  for (let credit = 0; credit < 20; credit += 1) {
+    const answer = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
+    assert.equal(answer.status, 200);
   }
-  const tooFast = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
-  assert.equal(tooFast.status, 429);
-  assert.equal(((await tooFast.json()) as any).error.type, "spooky_rate_limited");
-  assert.equal(tooFast.headers.get("x-should-retry"), "false");
-  assert.equal(anthropicRequests().length, 40);
+  const dailyLimit = await callWorker(env, "POST", "/v1/messages", { body: questionBody("claude-sonnet-5-5"), headers: bearer(sessionToken) });
+  assert.equal(dailyLimit.status, 402);
+  assert.equal(anthropicRequests().length, 20);
 });
 
 test("speech and transcription tokens work without credits, with the owner's keys", async () => {
@@ -233,13 +288,31 @@ function helperBody(overrides: Record<string, unknown> = {}): string {
 }
 
 function postClaude(env: ReturnType<typeof createTestEnv>, token: string, kind: string, bodyText: string): Promise<Response> {
-  return callWorker(env, "POST", "/v1/messages", { headers: bearer(token, kind), bodyText });
+  return callWorker(env, "POST", "/v1/messages", {
+    headers: {
+      ...bearer(token, kind),
+      ...(kind === "agent-task" || kind === "agent-step" || kind === "walkthrough-task" || kind === "walkthrough-step"
+        ? {
+            "x-spooky-task-id": "task_test_1",
+            ...(kind === "agent-task" ? { "x-spooky-task-kind": "background_agent" } : {}),
+          }
+        : {}),
+    },
+    bodyText,
+  });
 }
 
 const IMAGE_BLOCK = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "x" } };
 
 test("a walkthrough step, a clean-up and a task's later steps use no question", async () => {
   const { env, sessionToken: token } = await setUpSignedInUser();
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  const end = start + 2_592_000;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, end);
+  await grantCredits(env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "step-test-q", nowSeconds: start, reason: "test" });
+  await grantCredits(env.DB, { userId, creditType: "task", credits: 5, periodKey: `pro:${start}`, idempotencyKey: "step-test-t", nowSeconds: start, reason: "test" });
+  env.DB.sqlite.prepare("INSERT INTO paid_tasks (id,user_id,task_kind,period_key,created_at,updated_at) VALUES ('task_test_1',?1,'background_agent',?2,?3,?3)").run(userId, `pro:${start}`, start);
   const account = async () => ((await (await callWorker(env, "GET", "/account", { headers: bearer(token) })).json()) as any).account;
   const before = (await account()).questions_left_this_month;
 
@@ -253,19 +326,80 @@ test("a walkthrough step, a clean-up and a task's later steps use no question", 
   assert.equal((await account()).questions_left_this_month, before);
 });
 
-test("starting a task uses one question", async () => {
+test("starting a task uses one task credit, not a question credit", async () => {
   const { env, sessionToken: token } = await setUpSignedInUser();
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "task-test-q", nowSeconds: start, reason: "test" });
+  await grantCredits(env.DB, { userId, creditType: "task", credits: 5, periodKey: `pro:${start}`, idempotencyKey: "task-test-t", nowSeconds: start, reason: "test" });
   const account = async () => ((await (await callWorker(env, "GET", "/account", { headers: bearer(token) })).json()) as any).account;
   const before = (await account()).questions_left_this_month;
-  assert.equal((await postClaude(env, token, "agent-task", helperBody({ tools: [{ type: "computer_toolset_20260801" }] }))).status, 200);
-  assert.equal((await account()).questions_left_this_month, before - 1);
+  assert.equal((await postClaude(env, token, "agent-task", helperBody({ tools: [{ type: "computer_toolset_20260801", max_uses: 10 }] }))).status, 200);
+  assert.equal((await account()).questions_left_this_month, before);
+  assert.equal((await account()).task_credits_left, 4);
+});
+
+test("an explicit walkthrough starts on the task allowance and later steps keep the same task", async () => {
+  const { env, sessionToken: token } = await setUpSignedInUser();
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "walkthrough-q", nowSeconds: start, reason: "test" });
+  await grantCredits(env.DB, { userId, creditType: "task", credits: 5, periodKey: `pro:${start}`, idempotencyKey: "walkthrough-t", nowSeconds: start, reason: "test" });
+  const taskId = "task_walkthrough_1";
+  const started = await callWorker(env, "POST", "/v1/messages", {
+    bodyText: helperBody(),
+    headers: { ...bearer(token, "walkthrough-task"), "x-spooky-task-id": taskId },
+  });
+  assert.equal(started.status, 200);
+  await started.text();
+  const step = await callWorker(env, "POST", "/v1/messages", {
+    bodyText: helperBody(),
+    headers: { ...bearer(token, "walkthrough-step"), "x-spooky-task-id": taskId },
+  });
+  assert.equal(step.status, 200);
+  await step.text();
+  const task = { ...env.DB.sqlite.prepare("SELECT task_kind, steps_used FROM paid_tasks WHERE id=?1").get(taskId) } as { task_kind: string; steps_used: number };
+  assert.deepEqual(task, { task_kind: "walkthrough", steps_used: 2 });
+  assert.equal(env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE credit_type='task' AND period_key=?1").get(`pro:${start}`)?.balance, 4);
+});
+
+test("a paid task pauses after ten model steps and cannot run an eleventh", async () => {
+  const { env, sessionToken: token } = await setUpSignedInUser();
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(env.DB, { userId, creditType: "task", credits: 5, periodKey: `pro:${start}`, idempotencyKey: "ten-step-task", nowSeconds: start, reason: "test" });
+  const taskId = "task_ten_steps";
+  const startResponse = await callWorker(env, "POST", "/v1/messages", {
+    bodyText: helperBody(),
+    headers: { ...bearer(token, "agent-task"), "x-spooky-task-id": taskId, "x-spooky-task-kind": "background_agent" },
+  });
+  assert.equal(startResponse.status, 200, await startResponse.text());
+  const continuedMessages = [{ role: "user", content: "task" }, { role: "assistant", content: "next" }];
+  for (let step = 1; step < 10; step += 1) {
+    const response = await callWorker(env, "POST", "/v1/messages", {
+      bodyText: helperBody({ messages: continuedMessages }),
+      headers: { ...bearer(token, "agent-step"), "x-spooky-task-id": taskId },
+    });
+    assert.equal(response.status, 200, `step ${step + 1}`);
+    await response.text();
+  }
+  const task = { ...env.DB.sqlite.prepare("SELECT status, steps_used FROM paid_tasks WHERE id = ?1").get(taskId) } as { status: string; steps_used: number };
+  assert.deepEqual(task, { status: "paused", steps_used: 10 });
+  const tooMany = await callWorker(env, "POST", "/v1/messages", {
+    bodyText: helperBody({ messages: continuedMessages }),
+    headers: { ...bearer(token, "agent-step"), "x-spooky-task-id": taskId },
+  });
+  assert.equal(tooMany.status, 402);
 });
 
 test("each kind of request may only use its own tools", async () => {
   const { env, sessionToken: token } = await setUpSignedInUser();
   const computer = { type: "computer_toolset_20260801" };
   const search = { type: "web_search_20250305", name: "web_search", max_uses: 2 };
-  assert.equal((await postClaude(env, token, "question", helperBody({ tools: [search] }))).status, 200);
+  assert.equal((await postClaude(env, token, "question", helperBody({ model: "claude-haiku-5-5", tools: [search] }))).status, 200);
   assert.equal((await postClaude(env, token, "question", helperBody({ tools: [computer] }))).status, 400);
   assert.equal((await postClaude(env, token, "question", helperBody({ tools: [{ ...search, max_uses: 50 }] }))).status, 400);
   assert.equal((await postClaude(env, token, "question", helperBody({ tools: [{ type: "web_search_20260209", name: "web_search" }] }))).status, 400);

@@ -25,7 +25,16 @@ afterEach(() => {
 const subscriptionsById = new Map<string, Record<string, unknown>>();
 
 function fakeSubscription(subscriptionId: string, customerId: string, status: string, priceId = TEST_STRIPE_PRO_PRICE_ID) {
-  const subscription = { id: subscriptionId, object: "subscription", customer: customerId, status, items: { data: [{ price: { id: priceId } }] } };
+  const subscription = {
+    id: subscriptionId,
+    object: "subscription",
+    customer: customerId,
+    status,
+    current_period_start: 1_800_000_000,
+    current_period_end: 1_802_592_000,
+    cancel_at_period_end: false,
+    items: { data: [{ price: { id: priceId }, current_period_start: 1_800_000_000, current_period_end: 1_802_592_000 }] },
+  };
   subscriptionsById.set(subscriptionId, subscription);
   return subscription;
 }
@@ -170,6 +179,17 @@ test("a renewal invoice (newer API shape) keeps the subscription in step", async
     data: { object: { id: "in_1", parent: { subscription_details: { subscription: "sub_test_1" } } } },
   });
   assert.equal(userPlan(env).plan, "pro");
+  const grants = env.DB.sqlite.prepare("SELECT credit_type, amount_delta FROM credit_ledger WHERE event_type = 'grant' AND period_key LIKE 'pro:%' ORDER BY credit_type").all().map((row: any) => ({ ...row }));
+  assert.deepEqual(grants, [
+    { credit_type: "question", amount_delta: 150 },
+    { credit_type: "task", amount_delta: 5 },
+  ]);
+  await sendWebhook(env, {
+    id: "evt_1_replay",
+    type: "invoice.paid",
+    data: { object: { id: "in_1", parent: { subscription_details: { subscription: "sub_test_1" } } } },
+  });
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger WHERE event_type = 'grant' AND period_key LIKE 'pro:%'").get()?.count, 2);
 });
 
 test("an unsigned or wrongly signed webhook changes nothing", async () => {

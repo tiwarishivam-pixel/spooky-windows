@@ -11,8 +11,8 @@
  *   GET  /account            → plan and questions left this month
  *   POST /v1/messages        → Anthropic Messages API (streaming). This is the
  *                              path the official Anthropic SDK calls when its
- *                              base_url points at this worker. A question, or the
- *                              start of a task, uses one credit (see claude-requests.ts)
+ *                              base_url points at this worker. Questions and task
+ *                              starts use separate credit allowances.
  *   POST /chat               → same as /v1/messages (kept from the macOS version)
  *   POST /tts                → ElevenLabs TTS API (query string such as
  *                              ?output_format=pcm_22050 is forwarded)
@@ -32,16 +32,23 @@
 
 import {
   consumeHelperRequest,
-  consumeQuestion,
   describeAccount,
   findUserById,
   FREE_PLAN_QUESTIONS_PER_MONTH,
   handleSignInCodeRequest,
   handleSignInCodeVerification,
   outOfQuestionsResponse,
-  refundQuestion,
 } from "./accounts.ts";
-import { findClaudeRequestProblem, parseClaudeRequestKind, usesAQuestion } from "./claude-requests.ts";
+import { findClaudeRequestProblem, parseClaudeRequestKind } from "./claude-requests.ts";
+import {
+  ensureFreeQuestionGrant,
+  reserveCredits,
+  refundCreditReservation,
+  commitCreditReservation,
+  getCreditBalance,
+  getCreditsSpentToday,
+  recordTaskStep,
+} from "./credit-ledger.ts";
 import type { Env } from "./environment.ts";
 import { RATE_LIMITS, checkRateLimit, deleteExpiredRows } from "./rate-limits.ts";
 import type { RateLimit } from "./rate-limits.ts";
@@ -140,7 +147,21 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     return handleSignInCodeRequest(env, await readJsonObject(request), ipAddress, nowSeconds);
   }
   if (route === "POST /auth/verify") {
-    return handleSignInCodeVerification(env, await readJsonObject(request), ipAddress, nowSeconds);
+    const verified = await handleSignInCodeVerification(env, await readJsonObject(request), ipAddress, nowSeconds);
+    if (!verified.ok) return verified;
+    const responseBody = await verified.json() as { account?: { email?: string }; [key: string]: unknown };
+    const email = responseBody.account?.email;
+    if (email) {
+      const user = await env.DB.prepare("SELECT id FROM users WHERE email = ?1").bind(email).first<{ id: string }>();
+      if (user) {
+        const accountResponse = await handleAccount(env, user.id, nowSeconds);
+        if (accountResponse.ok) {
+          const enriched = await accountResponse.json() as { account?: unknown };
+          if (enriched.account) responseBody.account = enriched.account as { email?: string };
+        }
+      }
+    }
+    return jsonResponse(responseBody);
   }
 
   if (!ROUTES_NEEDING_A_SESSION.has(route)) {
@@ -222,7 +243,54 @@ async function handleAccount(env: Env, userId: string, nowSeconds: number): Prom
   if (!user) {
     return signInRequiredResponse();
   }
-  return jsonResponse({ account: describeAccount(user, nowSeconds), can_upgrade: isBillingConfigured(env) });
+  const isPro = user.plan === "pro";
+  const periodKey = isPro
+    ? user.billing_period_start && user.billing_period_end && user.billing_period_end > nowSeconds
+      ? `pro:${user.billing_period_start}`
+      : null
+    : await ensureFreeQuestionGrant(env.DB, userId, FREE_PLAN_QUESTIONS_PER_MONTH, nowSeconds);
+  const periodStart = Math.floor(nowSeconds / 86_400) * 86_400;
+  const dailyResetAt = new Date((periodStart + 86_400) * 1000).toISOString();
+  const summary = describeAccount(user, nowSeconds);
+  if (!periodKey) {
+    return jsonResponse({
+      account: { ...summary, questions_per_month: 150, questions_left_this_month: 0, subscription_status: user.stripe_subscription_status,
+        cancel_at_period_end: Boolean(user.cancel_at_period_end), daily_reset_at: dailyResetAt, renewal_at: null,
+        question_credits_left_today: 0, question_credits_per_day: 20, task_credits_left: 0, task_credits_per_month: 5,
+        task_credits_left_today: 0, task_credits_per_day: 1 },
+      can_upgrade: isBillingConfigured(env),
+    });
+  }
+  const [questionBalance, taskBalance, questionCreditsUsedToday, taskCreditsUsedToday] = await Promise.all([
+    getCreditBalance(env.DB, userId, "question", periodKey, nowSeconds),
+    getCreditBalance(env.DB, userId, "task", periodKey, nowSeconds),
+    getCreditsSpentToday(env.DB, userId, "question", nowSeconds),
+    getCreditsSpentToday(env.DB, userId, "task", nowSeconds),
+  ]);
+  const questionAllowance = isPro ? 150 : FREE_PLAN_QUESTIONS_PER_MONTH;
+  const questionDailyAllowance = isPro ? 20 : 5;
+  return jsonResponse({
+    account: {
+      ...summary,
+      questions_used_this_month: questionAllowance - questionBalance,
+      questions_per_month: questionAllowance,
+      questions_left_this_month: questionBalance,
+      usage_resets_at: isPro && user.billing_period_end
+        ? new Date(user.billing_period_end * 1000).toISOString()
+        : summary.usage_resets_at,
+      subscription_status: user.stripe_subscription_status,
+      cancel_at_period_end: Boolean(user.cancel_at_period_end),
+      daily_reset_at: dailyResetAt,
+      renewal_at: user.billing_period_end ? new Date(user.billing_period_end * 1000).toISOString() : null,
+      question_credits_left_today: Math.max(0, questionDailyAllowance - questionCreditsUsedToday),
+      question_credits_per_day: questionDailyAllowance,
+      task_credits_left: taskBalance,
+      task_credits_per_month: isPro ? 5 : 0,
+      task_credits_left_today: Math.max(0, (isPro ? 1 : 0) - taskCreditsUsedToday),
+      task_credits_per_day: isPro ? 1 : 0,
+    },
+    can_upgrade: isBillingConfigured(env),
+  });
 }
 
 async function handleClaudeRequest(request: Request, env: Env, userId: string, nowSeconds: number): Promise<Response> {
@@ -235,15 +303,16 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
   if (requestProblem) {
     return spookyErrorResponse(400, SpookyErrorType.invalidRequest, requestProblem);
   }
+  const requestId = requestIdForAttempt(request);
 
-  const isQuestion = usesAQuestion(requestKind);
+  const isQuestion = requestKind === "question";
   const rateLimits = isQuestion
     ? [RATE_LIMITS.questionsPerUser, RATE_LIMITS.questionsPerUserPerDay]
     : [RATE_LIMITS.helperRequestsPerUser];
   // Tasks cost far more than a question to run, so they have limits of their own, on Pro too.
-  if (requestKind === "agent-task") {
+  if (requestKind === "agent-task" || requestKind === "walkthrough-task") {
     rateLimits.push(RATE_LIMITS.agentTasksPerUserPerMonth);
-  } else if (requestKind === "agent-step") {
+  } else if (requestKind === "agent-step" || requestKind === "walkthrough-step") {
     rateLimits.push(RATE_LIMITS.agentStepsPerUserPerDay);
   }
   for (const rateLimit of rateLimits) {
@@ -254,16 +323,111 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
   }
 
   const creditHeaders: Record<string, string> = {};
+  let questionCreditReservation: { requestId: string; creditType: "question" } | null = null;
+  let taskCreditReservation: { requestId: string; taskId: string } | null = null;
+  let taskStep: { taskId: string } | null = null;
   if (isQuestion) {
-    const usageAfterQuestion = await consumeQuestion(env.DB, userId, nowSeconds);
-    if (!usageAfterQuestion) {
-      return (await findUserById(env.DB, userId)) ? outOfQuestionsResponse() : signInRequiredResponse();
+    const user = await findUserById(env.DB, userId);
+    if (!user) {
+      return signInRequiredResponse();
     }
-    if (usageAfterQuestion.plan !== "pro") {
-      creditHeaders["x-spooky-questions-left"] = String(
-        Math.max(0, FREE_PLAN_QUESTIONS_PER_MONTH - usageAfterQuestion.questions_used)
-      );
+    const requestPayload = JSON.parse(requestBodyText) as { model?: string };
+    const model = requestPayload.model;
+    const credits = model === "claude-haiku-5-5" ? 1 : 3;
+    if (user.plan !== "pro" && model !== "claude-haiku-5-5") {
+      return spookyErrorResponse(403, SpookyErrorType.invalidRequest, "Free accounts can use Haiku. Upgrade to Pro to choose another model.");
     }
+    const isPro = user.plan === "pro";
+    const periodKey = isPro
+      ? user.billing_period_start && user.billing_period_end && user.billing_period_end > nowSeconds
+        ? `pro:${user.billing_period_start}`
+        : null
+      : await ensureFreeQuestionGrant(env.DB, userId, FREE_PLAN_QUESTIONS_PER_MONTH, nowSeconds);
+    if (!periodKey) {
+      return outOfQuestionsResponse("Your paid credit period is not active yet. Refresh your account status and try again.");
+    }
+    const reservation = await reserveCredits(env.DB, {
+      userId,
+      creditType: "question",
+      credits,
+      periodKey,
+      requestId,
+      requestKind,
+      dailyLimit: isPro ? 20 : 5,
+      nowSeconds,
+    });
+    if (!reservation.reserved) {
+      return outOfQuestionsResponse(isPro
+        ? "You've used your available question credits for this period or today. Your daily limit resets at midnight UTC; monthly credits return at renewal."
+        : "You've used your free question credits for this month or today. Free questions reset at midnight UTC each month, with a limit of 5 per day.");
+    }
+    questionCreditReservation = { requestId, creditType: "question" };
+    creditHeaders["x-spooky-credits-left"] = String(reservation.balance);
+    if (!isPro) {
+      creditHeaders["x-spooky-questions-left"] = String(reservation.balance);
+    }
+  } else if (requestKind === "agent-task" || requestKind === "walkthrough-task") {
+    const user = await findUserById(env.DB, userId);
+    if (!user || user.plan !== "pro") {
+      return outOfQuestionsResponse("Tasks are available with Pro. Upgrade to start a task.");
+    }
+    if (!user.billing_period_start || !user.billing_period_end || user.billing_period_end <= nowSeconds) {
+      return outOfQuestionsResponse("Your paid credit period is not active yet. Refresh your account status and try again.");
+    }
+    const taskId = request.headers.get("x-spooky-task-id");
+    if (!taskId || taskId.length > 128) {
+      return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "A task needs a task ID.");
+    }
+    const requestedTaskKind = requestKind === "walkthrough-task" ? "walkthrough" : request.headers.get("x-spooky-task-kind");
+    const taskKind = requestedTaskKind === "computer_use" || requestedTaskKind === "background_agent" || requestedTaskKind === "walkthrough"
+      ? requestedTaskKind
+      : null;
+    if (!taskKind) {
+      return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "That task type isn't supported.");
+    }
+    const existingTask = await env.DB.prepare("SELECT id FROM paid_tasks WHERE id = ?1")
+      .bind(taskId)
+      .first<{ id: string }>();
+    if (existingTask) {
+      return spookyErrorResponse(409, SpookyErrorType.invalidRequest, "This task has already started. Continue it from the app.");
+    }
+    const periodKey = `pro:${user.billing_period_start}`;
+    const reservation = await reserveCredits(env.DB, {
+      userId,
+      creditType: "task",
+      credits: 1,
+      periodKey,
+      requestId,
+      requestKind,
+      taskId,
+      dailyLimit: 1,
+      nowSeconds,
+    });
+    if (!reservation.reserved) {
+      return outOfQuestionsResponse("You've used today's task credit or all five task credits in this billing period.");
+    }
+    await env.DB.prepare(
+      `INSERT INTO paid_tasks (id, user_id, task_kind, period_key, status, maximum_steps, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, 'active', 10, ?5, ?5)
+       ON CONFLICT(id) DO NOTHING`
+    ).bind(taskId, userId, taskKind, periodKey, nowSeconds).run();
+    taskCreditReservation = { requestId, taskId };
+    creditHeaders["x-spooky-task-credits-left"] = String(reservation.balance);
+  } else if (requestKind === "agent-step" || requestKind === "walkthrough-step") {
+    const taskId = request.headers.get("x-spooky-task-id");
+    if (!taskId) {
+      return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "A task step needs its task ID.");
+    }
+    const task = await env.DB.prepare(
+      `UPDATE paid_tasks SET updated_at = ?3
+       WHERE id = ?1 AND user_id = ?2 AND status = 'active' AND steps_used < maximum_steps
+         AND EXISTS (SELECT 1 FROM users WHERE id = ?2 AND plan = 'pro')
+       RETURNING id`
+    ).bind(taskId, userId, nowSeconds).first<{ id: string }>();
+    if (!task) {
+      return outOfQuestionsResponse("This task reached its 10-step limit or is no longer active. Its progress is saved; start a new task to continue.");
+    }
+    taskStep = { taskId };
   } else if (!(await consumeHelperRequest(env.DB, userId, nowSeconds))) {
     return (await findUserById(env.DB, userId)) ? outOfQuestionsResponse() : signInRequiredResponse();
   }
@@ -272,21 +436,135 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
   try {
     upstreamResponse = await forwardToAnthropic(requestBodyText, request.headers, env);
   } catch (error) {
-    if (isQuestion) {
-      await refundQuestion(env.DB, userId, nowSeconds);
+    if (questionCreditReservation) {
+      await refundCreditReservation(env.DB, questionCreditReservation.requestId, "question", nowSeconds, "provider-request-failed");
+    }
+    if (taskCreditReservation) {
+      await refundCreditReservation(env.DB, taskCreditReservation.requestId, "task", nowSeconds, "provider-request-failed");
+      await env.DB.prepare("DELETE FROM paid_tasks WHERE id = ?1 AND user_id = ?2 AND steps_used = 0")
+        .bind(taskCreditReservation.taskId, userId).run();
     }
     throw error;
   }
-  if (!upstreamResponse.ok && isQuestion) {
+  if (!upstreamResponse.ok && questionCreditReservation) {
     // Claude failed (overloaded, for example); the SDK may retry, and that retry pays instead.
-    await refundQuestion(env.DB, userId, nowSeconds);
+    await refundCreditReservation(env.DB, questionCreditReservation.requestId, "question", nowSeconds, "provider-request-failed");
+  }
+  if (!upstreamResponse.ok && taskCreditReservation) {
+    await refundCreditReservation(env.DB, taskCreditReservation.requestId, "task", nowSeconds, "provider-request-failed");
+    await env.DB.prepare("DELETE FROM paid_tasks WHERE id = ?1 AND user_id = ?2 AND steps_used = 0")
+      .bind(taskCreditReservation.taskId, userId).run();
   }
 
   const responseHeaders = new Headers(upstreamResponse.headers);
   for (const [headerName, headerValue] of Object.entries(creditHeaders)) {
     responseHeaders.set(headerName, headerValue);
   }
-  return new Response(upstreamResponse.body, { status: upstreamResponse.status, headers: responseHeaders });
+  const responseBody = upstreamResponse.ok && (questionCreditReservation || taskCreditReservation || taskStep)
+    ? creditLifecycleStream(
+        upstreamResponse.body,
+        env,
+        userId,
+        questionCreditReservation?.requestId ?? taskCreditReservation?.requestId ?? requestId,
+        questionCreditReservation ? "question" : taskCreditReservation ? "task" : null,
+        taskCreditReservation?.taskId ?? taskStep?.taskId ?? null,
+        requestKind,
+        nowSeconds
+      )
+    : upstreamResponse.body;
+  return new Response(responseBody, { status: upstreamResponse.status, headers: responseHeaders });
+}
+
+/** Distinguishes automatic SDK retries while keeping replay of one attempt idempotent. */
+function requestIdForAttempt(request: Request): string {
+  const baseId = request.headers.get("x-spooky-request-id") || crypto.randomUUID();
+  const retryCount = request.headers.get("x-stainless-retry-count");
+  return retryCount && /^\d{1,3}$/.test(retryCount) && retryCount !== "0"
+    ? `${baseId}:retry:${retryCount}`
+    : baseId;
+}
+
+/** Charge only when Claude sends answer text; release a reservation if the stream fails first. */
+function creditLifecycleStream(
+  source: ReadableStream<Uint8Array> | null,
+  env: Env,
+  userId: string,
+  requestId: string,
+  reservationType: "question" | "task" | null,
+  taskId: string | null,
+  requestKind: string,
+  nowSeconds: number
+): ReadableStream<Uint8Array> | null {
+  if (!source) return source;
+  const reader = source.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let committed = false;
+  let settled = false;
+  const settleRefund = async (reason: string) => {
+    if (!settled && !committed) {
+      settled = true;
+      if (reservationType) {
+        await refundCreditReservation(env.DB, requestId, reservationType, nowSeconds, reason);
+      }
+      if (reservationType === "task" && taskId) {
+        await env.DB.prepare("DELETE FROM paid_tasks WHERE id = ?1 AND user_id = ?2 AND steps_used = 0")
+          .bind(taskId, userId).run();
+      }
+    }
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const result = await reader.read();
+        if (result.done) {
+          if (!committed) await settleRefund("stream-ended-before-answer");
+          controller.close();
+          return;
+        }
+        pending += decoder.decode(result.value, { stream: true });
+        const events = pending.split(/\r?\n\r?\n/);
+        pending = events.pop() ?? "";
+        const hasAnswerText = events.some((event) => event.split(/\r?\n/).some((line) => {
+          if (!line.startsWith("data:")) return false;
+          try {
+            const parsed = JSON.parse(line.slice(5).trim());
+            return parsed?.type === "content_block_delta" && parsed?.delta?.type === "text_delta" && parsed?.delta?.text;
+          } catch {
+            return false;
+          }
+        }));
+        if (!committed && hasAnswerText) {
+          if (reservationType) {
+            committed = await commitCreditReservation(env.DB, requestId, reservationType, nowSeconds);
+          }
+          if (taskId) {
+            const stepRecorded = reservationType === "task"
+              ? committed
+              : await recordTaskStep(env.DB, userId, taskId, requestId, requestKind, nowSeconds);
+            if (stepRecorded) {
+              await env.DB.prepare(
+                `UPDATE paid_tasks SET steps_used = steps_used + 1,
+                   status = CASE WHEN steps_used + 1 >= maximum_steps THEN 'paused' ELSE status END,
+                   updated_at = ?2
+                 WHERE id = ?1 AND user_id = ?3 AND status = 'active' AND steps_used < maximum_steps`
+              ).bind(taskId, nowSeconds, userId).run();
+            }
+          }
+          committed = true;
+          settled = true;
+        }
+        controller.enqueue(result.value);
+      } catch (error) {
+        await settleRefund("stream-failed-before-answer");
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason);
+      await settleRefund("client-cancelled-before-answer");
+    },
+  });
 }
 
 async function handleSpeech(
