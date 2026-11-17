@@ -247,6 +247,7 @@ class CompanionManager(QObject):
             ),
             stop_speaking=self._stop_answer_for_walkthrough,
             say_short_line=self._say_short_line,
+            report_task_status=self._report_task_status_in_background,
         )
 
         # The client's own model is the one for zoomed pointing checks; each question gets its route.
@@ -532,6 +533,18 @@ class CompanionManager(QObject):
             on_success=lambda account_status: None,
             on_failure=lambda error: logger.info("Could not refresh the account: %s", error),
         )
+
+    def _report_task_status_in_background(self, task_id: str, status: str) -> None:
+        if not self.spooky_account.is_signed_in:
+            return
+
+        def report() -> None:
+            try:
+                self.spooky_account.report_task_status(task_id, status)
+            except Exception as error:
+                logger.info("Could not update walkthrough status (%s)", type(error).__name__)
+
+        threading.Thread(target=report, name="walkthrough-status", daemon=True).start()
 
     def sign_out(self) -> None:
         self.set_hands_free_enabled(False)
