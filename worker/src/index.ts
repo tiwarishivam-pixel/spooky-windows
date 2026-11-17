@@ -60,6 +60,8 @@ import {
   createProCheckoutUrl,
   handleStripeEvent,
   isBillingConfigured,
+  isCheckoutConfigured,
+  allowedCheckoutCountries,
   reconcileStripeSubscriptions,
   cancelStripeSubscription,
   verifyStripeSignature,
@@ -430,7 +432,7 @@ async function handleAccount(env: Env, userId: string, nowSeconds: number): Prom
         cancel_at_period_end: Boolean(user.cancel_at_period_end), daily_reset_at: dailyResetAt, renewal_at: null,
         question_credits_left_today: 0, question_credits_per_day: 20, task_credits_left: 0, task_credits_per_month: 5,
         task_credits_left_today: 0, task_credits_per_day: 1 },
-      can_upgrade: isBillingConfigured(env),
+      can_upgrade: isCheckoutConfigured(env),
     });
   }
   const [questionBalance, taskBalance, questionCreditsUsedToday, taskCreditsUsedToday] = await Promise.all([
@@ -461,7 +463,7 @@ async function handleAccount(env: Env, userId: string, nowSeconds: number): Prom
       task_credits_left_today: Math.max(0, (isPro ? 1 : 0) - taskCreditsUsedToday),
       task_credits_per_day: isPro ? 1 : 0,
     },
-    can_upgrade: isBillingConfigured(env),
+    can_upgrade: isCheckoutConfigured(env),
   });
 }
 
@@ -776,6 +778,9 @@ async function handleSpeech(
 }
 
 async function handleBilling(route: string, request: Request, env: Env, userId: string, nowSeconds: number): Promise<Response> {
+  if (route === "POST /billing/checkout" && !isCheckoutConfigured(env)) {
+    return spookyErrorResponse(503, SpookyErrorType.notConfigured, "Upgrading is unavailable until Stripe Tax and approved checkout countries are configured.");
+  }
   if (!isBillingConfigured(env)) {
     return spookyErrorResponse(503, SpookyErrorType.notConfigured, "Upgrading isn't set up on this server yet.");
   }
@@ -794,6 +799,10 @@ async function handleBilling(route: string, request: Request, env: Env, userId: 
     if (route === "POST /billing/checkout") {
       if (user.plan === "pro") {
         return spookyErrorResponse(409, SpookyErrorType.alreadyPro, "You're already on Spooky Pro.");
+      }
+      const sourceCountry = (request as Request & { cf?: { country?: string } }).cf?.country?.toUpperCase();
+      if (!sourceCountry || !allowedCheckoutCountries(env).has(sourceCountry)) {
+        return spookyErrorResponse(403, SpookyErrorType.invalidRequest, "Spooky Pro checkout isn't available from your current country.");
       }
       return jsonResponse({ url: await createProCheckoutUrl(env, user, workerOrigin) });
     }

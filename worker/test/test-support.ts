@@ -58,6 +58,8 @@ export function createTestEnv(overrides: Partial<Env> = {}): Env & { DB: TestDat
     STRIPE_SECRET_KEY: "rk_test_owner",
     STRIPE_WEBHOOK_SECRET: TEST_STRIPE_WEBHOOK_SECRET,
     STRIPE_PRO_PRICE_ID: TEST_STRIPE_PRO_PRICE_ID,
+    STRIPE_TAX_ENABLED: "true",
+    STRIPE_ALLOWED_COUNTRIES: "US",
     ...overrides,
   } as Env & { DB: TestDatabase };
 }
@@ -123,7 +125,7 @@ export async function callWorker(
   env: Env,
   method: string,
   path: string,
-  options: { body?: unknown; bodyText?: string; headers?: Record<string, string> } = {}
+  options: { body?: unknown; bodyText?: string; headers?: Record<string, string>; country?: string } = {}
 ): Promise<Response> {
   const requestHeaders: Record<string, string> = { "cf-connecting-ip": "203.0.113.7", ...options.headers };
   let bodyText = options.bodyText;
@@ -131,7 +133,9 @@ export async function callWorker(
     bodyText = JSON.stringify(options.body);
     requestHeaders["content-type"] = "application/json";
   }
-  return worker.fetch(new Request(`http://localhost:8787${path}`, { method, headers: requestHeaders, body: bodyText }), env);
+  const request = new Request(`http://localhost:8787${path}`, { method, headers: requestHeaders, body: bodyText });
+  Object.defineProperty(request, "cf", { value: { country: options.country ?? "US" } });
+  return worker.fetch(request, env);
 }
 
 /** Signs an address in through /auth/start and /auth/verify and returns the session token. */

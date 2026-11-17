@@ -119,6 +119,8 @@ test("Upgrade makes one Stripe customer and a subscription Checkout for the Pro 
   assert.equal(checkoutFields.get("mode"), "subscription");
   assert.equal(checkoutFields.get("customer"), "cus_test_1");
   assert.equal(checkoutFields.get("line_items[0][price]"), TEST_STRIPE_PRO_PRICE_ID);
+  assert.equal(checkoutFields.get("automatic_tax[enabled]"), "true");
+  assert.equal(checkoutFields.get("billing_address_collection"), "auto");
   const userRow = env.DB.sqlite.prepare("SELECT id FROM users").get() as { id: string };
   assert.equal(checkoutFields.get("client_reference_id"), userRow.id);
   assert.equal(checkoutFields.get("success_url"), "http://localhost:8787/checkout/success?session_id={CHECKOUT_SESSION_ID}");
@@ -248,6 +250,25 @@ test("without Stripe keys, upgrading says it isn't set up", async () => {
   assert.equal(checkoutResponse.status, 503);
   const account = (await (await callWorker(env, "GET", "/account", { headers: bearer(sessionToken) })).json()) as any;
   assert.equal(account.can_upgrade, false);
+});
+
+test("Checkout stays disabled until tax and approved countries are configured", async () => {
+  const { env, sessionToken } = await setUpSignedInUser({ STRIPE_TAX_ENABLED: "false", STRIPE_ALLOWED_COUNTRIES: "" });
+  const response = await callWorker(env, "POST", "/billing/checkout", { headers: bearer(sessionToken) });
+  assert.equal(response.status, 503);
+  const account = (await (await callWorker(env, "GET", "/account", { headers: bearer(sessionToken) })).json()) as any;
+  assert.equal(account.can_upgrade, false);
+  assert.equal(stripeRequests("/v1/checkout/sessions").length, 0);
+});
+
+test("Checkout refuses requests from countries outside the configured allowlist", async () => {
+  const { env, sessionToken } = await setUpSignedInUser();
+  const response = await callWorker(env, "POST", "/billing/checkout", {
+    headers: bearer(sessionToken),
+    country: "CA",
+  });
+  assert.equal(response.status, 403);
+  assert.equal(stripeRequests("/v1/checkout/sessions").length, 0);
 });
 
 test("the pages Stripe sends the browser back to are plain pages", async () => {

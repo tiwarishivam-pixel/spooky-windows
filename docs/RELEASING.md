@@ -72,6 +72,11 @@ with another `name`), then deploy the worker and publish the release together.
    Subscriptions. Turn on the Customer Portal. Add a webhook endpoint at `<worker>/stripe/webhook` for
    `checkout.session.completed`, `checkout.session.async_payment_succeeded` and
    `customer.subscription.created`, `.updated` and `.deleted`, and note its `whsec_` signing secret.
+   Enable Stripe Tax, set the SaaS product tax category, complete required tax registrations, and
+   review the legal countries before selling. Only then set `STRIPE_TAX_ENABLED = "true"` and put the
+   approved ISO alpha-2 codes in `STRIPE_ALLOWED_COUNTRIES` (for example, `US,CA`). Checkout remains
+   disabled if either setting is missing. The Worker also denies Checkout requests whose Cloudflare
+   source country is outside that list; verify cases where a user's source and billing countries differ.
    (Without Stripe the worker still runs: everyone is on the free plan and Upgrade says it isn't set up.)
 4. **Database and secrets**, in a real terminal, pasting each value when asked:
 
@@ -89,6 +94,9 @@ with another `name`), then deploy the worker and publish the release together.
    npx wrangler secret put STRIPE_SECRET_KEY
    npx wrangler secret put STRIPE_WEBHOOK_SECRET
    ```
+
+   Set `ADMIN_EMAILS` to the comma-separated owner email allowlist. Keep it empty until the intended
+   admin addresses are confirmed; an empty value denies `/admin` access.
 
    `SESSION_SIGNING_SECRET` is any long random string, for example from
    `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it later signs everyone out.

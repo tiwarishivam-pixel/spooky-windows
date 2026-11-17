@@ -40,6 +40,16 @@ export function isBillingConfigured(env: Env): boolean {
   return Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_PRO_PRICE_ID);
 }
 
+export function allowedCheckoutCountries(env: Env): Set<string> {
+  return new Set((env.STRIPE_ALLOWED_COUNTRIES ?? "").split(",").map((country) => country.trim().toUpperCase()).filter(Boolean));
+}
+
+export function isCheckoutConfigured(env: Env): boolean {
+  const countries = allowedCheckoutCountries(env);
+  return isBillingConfigured(env) && env.STRIPE_TAX_ENABLED === "true" && countries.size > 0 &&
+    [...countries].every((country) => /^[A-Z]{2}$/.test(country));
+}
+
 async function callStripe(
   env: Env,
   method: "GET" | "POST" | "DELETE",
@@ -106,6 +116,9 @@ export async function createProCheckoutUrl(env: Env, user: UserRow, workerOrigin
     "line_items[0][quantity]": "1",
     client_reference_id: user.id,
     "subscription_data[metadata][spooky_user_id]": user.id,
+    "automatic_tax[enabled]": "true",
+    billing_address_collection: "auto",
+    "customer_update[address]": "auto",
     success_url: `${workerOrigin}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${workerOrigin}/checkout/cancelled`,
     integration_identifier: CHECKOUT_INTEGRATION_IDENTIFIER,

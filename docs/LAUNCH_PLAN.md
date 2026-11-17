@@ -27,7 +27,7 @@ This is the source of truth for the first public paid release. It records the de
 - Normal cancellation: stop future renewal; retain access through the paid period end.
 - Account deletion: cancel renewal and Pro access immediately, delete account data and credits, revoke sessions, and retain only billing records that must be kept.
 - Refund policy: refund billing errors, review service-failure cases fairly, and follow the rules applicable to each enabled country.
-- Add a daily Stripe-to-D1 reconciliation job to repair missed or delayed webhook state.
+- Run daily Stripe-to-D1 reconciliation to repair missed or delayed webhook state.
 
 ## Account, data, and customer visibility
 
@@ -56,14 +56,13 @@ This is the source of truth for the first public paid release. It records the de
 - **Done:** Stripe `invoice.paid` now creates one 150-question / 5-task grant per invoice when the subscription period is available; duplicate delivery is covered by a Worker test. The desktop Pro price label is now $15/month.
 - **Done:** Worker requests enforce Free/Pro question balances and daily caps, Haiku/Sonnet weighting, Pro-only task credits, 10-step task caps, and first-text commit / pre-output refund handling. Free usage from the legacy monthly counter carries into its first ledger grant.
 - **Done:** Explicit walkthrough phrases are classified before sending and billed to task credits; computer/background task requests carry a task ID and type. The account API and tray panel show cycle balances, daily usage, resets, renewal and payment-retry status. The model picker limits Free to Haiku and keeps tasks on Sonnet.
-- **Verified:** Latest local run passes 56 Worker tests and 363 Python tests. Stripe test-mode lifecycle and clean Windows install are still launch gates.
-- **Still blocking launch:** Computer-use/background-agent task resume, provider cap controls, tax/country setup, production operations, installer signing, and launch verification remain. Stripe receipt/reconciliation, revocable sessions, and account deletion code still need test-mode validation.
 - **Done:** Added an owner dashboard at `/admin`, protected by a comma-separated `ADMIN_EMAILS` allowlist and passwordless email-code sign-in. It shows account/subscription counts, estimated MRR, credit usage, account details, task/credit history, Stripe webhook delivery state, and admin access history. It deliberately excludes prompts, screenshots, audio, transcripts, and raw provider errors. Admin access checks and audit recording are covered by Worker tests.
 - **Done:** Stripe webhook IDs are now stored with processed/failed state and retry count, duplicate processed events are skipped, and failed deliveries can retry. A daily bounded Stripe-to-D1 subscription reconciliation refreshes up to 50 stale subscriptions per run. Errors stored for the admin view are content-free error categories.
 - **Done:** Session tokens are now stored as one-way hashes in D1 and checked on every authenticated request. Sign-out revokes the current session; users can list active devices, revoke sessions, and delete their account. Account deletion cancels the Stripe subscription first, then removes D1 account/credit/session data and local memory, recent conversation, and walkthrough data. Stripe-held billing records remain where required.
 - **Done:** Resuming a saved walkthrough preserves its ledger but starts a new server task ID and reserves a fresh task credit. Free accounts are told that resuming a paid task requires Pro.
 - **Done:** Daily Worker cleanup now removes expired/revoked sessions and 12-month-old usage/task/admin/webhook metadata. Older credit grant records remain as billing history; old request-level credit events are deleted.
-- **Verified:** Latest Worker suite passes 57 tests, including owner allowlist, webhook duplicate/retry handling, daily reconciliation, session revocation, account deletion including Stripe failure handling, and 12-month cleanup. Python suite passes 363 tests. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and `npx` stalled trying to resolve it.
+- **Done:** Stripe Checkout is fail-closed until `STRIPE_TAX_ENABLED=true` and `STRIPE_ALLOWED_COUNTRIES` are configured. It enables Stripe automatic tax, collects needed billing-address fields, and denies Checkout requests whose Cloudflare IP country is outside the configured list.
+- **Verified:** Latest Worker suite passes 59 tests, including owner allowlist, tax/country checkout gating, webhook duplicate/retry handling, daily reconciliation, session revocation, account deletion, and retention. Python suite passes 363 tests. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
 
 ### P0 — credits, subscriptions, and account correctness
 
@@ -74,7 +73,7 @@ This is the source of truth for the first public paid release. It records the de
 - Configure `ADMIN_EMAILS` with the owner email(s) before using `/admin`; without it, all admin access is denied. Add provider-spend and operational error metrics to this dashboard once their content-free event sources are implemented.
 - Exercise session revocation and account deletion in the full desktop + Stripe test-mode flow, including active background task shutdown and cancellation failure handling.
 - Finish account-panel refresh behavior after usage and add task status/progress plus clearer daily-limit and monthly-exhaustion messaging.
-- Integrate Stripe Tax and restrict Checkout to the approved country list. Ensure the live product/price and webhook configuration match $15 USD monthly.
+- Configure Stripe Tax, product tax category and registrations; set the reviewed country allowlist. The Worker gates checkout by Cloudflare request country, but launch verification must check that this policy matches actual billing-address country behavior. Ensure live product/price and webhook configuration match $15 USD monthly.
 
 ### P0 — production launch setup
 
