@@ -105,4 +105,7 @@ def run_background_agent(anthropic_client, job: BackgroundAgentJob, results_fold
         logger.exception("Background agent failed")
         job.error_message = str(error)
     finally:
+        report_status = getattr(anthropic_client, "report_status", None)
+        if report_status is not None:
+            report_status("cancelled" if job.was_stopped else "completed" if job.result_file_path else "failed")
         on_finished(job)

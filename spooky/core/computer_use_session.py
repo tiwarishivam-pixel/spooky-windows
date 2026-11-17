@@ -61,6 +61,7 @@ class ComputerUseStopped(Exception):
 class ComputerUseResult:
     spoken_summary: str
     was_stopped_by_user: bool = False
+    was_paused: bool = False
 
 
 class TakeoverWatcher:
@@ -155,6 +156,7 @@ def run_computer_use_task(
     messages: list[dict] = [{"role": "user", "content": task_text}]
     screenshot_count = 0
     start_time = time.monotonic()
+    final_status = "failed"
     try:
         for step_number in range(1, MAXIMUM_STEPS + 1):
             if should_stop():
@@ -168,19 +170,30 @@ def run_computer_use_task(
                 output_config={"effort": "medium"},
             )
             if response.stop_reason == "refusal":
+                final_status = "completed"
                 return ComputerUseResult("i can't do that one for you.")
             messages.append({"role": "assistant", "content": response.content})
             tool_uses = [block for block in response.content if block.type == "tool_use"]
             if not tool_uses:
                 spoken_summary = "".join(block.text for block in response.content if block.type == "text").strip()
                 logger.info("Computer use finished in %d step(s), %.0f s", step_number, time.monotonic() - start_time)
+                final_status = "completed"
                 return ComputerUseResult(spoken_summary or "okay, that's done.")
             screenshot_count += sum(1 for block in tool_uses if block.name == "screenshot")
             if screenshot_count > MAXIMUM_SCREENSHOTS:
                 break
             messages.append({"role": "user", "content": build_tool_results(response.content, run_action, should_stop)})
+        logger.info("Computer use reached its limit")
+        final_status = "paused"
+        return ComputerUseResult(
+            "this is taking longer than i should go on for by myself, so i've stopped here. have a look at where it got to.",
+            was_paused=True,
+        )
     except ComputerUseStopped:
         logger.info("Computer use stopped by the user")
+        final_status = "cancelled"
         return ComputerUseResult("okay, it's all yours.", was_stopped_by_user=True)
-    logger.info("Computer use reached its limit")
-    return ComputerUseResult("this is taking longer than i should go on for by myself, so i've stopped here. have a look at where it got to.")
+    finally:
+        report_status = getattr(anthropic_client, "report_status", None)
+        if report_status is not None:
+            report_status(final_status)

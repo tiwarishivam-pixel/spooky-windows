@@ -172,15 +172,28 @@ class TaskClaudeClient:
 
     def create(self, **request_arguments):
         request_kind = REQUEST_KIND_AGENT_STEP if self.has_started else REQUEST_KIND_AGENT_TASK
-        self.has_started = True
         try:
-            return self.vision_client.anthropic_client.messages.create(
+            response = self.vision_client.anthropic_client.messages.create(
                 **request_arguments,
                 extra_headers=self.vision_client._worker_request_headers(request_kind, self.task_id, self.task_kind),
             )
+            self.has_started = True
+            return response
         except anthropic.APIStatusError as error:
             self.vision_client._raise_account_error_if_any(error)
             raise
+
+    def report_status(self, status: str) -> None:
+        """Update content-free server task history after the local task ends."""
+        if not self.has_started or not self.vision_client.app_configuration.is_using_worker_proxy:
+            return
+        account = self.vision_client.spooky_account
+        if account is None:
+            return
+        try:
+            account.report_task_status(self.task_id, status)
+        except Exception as error:
+            logger.info("Could not update task status (%s)", type(error).__name__)
 
 
 class ClaudeVisionClient:

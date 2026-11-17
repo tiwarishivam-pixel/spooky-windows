@@ -245,6 +245,9 @@ class SpookyAccount:
     def create_billing_portal_url(self) -> str:
         return self._call_worker("POST", "/billing/portal")["url"]
 
+    def report_task_status(self, task_id: str, status: str) -> None:
+        self._call_worker("POST", "/tasks/status", {"task_id": task_id, "status": status})
+
     def list_sessions(self) -> list[dict]:
         return self._call_worker("GET", "/account/sessions").get("sessions", [])
 

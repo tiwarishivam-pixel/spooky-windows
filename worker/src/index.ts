@@ -105,6 +105,7 @@ const ROUTES_NEEDING_A_SESSION = new Set([
   "POST /account/sessions/revoke",
   "POST /account/sessions/revoke-others",
   "POST /account/delete",
+  "POST /tasks/status",
   "POST /auth/revoke",
   "POST /admin/auth/revoke",
 ]);
@@ -271,6 +272,8 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
       return revokeOtherAccountSessions(request, env, userId, nowSeconds);
     case "POST /account/delete":
       return deleteAccount(request, env, userId, nowSeconds);
+    case "POST /tasks/status":
+      return reportTaskStatus(env, userId, await readJsonObject(request), nowSeconds);
     case "POST /auth/revoke":
       await revokeCurrentSession(request, env);
       return jsonResponse({ revoked: true });
@@ -296,6 +299,23 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
       return handleBilling(route, request, env, userId, nowSeconds);
   }
   return new Response("Not found", { status: 404 });
+}
+
+async function reportTaskStatus(env: Env, userId: string, body: Record<string, unknown>, nowSeconds: number): Promise<Response> {
+  const taskId = typeof body.task_id === "string" ? body.task_id : "";
+  const status = body.status;
+  if (!taskId || taskId.length > 128 || !["completed", "paused", "cancelled", "failed"].includes(String(status))) {
+    return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "A task ID and valid task status are required.");
+  }
+  const finishedAt = status === "paused" ? null : nowSeconds;
+  const updated = await env.DB.prepare(
+    `UPDATE paid_tasks SET status = ?3, updated_at = ?4, finished_at = ?5
+     WHERE id = ?1 AND user_id = ?2 AND status IN ('active', 'paused') RETURNING id`
+  ).bind(taskId, userId, status, nowSeconds, finishedAt).first<{ id: string }>();
+  if (!updated) {
+    return spookyErrorResponse(404, SpookyErrorType.invalidRequest, "That task is no longer active.");
+  }
+  return jsonResponse({ updated: true });
 }
 
 async function handleAdminSignInVerification(env: Env, body: Record<string, unknown>, nowSeconds: number): Promise<Response> {

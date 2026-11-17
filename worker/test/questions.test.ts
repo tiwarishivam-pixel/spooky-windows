@@ -347,6 +347,30 @@ test("starting a task uses one task credit, not a question credit", async () => 
   assert.equal((await account()).task_credits_left, 4);
 });
 
+test("task status updates are session-bound and visible in stored task history", async () => {
+  const { env, sessionToken } = await setUpSignedInUser();
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  env.DB.sqlite.prepare(
+    "INSERT INTO paid_tasks (id, user_id, task_kind, period_key, status, maximum_steps, created_at, updated_at) VALUES ('task-status', ?1, 'computer_use', 'pro:test', 'active', 10, 100, 100)"
+  ).run(userId);
+
+  const paused = await callWorker(env, "POST", "/tasks/status", {
+    headers: bearer(sessionToken), body: { task_id: "task-status", status: "paused" },
+  });
+  assert.equal(paused.status, 200);
+  const completed = await callWorker(env, "POST", "/tasks/status", {
+    headers: bearer(sessionToken), body: { task_id: "task-status", status: "completed" },
+  });
+  assert.equal(completed.status, 200);
+  const storedTask = env.DB.sqlite.prepare("SELECT status, finished_at FROM paid_tasks WHERE id = 'task-status'").get() as any;
+  assert.equal(storedTask.status, "completed");
+  assert.ok(storedTask.finished_at);
+  const invalid = await callWorker(env, "POST", "/tasks/status", {
+    headers: bearer(sessionToken), body: { task_id: "task-status", status: "anything" },
+  });
+  assert.equal(invalid.status, 400);
+});
+
 test("an explicit walkthrough starts on the task allowance and later steps keep the same task", async () => {
   const { env, sessionToken: token } = await setUpSignedInUser();
   const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;

@@ -169,11 +169,18 @@ class FakeClient:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.requests = []
+        self.reported_statuses = []
+        self.has_started = False
         self.messages = SimpleNamespace(create=self._create)
 
     def _create(self, **arguments):
+        self.has_started = True
         self.requests.append(arguments)
         return next(self.responses)
+
+    def report_status(self, status):
+        if self.has_started:
+            self.reported_statuses.append(status)
 
 
 def response_with(*blocks, stop_reason="tool_use"):
@@ -209,12 +216,14 @@ def test_taking_over_stops_before_the_next_action():
     result = run_computer_use_task(client, "a task", run_action, lambda: bool(stopped))
     assert ran == ["left_click"]
     assert result.was_stopped_by_user
+    assert client.reported_statuses == ["cancelled"]
 
 
 def test_it_stops_before_anything_if_already_stopped():
     client = FakeClient([])
     assert run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: True).was_stopped_by_user
     assert client.requests == []
+    assert client.reported_statuses == []
 
 
 def test_it_finishes_with_what_claude_says():
@@ -222,6 +231,7 @@ def test_it_finishes_with_what_claude_says():
     result = run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: False)
     assert result.spoken_summary == "all done."
     assert client.requests[0]["tools"][0]["type"] == "computer_toolset_20260801"
+    assert client.reported_statuses == ["completed"]
 
 
 def test_it_can_never_run_past_its_limit():
@@ -230,6 +240,8 @@ def test_it_can_never_run_past_its_limit():
     result = run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: False)
     assert len(client.requests) == MAXIMUM_STEPS
     assert "stopped" in result.spoken_summary
+    assert result.was_paused
+    assert client.reported_statuses == ["paused"]
 
 
 def test_it_stops_after_too_many_screenshots():
@@ -239,11 +251,13 @@ def test_it_stops_after_too_many_screenshots():
     result = run_computer_use_task(client, "a task", lambda name, tool_input: capture, lambda: False)
     assert len(client.requests) == MAXIMUM_STEPS
     assert "stopped" in result.spoken_summary
+    assert client.reported_statuses == ["paused"]
 
 
 def test_a_refusal_ends_it():
     client = FakeClient([response_with(stop_reason="refusal")])
     assert "can't" in run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: False).spoken_summary
+    assert client.reported_statuses == ["completed"]
 
 
 # --- Background jobs
@@ -275,6 +289,7 @@ def test_a_job_saves_its_result(monkeypatch, tmp_path):
     assert "the answer" in job.result_file_path.read_text("utf-8")
     # Web tools only.
     assert {tool["name"] for tool in client.requests[0]["tools"]} == {"web_search", "web_fetch"}
+    assert client.reported_statuses == ["completed"]
 
 
 def test_a_paused_job_carries_on(monkeypatch, tmp_path):
@@ -285,6 +300,7 @@ def test_a_paused_job_carries_on(monkeypatch, tmp_path):
 def test_stopping_inside_the_cancel_window_spends_nothing(monkeypatch, tmp_path):
     job, client = run_job(monkeypatch, tmp_path, [], stop=True)
     assert client.requests == [] and job.result_file_path is None
+    assert client.reported_statuses == []
 
 
 def test_a_failed_job_reports_it(monkeypatch, tmp_path):
