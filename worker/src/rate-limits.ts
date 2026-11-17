@@ -68,4 +68,11 @@ export async function checkRateLimit(
 export async function deleteExpiredRows(database: D1Database, nowSeconds: number): Promise<void> {
   await database.prepare("DELETE FROM rate_limit_windows WHERE window_start < ?1").bind(nowSeconds - 86_400).run();
   await database.prepare("DELETE FROM sign_in_codes WHERE expires_at < ?1").bind(nowSeconds).run();
+  await database.prepare("DELETE FROM account_sessions WHERE revoked_at IS NOT NULL OR expires_at <= ?1").bind(nowSeconds).run();
+  const usageCutoff = nowSeconds - 365 * 86_400;
+  await database.prepare("DELETE FROM credit_ledger WHERE created_at < ?1 AND event_type IN ('reserve', 'commit', 'refund')")
+    .bind(usageCutoff).run();
+  await database.prepare("DELETE FROM paid_tasks WHERE created_at < ?1").bind(usageCutoff).run();
+  await database.prepare("DELETE FROM admin_audit_events WHERE created_at < ?1").bind(usageCutoff).run();
+  await database.prepare("DELETE FROM stripe_webhook_events WHERE received_at < ?1").bind(usageCutoff).run();
 }

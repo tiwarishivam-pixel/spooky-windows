@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { deleteExpiredRows } from "../src/rate-limits.ts";
+import { createTestEnv } from "./test-support.ts";
+
+test("daily cleanup removes expired sessions and request metadata after twelve months", async () => {
+  const { DB } = createTestEnv();
+  const userId = "retention-user";
+  const now = 2_000_000_000;
+  DB.sqlite.prepare("INSERT INTO users (id, email, created_at, usage_month) VALUES (?1, 'retention@example.com', ?2, '2033-05')")
+    .run(userId, now - 500 * 86_400);
+  DB.sqlite.prepare("INSERT INTO account_sessions (id, user_id, token_hash, issued_at, expires_at) VALUES ('expired', ?1, 'expired-hash', ?2, ?3)")
+    .run(userId, now - 200 * 86_400, now - 1);
+  DB.sqlite.prepare("INSERT INTO credit_ledger (id, user_id, credit_type, event_type, amount_delta, idempotency_key, created_at) VALUES ('usage-old', ?1, 'question', 'reserve', -1, 'usage-old-key', ?2), ('usage-new', ?1, 'question', 'reserve', -1, 'usage-new-key', ?3), ('grant-old', ?1, 'question', 'grant', 30, 'grant-old-key', ?2)")
+    .run(userId, now - 400 * 86_400, now - 10);
+  DB.sqlite.prepare("INSERT INTO paid_tasks (id, user_id, task_kind, period_key, created_at, updated_at) VALUES ('task-old', ?1, 'walkthrough', 'pro:1', ?2, ?2), ('task-new', ?1, 'walkthrough', 'pro:1', ?3, ?3)")
+    .run(userId, now - 400 * 86_400, now - 10);
+
+  await deleteExpiredRows(DB, now);
+
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM account_sessions").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger WHERE id = 'usage-old'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger WHERE id = 'usage-new'").get()?.count, 1);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM credit_ledger WHERE id = 'grant-old'").get()?.count, 1);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM paid_tasks WHERE id = 'task-old'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM paid_tasks WHERE id = 'task-new'").get()?.count, 1);
+});
