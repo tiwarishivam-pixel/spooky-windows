@@ -11,7 +11,7 @@ This is the source of truth for the first public paid release. It records the de
 - **Recent correctness fixes:** task tool-use events charge/count as work; Pro Auto is billed at 3 credits even when it routes to Haiku; paid task states close in D1; account balances refresh after billed use; website copy reflects the actual wake-phrase data flow.
 - **Owner emergency control:** `/admin` can pause/resume new Claude requests. A paused request is rejected before credit reservation and customers see that credits were preserved. This pauses new Claude questions/tasks only; it does not stop TTS/transcription for work already in progress and is not the automatic $100 cap.
 - **Verification:** Worker tests pass **63/63**; the full Python suite passes **363/363**; the emergency-pause change passes `git diff --check`. Wrangler’s production bundle check has not run because Wrangler is not installed in this checkout and package installation stalled.
-- **GitHub:** work is on `codex/v1-launch-foundation`, with the previous pushed baseline at `7bc5238` (`Summarize current launch readiness`); the emergency-pause change is being finalized now.
+- **GitHub:** work is on `codex/v1-launch-foundation`, pushed through `1ea9f3c` (`Add owner Claude request pause`).
 
 ### Remaining launch blockers, in priority order
 
