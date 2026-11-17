@@ -1024,8 +1024,13 @@ class CompanionManager(QObject):
                 self._set_voice_state(CompanionVoiceState.IDLE)
                 self._schedule_transient_hide_if_needed()
             return
-        if is_resume_request(question_text) and self.walkthrough_controller.resume_saved():
-            return
+        if is_resume_request(question_text):
+            account_status = self.spooky_account.account_status if self.spooky_account is not None else None
+            if account_status is not None and not account_status.is_pro and self.walkthrough_controller.has_resumable_walkthrough():
+                self._say_short_line("Resuming a guided task uses a Pro task credit. You can see the Pro plan in the Spooky panel.")
+                return
+            if self.walkthrough_controller.resume_saved():
+                return
         is_walkthrough_start = is_explicit_walkthrough_request(question_text)
         account_status = self.spooky_account.account_status if self.spooky_account is not None else None
         if is_walkthrough_start and account_status is not None and not account_status.is_pro:
@@ -1250,7 +1255,10 @@ class CompanionManager(QObject):
         self.drawing_board.clear_now()
         logger.info("Walkthrough: asking for the next step (%s)", event_description)
         step_message = f"task ledger:\n{ledger.to_prompt_text()}\n\nwhat just happened: {event_description}"
-        self._send_transcript_to_claude_with_screenshot(step_message, is_walkthrough_step=True)
+        needs_task_credit = self.walkthrough_controller.consume_resume_task_credit()
+        self._send_transcript_to_claude_with_screenshot(
+            step_message, is_walkthrough_step=True, is_walkthrough_start=needs_task_credit
+        )
 
     def _stop_answer_for_walkthrough(self) -> None:
         """The user already did the step: whatever Spooky was still saying about it can stop."""
@@ -1436,8 +1444,8 @@ class CompanionManager(QObject):
                 allow_web_search=not is_walkthrough_step,
                 # Only the question that started a walkthrough uses a credit, not every step.
                 request_kind=(
-                    REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else
-                    REQUEST_KIND_WALKTHROUGH_TASK if is_walkthrough_start else REQUEST_KIND_QUESTION
+                    REQUEST_KIND_WALKTHROUGH_TASK if is_walkthrough_start else
+                    REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else REQUEST_KIND_QUESTION
                 ),
                 task_id=walkthrough_task_id,
             )
@@ -1517,6 +1525,8 @@ class CompanionManager(QObject):
             logger.info("The worker turned the question down: %s", error)
             if streaming_speech is not None:
                 streaming_speech.stop()
+            if is_walkthrough_step and isinstance(error, OutOfQuestionsError):
+                self.main_thread_invoker.run_later(self.walkthrough_controller.pause_for_new_credit)
             if not cancellation_event.is_set():
                 self._explain_account_refusal(error)
         except Exception as error:

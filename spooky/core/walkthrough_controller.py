@@ -28,6 +28,7 @@ import math
 import os
 import threading
 import time
+import uuid
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -162,6 +163,7 @@ class WalkthroughController(QObject):
         self.missed_control_names: list[str] = []
         # Whether the step on screen has already gone into the ledger as done (a target click, Enter).
         self.is_current_step_recorded = False
+        self._resume_needs_task_credit = False
         # What was last reported to Claude, kept for the ledger when a step has to be repeated.
         self.last_event_description = ""
         self.last_nudge_time = 0.0
@@ -197,6 +199,7 @@ class WalkthroughController(QObject):
         """A normal answer just began a walkthrough: its first step is being spoken now."""
         self._cancel_settling()
         self.ledger = WalkthroughLedger(goal=step_report.goal or user_request[:160], task_id=task_id)
+        self._resume_needs_task_credit = False
         self.ledger.apply_step_report(step_report)
         self.ledger.save(self.ledger_file_path)
         self.target = None
@@ -213,13 +216,27 @@ class WalkthroughController(QObject):
         if saved_ledger is None or saved_ledger.is_finished:
             return False
         self._cancel_settling()
+        # A resumed chunk gets a new server task row and task credit; the local ledger keeps its progress.
+        saved_ledger.task_id = str(uuid.uuid4())
         self.ledger = saved_ledger
+        self._resume_needs_task_credit = True
+        self.ledger.save(self.ledger_file_path)
         self.target = None
         self.missed_control_names = []
         self.click_watcher.start()
         logger.info("Walkthrough resumed at step %d: %s", self.ledger.completed_step_count + 1, self.ledger.goal)
         self._ask_for_step("the user came back and said continue. look at the screen and carry on from where they are.")
         return True
+
+    def consume_resume_task_credit(self) -> bool:
+        needs_credit = self._resume_needs_task_credit
+        self._resume_needs_task_credit = False
+        return needs_credit
+
+    def pause_for_new_credit(self) -> None:
+        """Keep the current ledger and let the next Continue start a fresh paid task chunk."""
+        if self.is_active:
+            self._end()
 
     def stop(self, announce: bool) -> None:
         if not self.is_active:

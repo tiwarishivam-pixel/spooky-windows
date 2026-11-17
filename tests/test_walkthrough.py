@@ -237,8 +237,15 @@ def test_stop_ends_it_and_continue_resumes_it(walkthrough):
     controller.handle_user_words("stop")
     assert not controller.is_active and recorder.spoken_lines
     assert controller.has_resumable_walkthrough()
+    controller.resume_saved()
+    controller.pause_for_new_credit()
+    assert not controller.is_active and controller.has_resumable_walkthrough()
+    old_task_id = controller.ledger.task_id
     assert controller.resume_saved()
     assert controller.phase == WalkthroughPhase.EXPLAINING_STEP and "continue" in recorder.step_requests[-1]
+    assert controller.ledger.task_id != old_task_id
+    assert controller.consume_resume_task_credit()
+    assert not controller.consume_resume_task_credit()
 
 
 def test_enter_finishes_a_typing_step(walkthrough):
