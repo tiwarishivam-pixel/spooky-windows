@@ -17,6 +17,16 @@ test("daily cleanup removes expired sessions and request metadata after twelve m
     .run(userId, now - 400 * 86_400, now - 10);
   DB.sqlite.prepare("INSERT INTO operational_events (id, user_id, provider, event_type, status_code, created_at) VALUES ('op-old', ?1, 'worker', 'unhandled_error', 500, ?2), ('op-new', ?1, 'worker', 'unhandled_error', 500, ?3)")
     .run(userId, now - 400 * 86_400, now - 10);
+  DB.sqlite.prepare(
+    `INSERT INTO provider_usage_events
+      (id, user_id, provider, request_id, usage_kind, cost_micros, usage_status, created_at)
+     VALUES ('provider-old', ?1, 'anthropic', 'old-request', 'tokens', 100, 'complete', ?2),
+       ('provider-new', ?1, 'anthropic', 'new-request', 'tokens', 100, 'complete', ?3)`
+  ).run(userId, now - 400 * 86_400, now - 10);
+  DB.sqlite.prepare(
+    `INSERT INTO provider_usage_sessions (id, user_id, issued_at, reported_at) VALUES
+      ('session-orphan', ?1, ?2, NULL), ('session-recent', ?1, ?3, NULL), ('session-old', ?1, ?4, ?4)`
+  ).run(userId, now - 2 * 86_400, now - 3_600, now - 400 * 86_400);
 
   await deleteExpiredRows(DB, now);
 
@@ -28,4 +38,9 @@ test("daily cleanup removes expired sessions and request metadata after twelve m
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM paid_tasks WHERE id = 'task-new'").get()?.count, 1);
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM operational_events WHERE id = 'op-old'").get()?.count, 0);
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM operational_events WHERE id = 'op-new'").get()?.count, 1);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_events WHERE id = 'provider-old'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_events WHERE id = 'provider-new'").get()?.count, 1);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE id = 'session-orphan'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE id = 'session-recent'").get()?.count, 1);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE id = 'session-old'").get()?.count, 0);
 });

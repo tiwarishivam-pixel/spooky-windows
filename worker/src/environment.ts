@@ -40,7 +40,7 @@ export interface Env {
   // Payments (Stripe). Without them, sign-in and the free plan still work.
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
-  // The $15 USD monthly price of the Spooky Pro product.
+  // The $19 USD monthly price of the Spooky Pro product.
   STRIPE_PRO_PRICE_ID?: string;
   // Checkout remains disabled until Stripe Tax and an owner-reviewed country allowlist are configured.
   STRIPE_TAX_ENABLED?: string;

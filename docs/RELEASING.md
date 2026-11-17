@@ -62,11 +62,11 @@ of Spooky from before accounts (0.1.1 and older) can't sign in, so they stop ans
 it is deployed. Build and test the new installer first (against a local worker, or a second worker
 with another `name`), then deploy the worker and publish the release together.
 
-1. **Set spending limits today**, whatever else happens: Anthropic Console (Settings > Limits),
-   ElevenLabs and AssemblyAI. A limit is what stops a bad day from becoming a large bill.
+1. **Set up provider billing and usage alerts** in Anthropic Console, ElevenLabs and AssemblyAI.
+   Spooky does not pause service at a fixed monthly dollar threshold.
 2. **Sign-in email.** Create a Resend account, verify a domain you own, and create an API key. Put
    the From address in `SIGN_IN_EMAIL_FROM` in `worker/wrangler.toml`.
-3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $15 USD monthly price, and
+3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $19 USD monthly price, and
    put its `price_...` ID in `STRIPE_PRO_PRICE_ID`. Create a restricted `rk_live_` key with write
    access to Customers, Checkout Sessions and Customer Portal sessions, and read access to
    Subscriptions. Turn on the Customer Portal. Add a webhook endpoint at `<worker>/stripe/webhook` for

@@ -50,6 +50,30 @@ test("Claude, speech and transcription tokens all need a signed-in user", async 
   assert.equal(anthropicRequests().length, 0);
 });
 
+test("successful Claude streams record token and estimated cost metadata without response content", async () => {
+  const usageStream = [
+    'event: message_start\ndata: {"type":"message_start","message":{"model":"claude-haiku-5-5","usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":25}}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Private answer text"}}\n\n',
+    'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":200,"server_tool_use":{"web_search_requests":2}}}\n\n',
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+  ].join("");
+  const { env, sessionToken } = await setUpSignedInUser({}, () => new Response(usageStream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  }));
+  const answer = await callWorker(env, "POST", "/v1/messages", { body: questionBody(), headers: bearer(sessionToken) });
+  await answer.text();
+
+  const usage = env.DB.sqlite.prepare(
+    "SELECT provider, model, usage_kind, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, web_search_requests, cost_micros FROM provider_usage_events"
+  ).get() as any;
+  assert.deepEqual(JSON.parse(JSON.stringify(usage)), {
+    provider: "anthropic", model: "claude-haiku-5-5", usage_kind: "tokens",
+    input_tokens: 100, output_tokens: 200, cache_write_tokens: 50, cache_read_tokens: 25, web_search_requests: 2, cost_micros: 20_117,
+  });
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name='provider_usage_events'").get()?.count, 1);
+});
+
 test("a free user asks 30 questions, then is told they're out", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
   let now = Date.now();
@@ -274,12 +298,43 @@ test("speech and transcription tokens work without credits, with the owner's key
     headers: bearer(sessionToken),
   });
   assert.equal(speech.status, 200);
+  const speechUsage = env.DB.sqlite.prepare(
+    "SELECT provider, usage_kind, quantity, cost_micros FROM provider_usage_events WHERE provider='elevenlabs'"
+  ).get() as any;
+  assert.equal(speechUsage.provider, "elevenlabs");
+  assert.equal(speechUsage.usage_kind, "characters");
+  assert.equal(speechUsage.quantity, Array.from("you're out of questions").length);
+  assert.equal(speechUsage.cost_micros, Array.from("you're out of questions").length * 50);
   const speechRequest = fakeFetch!.recordedRequests.find((recordedRequest) => recordedRequest.url.startsWith("https://api.elevenlabs.io"))!;
   assert.equal(speechRequest.url, "https://api.elevenlabs.io/v1/text-to-speech/voice-id/with-timestamps?output_format=pcm_22050");
   assert.equal(speechRequest.headers.get("xi-api-key"), "elevenlabs-owner-key");
 
   const tokenResponse = await callWorker(env, "POST", "/transcribe-token", { headers: bearer(sessionToken) });
-  assert.deepEqual(await tokenResponse.json(), { token: "assemblyai-temporary-token" });
+  const tokenBody = await tokenResponse.json() as any;
+  assert.equal(tokenBody.token, "assemblyai-temporary-token");
+  assert.match(tokenBody.usage_session_id, /^[0-9a-f-]{36}$/);
+  const usageReport = await callWorker(env, "POST", "/usage/assemblyai", {
+    headers: bearer(sessionToken),
+    body: { usage_session_id: tokenBody.usage_session_id, session_duration_seconds: 5 },
+  });
+  assert.equal(usageReport.status, 200);
+  const usageEvent = env.DB.sqlite.prepare(
+    "SELECT provider, quantity, cost_micros, usage_status FROM provider_usage_events WHERE provider='assemblyai'"
+  ).get() as any;
+  assert.equal(usageEvent.provider, "assemblyai");
+  assert.equal(usageEvent.quantity, 5);
+  assert.equal(usageEvent.cost_micros, 625);
+  assert.equal(usageEvent.usage_status, "complete");
+  const duplicateReport = await callWorker(env, "POST", "/usage/assemblyai", {
+    headers: bearer(sessionToken),
+    body: { usage_session_id: tokenBody.usage_session_id, session_duration_seconds: 5 },
+  });
+  assert.equal(duplicateReport.status, 200);
+  const conflictReport = await callWorker(env, "POST", "/usage/assemblyai", {
+    headers: bearer(sessionToken),
+    body: { usage_session_id: tokenBody.usage_session_id, session_duration_seconds: 6 },
+  });
+  assert.equal(conflictReport.status, 409);
 });
 
 test("speech is only for Spooky's short pieces in its own voice model", async () => {

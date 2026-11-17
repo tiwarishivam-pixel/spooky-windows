@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recordProviderUsage } from "../src/provider-usage.ts";
 import { bearer, callWorker, createFakeMailbox, createTestEnv, installFakeFetch, signIn } from "./test-support.ts";
 
 test("admin APIs require a signed-in allowlisted owner", async () => {
@@ -43,6 +44,34 @@ test("admin sign-in is disabled unless the email is allowlisted", async () => {
   const page = await callWorker(env, "GET", "/admin");
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Spooky Admin/);
+});
+
+test("admin sees provider cost totals and per-user usage without content", async () => {
+  const env = createTestEnv({ ADMIN_EMAILS: "owner@example.com" });
+  const mailbox = createFakeMailbox();
+  const fakeFetch = installFakeFetch({ "https://api.resend.com/emails": mailbox.handler });
+  try {
+    const ownerToken = await signIn(env, mailbox, "owner@example.com");
+    const customerToken = await signIn(env, mailbox, "customer@example.com");
+    const customer = env.DB.sqlite.prepare("SELECT id FROM users WHERE email='customer@example.com'").get() as { id: string };
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    await recordProviderUsage(env.DB, {
+      userId: customer.id, provider: "anthropic", requestId: "usage-request-1", requestKind: "question",
+      model: "claude-haiku-5-5", usageKind: "tokens", inputTokens: 1000, outputTokens: 500,
+      costMicros: 350, usageStatus: "complete", nowSeconds,
+    });
+
+    const overview = await callWorker(env, "GET", "/admin/api/overview", { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);
+    assert.equal(overview.provider_cost_this_month_usd, 0.00035);
+    const detail = await callWorker(env, "GET", `/admin/api/users/${customer.id}`, { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);
+    assert.equal(detail.provider_cost_current_cycle_usd.anthropic, 0.00035);
+    assert.equal(detail.provider_usage[0].request_kind, "question");
+    assert.equal("prompt" in detail.provider_usage[0], false);
+    const events = await callWorker(env, "GET", "/admin/api/events", { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);
+    assert.equal(events.provider_usage_this_month[0].cost_micros, 350);
+  } finally {
+    fakeFetch.restore();
+  }
 });
 
 test("owner can pause and resume Claude requests without consuming customer credits", async () => {

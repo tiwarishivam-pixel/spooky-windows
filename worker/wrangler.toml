@@ -6,7 +6,7 @@ compatibility_date = "2024-01-01"
 # Jessica, a premade voice the free ElevenLabs plan can use. The original app's library voice
 # (kPzsL2i3teMYv0FxEYQ6) needs a paid plan.
 ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
-# The $15 USD monthly price of the Spooky Pro product (Stripe Dashboard > Product catalog).
+# The $19 USD monthly price of the Spooky Pro product (Stripe Dashboard > Product catalog).
 # Test mode and live mode have different price IDs.
 STRIPE_PRO_PRICE_ID = ""
 # Set true only after enabling Stripe Tax and verifying the product tax category/registrations.

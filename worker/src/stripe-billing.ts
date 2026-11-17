@@ -105,7 +105,7 @@ async function ensureStripeCustomer(env: Env, user: UserRow): Promise<string> {
   return storedCustomer?.stripe_customer_id ?? customer.id;
 }
 
-/** A Stripe-hosted Checkout page for the $15 a month Pro subscription. */
+/** A Stripe-hosted Checkout page for the $19 a month Pro subscription. */
 export async function createProCheckoutUrl(env: Env, user: UserRow, workerOrigin: string): Promise<string> {
   const customerId = await ensureStripeCustomer(env, user);
   // No payment_method_types: Stripe offers whichever methods are turned on in the Dashboard.

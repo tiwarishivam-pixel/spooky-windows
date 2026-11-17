@@ -54,7 +54,7 @@ PANEL_CORNER_RADIUS = 14
 PANEL_BACKGROUND_COLOR = QColor(24, 24, 27)
 PERMISSION_POLL_INTERVAL_MILLISECONDS = 1500
 # Matches the Pro plan on the website and the Stripe price.
-PRO_PLAN_PRICE_TEXT = "$15 a month"
+PRO_PLAN_PRICE_TEXT = "$19 a month"
 
 PANEL_STYLE_SHEET = """
 QLabel { color: #E4E4E7; font-family: 'Segoe UI'; font-size: 12px; }

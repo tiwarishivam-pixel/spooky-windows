@@ -67,6 +67,7 @@ import {
   verifyStripeSignature,
 } from "./stripe-billing.ts";
 import { fetchAssemblyAIToken, forwardToAnthropic, forwardToElevenLabs } from "./upstream-proxies.ts";
+import { assemblyAICostMicros, elevenLabsCostMicros, recordProviderUsage, trackAnthropicUsageStream } from "./provider-usage.ts";
 import {
   SpookyErrorType,
   htmlPageResponse,
@@ -96,6 +97,7 @@ const ROUTES_NEEDING_A_SESSION = new Set([
   "POST /tts",
   "POST /tts-with-timestamps",
   "POST /transcribe-token",
+  "POST /usage/assemblyai",
   "POST /billing/checkout",
   "POST /billing/portal",
   "GET /admin/api/overview",
@@ -202,7 +204,7 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     }
     if (route === "GET /admin/api/events") {
       await recordAdminAction(env.DB, adminUserId, "view_events", nowSeconds);
-      return jsonResponse(await getAdminEvents(env.DB));
+      return jsonResponse(await getAdminEvents(env.DB, 100, nowSeconds));
     }
     if (route === "GET /admin/api/users") {
       await recordAdminAction(env.DB, adminUserId, "search_users", nowSeconds);
@@ -221,7 +223,7 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     if (userMatch) {
       const targetUserId = decodeURIComponent(userMatch[1]);
       await recordAdminAction(env.DB, adminUserId, "view_user", nowSeconds, targetUserId);
-      const details = await getAdminUserDetails(env.DB, targetUserId);
+      const details = await getAdminUserDetails(env.DB, targetUserId, nowSeconds);
       return details ? jsonResponse(details) : spookyErrorResponse(404, SpookyErrorType.invalidRequest, "User not found.");
     }
   }
@@ -284,6 +286,8 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
       return deleteAccount(request, env, userId, nowSeconds);
     case "POST /tasks/status":
       return reportTaskStatus(env, userId, await readJsonObject(request), nowSeconds);
+    case "POST /usage/assemblyai":
+      return reportAssemblyAIUsage(env, userId, await readJsonObject(request), nowSeconds);
     case "POST /auth/revoke":
       await revokeCurrentSession(request, env);
       return jsonResponse({ revoked: true });
@@ -305,7 +309,15 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
         );
         const response = await tokenResponse;
         if (!response.ok) await recordOperationalEvent(env.DB, userId, "assemblyai", "request_failed", response.status, nowSeconds);
-        return response;
+        if (!response.ok) return response;
+        const tokenPayload = await response.json() as Record<string, unknown>;
+        if (typeof tokenPayload.token !== "string" || tokenPayload.token.length === 0) {
+          return spookyErrorResponse(502, SpookyErrorType.upstreamFailed, "The transcription provider returned an invalid session token.");
+        }
+        const usageSessionId = crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO provider_usage_sessions (id, user_id, issued_at) VALUES (?1, ?2, ?3)")
+          .bind(usageSessionId, userId, nowSeconds).run();
+        return jsonResponse({ ...tokenPayload, usage_session_id: usageSessionId });
       }
     case "POST /billing/checkout":
     case "POST /billing/portal":
@@ -329,6 +341,48 @@ async function reportTaskStatus(env: Env, userId: string, body: Record<string, u
     return spookyErrorResponse(404, SpookyErrorType.invalidRequest, "That task is no longer active.");
   }
   return jsonResponse({ updated: true });
+}
+
+async function reportAssemblyAIUsage(env: Env, userId: string, body: Record<string, unknown>, nowSeconds: number): Promise<Response> {
+  const usageSessionId = typeof body.usage_session_id === "string" ? body.usage_session_id : "";
+  const durationSeconds = body.session_duration_seconds;
+  if (!usageSessionId || usageSessionId.length > 64 || typeof durationSeconds !== "number" ||
+      !Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 10_800) {
+    return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "A valid transcription session ID and duration are required.");
+  }
+  const session = await env.DB.prepare(
+    `SELECT id, issued_at, reported_at, duration_seconds FROM provider_usage_sessions WHERE id = ?1 AND user_id = ?2`
+  ).bind(usageSessionId, userId).first<{ id: string; issued_at: number; reported_at: number | null; duration_seconds: number | null }>();
+  if (!session) return spookyErrorResponse(404, SpookyErrorType.invalidRequest, "That transcription usage session was not found.");
+  const elapsedSinceToken = Math.max(0, nowSeconds - session.issued_at);
+  if (durationSeconds > Math.min(10_800, elapsedSinceToken + 10)) {
+    return spookyErrorResponse(400, SpookyErrorType.invalidRequest, "That transcription duration is longer than the token's elapsed time.");
+  }
+  const billedSeconds = Math.max(1, Math.round(durationSeconds));
+  if (session.reported_at !== null) {
+    return session.duration_seconds === billedSeconds
+      ? jsonResponse({ recorded: true })
+      : spookyErrorResponse(409, SpookyErrorType.invalidRequest, "That transcription session was already reported.");
+  }
+  const costMicros = assemblyAICostMicros(durationSeconds);
+  const recorded = await recordProviderUsage(env.DB, {
+    userId,
+    provider: "assemblyai",
+    requestId: usageSessionId,
+    requestKind: "transcription",
+    model: "u3-rt-pro",
+    usageKind: "seconds",
+    quantity: billedSeconds,
+    costMicros,
+    usageStatus: "complete",
+    nowSeconds,
+  });
+  if (!recorded) return spookyErrorResponse(503, SpookyErrorType.upstreamFailed, "Transcription usage could not be recorded; please retry.");
+  await env.DB.prepare(
+    `UPDATE provider_usage_sessions SET reported_at = ?3, duration_seconds = ?4, cost_micros = ?5
+     WHERE id = ?1 AND user_id = ?2 AND reported_at IS NULL`
+  ).bind(usageSessionId, userId, nowSeconds, billedSeconds, costMicros).run();
+  return jsonResponse({ recorded: true });
 }
 
 async function handleAdminSignInVerification(env: Env, body: Record<string, unknown>, nowSeconds: number): Promise<Response> {
@@ -697,9 +751,12 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
   for (const [headerName, headerValue] of Object.entries(creditHeaders)) {
     responseHeaders.set(headerName, headerValue);
   }
+  const meteredBody = upstreamResponse.ok
+    ? trackAnthropicUsageStream(upstreamResponse.body, env.DB, userId, requestId, requestKind, nowSeconds)
+    : upstreamResponse.body;
   const responseBody = upstreamResponse.ok && (questionCreditReservation || taskCreditReservation || taskStep)
     ? creditLifecycleStream(
-        upstreamResponse.body,
+        meteredBody,
         env,
         userId,
         questionCreditReservation?.requestId ?? taskCreditReservation?.requestId ?? requestId,
@@ -708,7 +765,7 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
         requestKind,
         nowSeconds
       )
-    : upstreamResponse.body;
+    : meteredBody;
   return new Response(responseBody, { status: upstreamResponse.status, headers: responseHeaders });
 }
 
@@ -853,7 +910,23 @@ async function handleSpeech(
   const voiceId = requestedVoiceId && ALLOWED_VOICE_IDS.has(requestedVoiceId) ? requestedVoiceId : env.ELEVENLABS_VOICE_ID;
   try {
     const response = await forwardToElevenLabs(requestBodyText, url, env, endpointSuffix, voiceId);
-    if (!response.ok) await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", response.status, nowSeconds);
+    if (!response.ok) {
+      await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", response.status, nowSeconds);
+    } else {
+      const characters = Array.from(speechRequest.text).length;
+      await recordProviderUsage(env.DB, {
+        userId,
+        provider: "elevenlabs",
+        requestId: requestIdForAttempt(request),
+        requestKind: "speech",
+        model: String(speechRequest.model_id ?? "eleven_flash_v2_5"),
+        usageKind: "characters",
+        quantity: characters,
+        costMicros: elevenLabsCostMicros(characters),
+        usageStatus: "complete",
+        nowSeconds,
+      });
+    }
     return response;
   } catch (error) {
     await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", 0, nowSeconds);

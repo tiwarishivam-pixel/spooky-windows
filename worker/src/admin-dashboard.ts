@@ -76,10 +76,18 @@ export async function getAdminOverview(db: D1Database, nowSeconds: number) {
   const operational = await db.prepare(
     `SELECT COUNT(*) AS failures_24h FROM operational_events WHERE created_at >= ?1`
   ).bind(nowSeconds - 86_400).first<{ failures_24h: number }>();
+  const providerSpend = await db.prepare(
+    `SELECT SUM(cost_micros) AS cost_micros FROM provider_usage_events WHERE created_at >= ?1`
+  ).bind(utcMonthStart(nowSeconds)).first<{ cost_micros: number | null }>();
+  const unreportedAssemblyAI = await db.prepare(
+    `SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE reported_at IS NULL AND issued_at >= ?1`
+  ).bind(utcMonthStart(nowSeconds)).first<{ count: number }>();
   const requestsPaused = await areClaudeRequestsPaused(db);
   return {
     users: users ?? {},
-    estimated_mrr_usd: (users?.pro_users ?? 0) * 15,
+    estimated_mrr_usd: (users?.pro_users ?? 0) * 19,
+    provider_cost_this_month_usd: (providerSpend?.cost_micros ?? 0) / 1_000_000,
+    unreported_assemblyai_sessions: unreportedAssemblyAI?.count ?? 0,
     credits_last_30_days: Object.fromEntries(usage.results.map((row) => [row.credit_type, row.credits_consumed])),
     failed_webhooks: webhook?.failed_webhooks ?? 0,
     operational_failures_24h: operational?.failures_24h ?? 0,
@@ -99,7 +107,7 @@ export async function searchAdminUsers(db: D1Database, query: string, limit = 50
   return result.results;
 }
 
-export async function getAdminUserDetails(db: D1Database, userId: string) {
+export async function getAdminUserDetails(db: D1Database, userId: string, nowSeconds: number) {
   const user = await db.prepare(
     `SELECT id, email, plan, created_at, stripe_subscription_status, billing_period_start,
       billing_period_end, cancel_at_period_end, stripe_customer_id, stripe_subscription_id, stripe_price_id
@@ -118,11 +126,36 @@ export async function getAdminUserDetails(db: D1Database, userId: string) {
     `SELECT id, task_kind, status, steps_used, maximum_steps, created_at, updated_at, finished_at
      FROM paid_tasks WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 50`
   ).bind(userId).all();
-  return { user, balances: balances.results, credit_activity: activity.results, tasks: tasks.results };
+  const cycleStart = Number((user as { plan?: string; billing_period_start?: number | null }).plan === "pro"
+    ? (user as { billing_period_start?: number | null }).billing_period_start ?? utcMonthStart(nowSeconds)
+    : utcMonthStart(nowSeconds));
+  const providerUsage = await db.prepare(
+    `SELECT provider, COUNT(*) AS requests, SUM(cost_micros) AS cost_micros,
+       SUM(CASE WHEN usage_status = 'partial' THEN 1 ELSE 0 END) AS partial_events
+     FROM provider_usage_events WHERE user_id = ?1 AND created_at >= ?2 GROUP BY provider`
+  ).bind(userId, cycleStart).all();
+  const unreportedAssemblyAI = await db.prepare(
+    `SELECT COUNT(*) AS count FROM provider_usage_sessions
+     WHERE user_id = ?1 AND reported_at IS NULL AND issued_at >= ?2`
+  ).bind(userId, cycleStart).first<{ count: number }>();
+  const recentProviderUsage = await db.prepare(
+    `SELECT provider, request_kind, model, usage_kind, input_tokens, output_tokens,
+       cache_write_tokens, cache_read_tokens, web_search_requests, quantity, cost_micros, usage_status, created_at
+     FROM provider_usage_events WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 100`
+  ).bind(userId).all();
+  return {
+    user,
+    balances: balances.results,
+    credit_activity: activity.results,
+    tasks: tasks.results,
+    provider_cost_current_cycle_usd: Object.fromEntries(providerUsage.results.map((row: any) => [row.provider, row.cost_micros / 1_000_000])),
+    unreported_assemblyai_sessions: unreportedAssemblyAI?.count ?? 0,
+    provider_usage: recentProviderUsage.results,
+  };
 }
 
-export async function getAdminEvents(db: D1Database, limit = 100) {
-  const [billing, admin, operational] = await Promise.all([
+export async function getAdminEvents(db: D1Database, limit = 100, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const [billing, admin, operational, providerUsage, unreportedAssemblyAI] = await Promise.all([
     db.prepare(
       `SELECT event_type, processing_status, attempt_count, received_at, processed_at
        FROM stripe_webhook_events ORDER BY received_at DESC LIMIT ?1`
@@ -136,8 +169,27 @@ export async function getAdminEvents(db: D1Database, limit = 100) {
       `SELECT user_id, provider, event_type, status_code, created_at
        FROM operational_events ORDER BY created_at DESC LIMIT ?1`
     ).bind(limit).all(),
+    db.prepare(
+      `SELECT provider, COUNT(*) AS requests, SUM(cost_micros) AS cost_micros,
+        SUM(CASE WHEN usage_status = 'partial' THEN 1 ELSE 0 END) AS partial_events
+       FROM provider_usage_events WHERE created_at >= ?1 GROUP BY provider`
+    ).bind(utcMonthStart(nowSeconds)).all(),
+    db.prepare(
+      `SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE reported_at IS NULL AND issued_at >= ?1`
+    ).bind(utcMonthStart(nowSeconds)).first<{ count: number }>(),
   ]);
-  return { billing_webhooks: billing.results, admin_activity: admin.results, operational_errors: operational.results };
+  return {
+    billing_webhooks: billing.results,
+    admin_activity: admin.results,
+    operational_errors: operational.results,
+    provider_usage_this_month: providerUsage.results,
+    unreported_assemblyai_sessions: unreportedAssemblyAI?.count ?? 0,
+  };
+}
+
+function utcMonthStart(nowSeconds: number): number {
+  const now = new Date(nowSeconds * 1000);
+  return Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000);
 }
 
 export const ADMIN_PAGE = `<!doctype html>
@@ -147,14 +199,14 @@ export const ADMIN_PAGE = `<!doctype html>
 </style></head><body><main>
 <section id="login"><h1>Spooky Admin</h1><p class="muted">Sign in with an owner-approved email.</p><div id="email-step"><input id="email" type="email" placeholder="Owner email" autocomplete="email"><button id="send">Send code</button></div><div id="code-step" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="verify">Verify</button></div><p id="login-error" class="error"></p></section>
 <div id="app" class="hidden"><div class="row"><div><h1>Spooky Admin</h1><span id="owner" class="muted"></span></div><button id="pause-toggle">Pause new Claude requests</button><button id="refresh">Refresh</button><button id="signout">Sign out</button></div><p id="pause-notice" class="muted">Emergency control: pauses new Claude questions and task requests before they reserve credits. Requests already in progress may finish.</p>
-<div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing, operations and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><pre id="detail-json"></pre></section></div></main>
+<div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing, operations and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><p class="muted">Provider cost in this cycle is an estimate based on recorded usage. Open cost breakdown for model tokens, speech characters, and reported transcription seconds; it excludes provider usage that was not reported.</p><pre id="detail-json"></pre></section></div></main>
 <script>
-let token=sessionStorage.getItem('spooky_admin_token')||'';let email=sessionStorage.getItem('spooky_admin_email')||'';const $=id=>document.getElementById(id);const fmt=v=>v?new Date(v*1000).toLocaleString():'—';const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token=sessionStorage.getItem('spooky_admin_token')||'';let email=sessionStorage.getItem('spooky_admin_email')||'';const $=id=>document.getElementById(id);const fmt=v=>v?new Date(v*1000).toLocaleString():'—';const money=v=>'$'+Number(v||0).toFixed(2);const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,options={}){const r=await fetch(path,{...options,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(options.headers||{})}});if(r.status===401||r.status===403)throw new Error('Access denied. Sign in with an approved owner email.');const data=await r.json();if(!r.ok)throw new Error(data.error?.message||'Request failed');return data}
 async function loginStart(){try{await api('/admin/auth/start',{method:'POST',body:JSON.stringify({email:$('email').value})});$('email-step').classList.add('hidden');$('code-step').classList.remove('hidden');$('login-error').textContent='Code sent if this email is an approved admin.'}catch(e){$('login-error').textContent=e.message}}
 async function loginVerify(){try{const result=await api('/admin/auth/verify',{method:'POST',body:JSON.stringify({email:$('email').value,code:$('code').value,device_label:'Spooky Admin'})});token=result.session_token;email=result.account.email;sessionStorage.setItem('spooky_admin_token',token);sessionStorage.setItem('spooky_admin_email',email);await load()}catch(e){$('login-error').textContent=e.message}}
 function card(label,value){return '<div class="card"><div class="muted">'+label+'</div><div class="value">'+(value??0)+'</div></div>'}
-async function load(){try{const [o,e]=await Promise.all([api('/admin/api/overview'),api('/admin/api/events')]);$('login').classList.add('hidden');$('app').classList.remove('hidden');$('owner').textContent=email+' · refreshed '+new Date().toLocaleTimeString();$('pause-toggle').textContent=o.claude_requests_paused?'Resume new Claude requests':'Pause new Claude requests';$('pause-toggle').style.background=o.claude_requests_paused?'#a33d49':'';const u=o.users;$('cards').innerHTML=card('Users',u.total_users)+card('Pro',u.pro_users)+card('Free',u.free_users)+card('Estimated MRR · USD',o.estimated_mrr_usd)+card('Past due',u.past_due)+card('Canceling',u.canceling)+card('Failed webhooks',o.failed_webhooks)+card('Provider/Worker errors · 24h',o.operational_failures_24h)+card('Claude requests',o.claude_requests_paused?'PAUSED':'RUNNING')+card('Question credits used · 30d',o.credits_last_30_days.question)+card('Task credits used · 30d',o.credits_last_30_days.task);$('events').innerHTML='<h3>Provider and Worker errors</h3><pre>'+esc(JSON.stringify(e.operational_errors,null,2))+'</pre><h3>Stripe webhooks</h3><pre>'+esc(JSON.stringify(e.billing_webhooks,null,2))+'</pre><h3>Admin access</h3><pre>'+esc(JSON.stringify(e.admin_activity,null,2))+'</pre>';await searchUsers()}catch(err){if(token){sessionStorage.clear();token=''}$('login').classList.remove('hidden');$('app').classList.add('hidden');$('login-error').textContent=err.message}}
+async function load(){try{const [o,e]=await Promise.all([api('/admin/api/overview'),api('/admin/api/events')]);$('login').classList.add('hidden');$('app').classList.remove('hidden');$('owner').textContent=email+' · refreshed '+new Date().toLocaleTimeString();$('pause-toggle').textContent=o.claude_requests_paused?'Resume new Claude requests':'Pause new Claude requests';$('pause-toggle').style.background=o.claude_requests_paused?'#a33d49':'';const u=o.users;$('cards').innerHTML=card('Users',u.total_users)+card('Pro',u.pro_users)+card('Free',u.free_users)+card('Estimated MRR · USD',money(o.estimated_mrr_usd))+card('Recorded provider cost · UTC month',money(o.provider_cost_this_month_usd))+card('Unreported AssemblyAI token sessions',o.unreported_assemblyai_sessions)+card('Past due',u.past_due)+card('Canceling',u.canceling)+card('Failed webhooks',o.failed_webhooks)+card('Provider/Worker errors · 24h',o.operational_failures_24h)+card('Claude requests',o.claude_requests_paused?'PAUSED':'RUNNING')+card('Question credits used · 30d',o.credits_last_30_days.question)+card('Task credits used · 30d',o.credits_last_30_days.task);$('events').innerHTML='<h3>Provider usage and estimated cost · UTC month</h3><p class="muted">Anthropic token and web-search rates, ElevenLabs characters, and reported AssemblyAI session seconds. Compare against provider invoices. Unreported sessions include unused prefetched tokens.</p><pre>'+esc(JSON.stringify(e.provider_usage_this_month,null,2))+'</pre><h3>Provider and Worker errors</h3><pre>'+esc(JSON.stringify(e.operational_errors,null,2))+'</pre><h3>Stripe webhooks</h3><pre>'+esc(JSON.stringify(e.billing_webhooks,null,2))+'</pre><h3>Admin access</h3><pre>'+esc(JSON.stringify(e.admin_activity,null,2))+'</pre>';await searchUsers()}catch(err){if(token){sessionStorage.clear();token=''}$('login').classList.remove('hidden');$('app').classList.add('hidden');$('login-error').textContent=err.message}}
 async function togglePause(){try{const overview=await api('/admin/api/overview');await api('/admin/api/requests/pause',{method:'POST',body:JSON.stringify({paused:!overview.claude_requests_paused})});await load()}catch(e){$('login-error').textContent=e.message}}
 async function searchUsers(){const q=encodeURIComponent($('search').value||'');const data=await api('/admin/api/users?q='+q);$('users').innerHTML=data.users.map(u=>'<tr><td>'+esc(u.email)+'<br><small>'+esc(u.id)+'</small></td><td>'+esc(u.plan)+'</td><td>'+esc(u.stripe_subscription_status)+'<br>'+(u.cancel_at_period_end?'Canceling':'')+'</td><td>'+fmt(u.created_at)+'</td><td><button data-id="'+esc(u.id)+'">View</button></td></tr>').join('');document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>showUser(b.dataset.id))}
 async function showUser(id){const d=await api('/admin/api/users/'+encodeURIComponent(id));$('details').classList.remove('hidden');$('detail-json').textContent=JSON.stringify(d,null,2);$('details').scrollIntoView({behavior:'smooth'})}

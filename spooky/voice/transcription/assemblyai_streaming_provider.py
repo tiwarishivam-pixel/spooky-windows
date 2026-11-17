@@ -69,7 +69,7 @@ class AssemblyAITranscriptionError(Exception):
 
 def fetch_temporary_assemblyai_token(
     app_configuration: AppConfiguration, spooky_account: SpookyAccount | None = None
-) -> str:
+) -> tuple[str, str | None]:
     if app_configuration.is_using_worker_proxy:
         response = httpx.post(
             f"{app_configuration.worker_base_url}/transcribe-token",
@@ -93,10 +93,12 @@ def fetch_temporary_assemblyai_token(
         raise AssemblyAITranscriptionError(
             f"Failed to fetch AssemblyAI token (HTTP {response.status_code}): {response.text[:300]}"
         )
-    token = response.json().get("token")
+    token_response = response.json()
+    token = token_response.get("token")
     if not token:
         raise AssemblyAITranscriptionError("Invalid token response from AssemblyAI.")
-    return token
+    usage_session_id = token_response.get("usage_session_id")
+    return token, usage_session_id if isinstance(usage_session_id, str) else None
 
 
 class _TokenPrefetcher:
@@ -106,11 +108,11 @@ class _TokenPrefetcher:
         self.app_configuration = app_configuration
         self.spooky_account = spooky_account
         self.state_lock = threading.Lock()
-        self.ready_token: str | None = None
+        self.ready_token: tuple[str, str | None] | None = None
         self.ready_token_fetched_at = 0.0
         self.is_fetching = False
 
-    def take_token(self) -> str:
+    def take_token(self) -> tuple[str, str | None]:
         with self.state_lock:
             is_fresh = time.monotonic() - self.ready_token_fetched_at < PREFETCHED_TOKEN_MAXIMUM_AGE_SECONDS
             token, self.ready_token = (self.ready_token if is_fresh else None), None
@@ -172,6 +174,7 @@ class AssemblyAIStreamingTranscriptionProvider:
             on_transcript_update,
             on_final_transcript_ready,
             on_error,
+            spooky_account=self.spooky_account,
             take_token=self.token_prefetcher.take_token,
         )
 
@@ -184,9 +187,11 @@ class AssemblyAIStreamingTranscriptionSession:
         on_transcript_update: Callable[[str], None],
         on_final_transcript_ready: Callable[[str], None],
         on_error: Callable[[Exception], None],
-        take_token: Callable[[], str] | None = None,
+        spooky_account: SpookyAccount | None = None,
+    take_token: Callable[[], tuple[str, str | None]] | None = None,
     ) -> None:
         self.app_configuration = app_configuration
+        self.spooky_account = spooky_account
         self.take_token = take_token or (lambda: fetch_temporary_assemblyai_token(app_configuration))
         self.keyterms = keyterms
         self.on_transcript_update = on_transcript_update
@@ -212,6 +217,8 @@ class AssemblyAIStreamingTranscriptionSession:
         self.appended_audio_milliseconds = 0.0
         self.audio_milliseconds_at_final_request: float | None = None
         self.last_end_of_turn_word_end_milliseconds: float | None = None
+        self.usage_session_id: str | None = None
+        self.has_reported_usage = False
 
     # MARK: - Public
 
@@ -255,7 +262,7 @@ class AssemblyAIStreamingTranscriptionSession:
 
     def _connect_and_receive(self) -> None:
         try:
-            temporary_token = self.take_token()
+            temporary_token, self.usage_session_id = self.take_token()
             if self.is_cancelled:
                 return
             self.websocket_connection = connect_websocket(
@@ -307,12 +314,40 @@ class AssemblyAIStreamingTranscriptionSession:
         elif message_type == "turn":
             self._handle_turn_message(message_payload)
         elif message_type == "termination":
+            self._report_session_usage(message_payload)
             with self.state_lock:
                 if self.is_awaiting_explicit_final_transcript and not self.has_delivered_final_transcript:
                     self._deliver_final_transcript_if_needed(self._best_available_transcript_text())
         elif message_type == "error":
             error_text = message_payload.get("error") or message_payload.get("message") or "AssemblyAI returned an error."
             self._fail_session(AssemblyAITranscriptionError(error_text))
+
+    def _report_session_usage(self, message_payload: dict) -> None:
+        usage_session_id = self.usage_session_id
+        duration_seconds = message_payload.get("session_duration_seconds")
+        if (
+            self.has_reported_usage
+            or not usage_session_id
+            or not self.app_configuration.is_using_worker_proxy
+            or not isinstance(duration_seconds, (int, float))
+            or not 0 < duration_seconds <= 10_800
+        ):
+            return
+        self.has_reported_usage = True
+        try:
+            response = httpx.post(
+                f"{self.app_configuration.worker_base_url}/usage/assemblyai",
+                headers=build_worker_request_headers(self.app_configuration, self.spooky_account),
+                json={
+                    "usage_session_id": usage_session_id,
+                    "session_duration_seconds": duration_seconds,
+                },
+                timeout=5,
+            )
+            if response.status_code >= 300:
+                logger.warning("AssemblyAI usage report was rejected (HTTP %s)", response.status_code)
+        except Exception as error:
+            logger.warning("AssemblyAI usage report failed (%s)", type(error).__name__)
 
     def _handle_turn_message(self, turn_message: dict) -> None:
         transcript_text = (turn_message.get("transcript") or "").strip()

@@ -347,11 +347,11 @@ def test_transcription_tokens_through_the_worker_carry_the_session(tmp_path, mon
 
     def fake_post(url, headers, timeout):
         sent_headers.update(headers)
-        return httpx.Response(200, json={"token": "assemblyai-temporary-token"}, request=httpx.Request("POST", url))
+        return httpx.Response(200, json={"token": "assemblyai-temporary-token", "usage_session_id": "usage-session-1"}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(assemblyai_streaming_provider.httpx, "post", fake_post)
     token = assemblyai_streaming_provider.fetch_temporary_assemblyai_token(PROXY_CONFIGURATION, spooky_account)
-    assert token == "assemblyai-temporary-token"
+    assert token == ("assemblyai-temporary-token", "usage-session-1")
     assert sent_headers["authorization"] == "Bearer spooky1.payload.signature"
 
 
