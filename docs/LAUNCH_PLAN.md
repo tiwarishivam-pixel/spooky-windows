@@ -2,6 +2,28 @@
 
 This is the source of truth for the first public paid release. It records the decisions made on 2026-11-17/18 and the work required to ship them. Revisit the credit limits after the first month of measured production usage.
 
+## Current status — 2026-11-18
+
+**Launch status: not ready for public sales yet.** The core account, subscription-credit, customer-balance, and owner-dashboard code is implemented and pushed. Production services are not configured, and several launch controls still need implementation or live verification.
+
+- **Product decisions:** pricing, free/pro limits, credit rules, account deletion, retention, tax approach, support shape, and rollout are recorded below.
+- **Customer and owner features built:** D1 billing ledger and credit enforcement; Stripe Checkout/webhooks/reconciliation; passwordless sign-in and revocable sessions; account deletion; current usage shown in the app; `/admin` user/subscription/credit/task history; content-free provider/Worker error events.
+- **Recent correctness fixes:** task tool-use events charge/count as work; Pro Auto is billed at 3 credits even when it routes to Haiku; paid task states close in D1; account balances refresh after billed use; website copy reflects the actual wake-phrase data flow.
+- **Verification:** Worker tests pass **62/62**; the full Python suite passes **363/363**; latest changes have passed `git diff --check`. Wrangler’s production bundle check has not run because Wrangler is not installed in this checkout and package installation stalled.
+- **GitHub:** work is on `codex/v1-launch-foundation`, pushed through commit `9a64819` (`Refresh account balances after usage`).
+
+### Remaining launch blockers, in priority order
+
+1. Implement real provider-usage/cost tracking and the chosen **$100/month automatic request pause**. Current monitoring records content-free failures only; it does not measure total provider spend or enforce the cap.
+2. Finish crash-safe resume for computer-use and background-agent tasks. Walkthroughs resume; the other task types currently report accurate status but do not persist progress for recovery.
+3. Configure production Cloudflare D1, apply migrations, set Worker secrets/vars and owner `ADMIN_EMAILS`; configure daily backups and complete a restore drill.
+4. Complete Stripe test-mode lifecycle checks, tax setup, and validate the country gate against billing-address country. The current checkout gate uses Cloudflare source-IP country, which can differ from a customer’s billing country.
+5. Choose the actual support email and feedback form; publish reviewed privacy, terms, renewal/cancellation, and refund pages; complete legal/tax review and set the approved launch-country list.
+6. Evaluate Azure Trusted Signing, sign the app and installer, build the release, test a clean Windows install/update/uninstall, and run supervised real-app computer-use tests.
+7. Deploy the Worker and app together, configure live Stripe/Resend/provider credentials, publish the installer, and verify the public download and billing path.
+
+No new product-policy decision is blocking the code work right now. The remaining owner inputs are account credentials/configuration, approved tax countries, support contact details, and legal/tax review.
+
 ## Product and pricing decisions
 
 - **Launch:** public paid launch after the launch gates in this document pass.
@@ -54,7 +76,7 @@ This is the source of truth for the first public paid release. It records the de
 
 - **Done:** Recorded the v1 decisions, added migration `0002_billing_ledger.sql`, and added idempotent ledger primitives for grants, reservations, commits, and refunds.
 - **Done:** Stripe `invoice.paid` now creates one 150-question / 5-task grant per invoice when the subscription period is available; duplicate delivery is covered by a Worker test. The desktop Pro price label is now $15/month.
-- **Done:** Worker requests enforce Free/Pro question balances and daily caps, Haiku/Sonnet weighting, Pro-only task credits, 10-step task caps, and first-text commit / pre-output refund handling. Free usage from the legacy monthly counter carries into its first ledger grant.
+- **Done:** Worker requests enforce Free/Pro question balances and daily caps, Haiku/Sonnet weighting, Pro-only task credits, 10-step task caps, question first-text commit, task first-text/tool-action commit, and pre-output refunds. Free usage from the legacy monthly counter carries into its first ledger grant.
 - **Done:** Explicit walkthrough phrases are classified before sending and billed to task credits; computer/background task requests carry a task ID and type. The account API and tray panel show cycle balances, daily usage, resets, renewal and payment-retry status. The model picker limits Free to Haiku and keeps tasks on Sonnet.
 - **Done:** Added an owner dashboard at `/admin`, protected by a comma-separated `ADMIN_EMAILS` allowlist and passwordless email-code sign-in. It shows account/subscription counts, estimated MRR, credit usage, account details, task/credit history, Stripe webhook delivery state, and admin access history. It deliberately excludes prompts, screenshots, audio, transcripts, and raw provider errors. Admin access checks and audit recording are covered by Worker tests.
 - **Done:** Stripe webhook IDs are now stored with processed/failed state and retry count, duplicate processed events are skipped, and failed deliveries can retry. A daily bounded Stripe-to-D1 subscription reconciliation refreshes up to 50 stale subscriptions per run. Errors stored for the admin view are content-free error categories.
