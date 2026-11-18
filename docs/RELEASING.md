@@ -56,7 +56,7 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
 
 ## Turning on accounts and payments
 
-Until this is done, the live worker has no per-user limit: every install spends your API credits.
+Until this is done, the live worker has no per-user account limits: every install spends your API credits.
 
 **The order matters.** A worker with accounts refuses every request without a session, and copies
 of Spooky from before accounts (0.1.1 and older) can't sign in, so they stop answering the moment
@@ -64,7 +64,10 @@ it is deployed. Build and test the new installer first (against a local worker, 
 with another `name`), then deploy the worker and publish the release together.
 
 1. **Set up provider billing and usage alerts** in Anthropic Console, ElevenLabs and AssemblyAI.
-   Spooky does not pause service at a fixed monthly dollar threshold.
+   Pro has a combined internal $10 provider-cost allowance per paid billing cycle. This uses app-side
+   estimates and can overshoot due to in-flight or unreported usage; keep provider-console alerts enabled.
+   Customers see only their Spooky credits and a generic included-usage message. The owner can review
+   provider cost and budget state in `/admin`.
 2. **Sign-in email.** Create a Resend account, verify a domain you own, and create an API key. Put
    the From address in `SIGN_IN_EMAIL_FROM` in `worker/wrangler.toml`.
 3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $19 USD monthly price, and

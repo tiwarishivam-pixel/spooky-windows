@@ -107,7 +107,7 @@ export async function searchAdminUsers(db: D1Database, query: string, limit = 50
   return result.results;
 }
 
-export async function getAdminUserDetails(db: D1Database, userId: string, nowSeconds: number) {
+export async function getAdminUserDetails(db: D1Database, userId: string, nowSeconds: number, providerBudgetLimitMicros = 10_000_000) {
   const user = await db.prepare(
     `SELECT id, email, plan, created_at, stripe_subscription_status, billing_period_start,
       billing_period_end, cancel_at_period_end, stripe_customer_id, stripe_subscription_id, stripe_price_id
@@ -135,6 +135,11 @@ export async function getAdminUserDetails(db: D1Database, userId: string, nowSec
      FROM provider_usage_events WHERE user_id = ?1 AND created_at >= ?2 GROUP BY provider`
   ).bind(userId, cycleStart).all();
   const providerCostMicros = providerUsage.results.reduce((total: number, row: any) => total + Number(row.cost_micros ?? 0), 0);
+  const providerBudget = await db.prepare(
+    `SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN actual_cost_micros ELSE 0 END), 0) AS used_micros,
+       COALESCE(SUM(CASE WHEN status = 'reserved' THEN reserved_cost_micros ELSE 0 END), 0) AS reserved_micros
+     FROM provider_cost_reservations WHERE user_id = ?1 AND period_start = ?2 AND status IN ('reserved', 'settled')`
+  ).bind(userId, cycleStart).first<{ used_micros: number; reserved_micros: number }>();
   const isPro = (user as { plan?: string }).plan === "pro";
   const estimatedPlanPriceUsd = isPro ? 19 : 0;
   const unreportedAssemblyAI = await db.prepare(
@@ -151,6 +156,12 @@ export async function getAdminUserDetails(db: D1Database, userId: string, nowSec
     balances: balances.results,
     credit_activity: activity.results,
     tasks: tasks.results,
+    provider_budget_current_cycle: isPro ? {
+      limit_usd: providerBudgetLimitMicros / 1_000_000,
+      used_usd: Number(providerBudget?.used_micros ?? 0) / 1_000_000,
+      reserved_usd: Number(providerBudget?.reserved_micros ?? 0) / 1_000_000,
+      remaining_usd: Math.max(0, providerBudgetLimitMicros - Number(providerBudget?.used_micros ?? 0) - Number(providerBudget?.reserved_micros ?? 0)) / 1_000_000,
+    } : null,
     provider_cost_current_cycle_usd: Object.fromEntries(providerUsage.results.map((row: any) => [row.provider, row.cost_micros / 1_000_000])),
     estimated_current_cycle_plan_price_usd: estimatedPlanPriceUsd,
     estimated_current_cycle_contribution_before_fees_tax_and_infrastructure_usd: isPro

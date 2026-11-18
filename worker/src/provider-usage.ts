@@ -80,7 +80,8 @@ export function trackAnthropicUsageStream(
   userId: string,
   requestId: string,
   requestKind: string,
-  nowSeconds: number
+  nowSeconds: number,
+  onUsageRecorded?: (costMicros: number) => Promise<void>
 ): ReadableStream<Uint8Array> | null {
   if (!source) return source;
   const reader = source.getReader();
@@ -126,11 +127,13 @@ export function trackAnthropicUsageStream(
   const save = async (status: "complete" | "partial") => {
     if (recorded || !hasUsage || !model) return;
     recorded = true;
+    const costMicros = anthropicCostMicros({ model, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, webSearchRequests });
+    await onUsageRecorded?.(costMicros);
     await recordProviderUsage(db, {
       userId, provider: "anthropic", requestId, requestKind, model, usageKind: "tokens",
       inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens,
       webSearchRequests,
-      costMicros: anthropicCostMicros({ model, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, webSearchRequests }),
+      costMicros,
       usageStatus: status, nowSeconds,
     });
   };

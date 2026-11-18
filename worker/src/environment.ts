@@ -39,6 +39,8 @@ export interface Env {
   // Notification-only thresholds. These never stop requests or change customer credits.
   PROVIDER_SPEND_ALERT_THRESHOLDS_USD?: string;
   OPERATIONAL_ERROR_ALERT_COUNT?: string;
+  // Per-Pro-user combined Anthropic, ElevenLabs and AssemblyAI budget per Stripe billing cycle.
+  PRO_USER_PROVIDER_BUDGET_USD?: string;
 
   // Payments (Stripe). Without them, sign-in and the free plan still work.
   STRIPE_SECRET_KEY?: string;

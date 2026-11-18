@@ -68,6 +68,7 @@ import {
 } from "./stripe-billing.ts";
 import { fetchAssemblyAIToken, forwardToAnthropic, forwardToElevenLabs } from "./upstream-proxies.ts";
 import { assemblyAICostMicros, elevenLabsCostMicros, recordProviderUsage, trackAnthropicUsageStream } from "./provider-usage.ts";
+import { estimateAnthropicReservationMicros, estimateAssemblyAIReservationMicros, estimateElevenLabsReservationMicros, proProviderBudgetMicros, releaseProviderCost, reserveProviderCost, settleProviderCost } from "./provider-budget.ts";
 import { sendOwnerAlerts } from "./owner-alerts.ts";
 import {
   SpookyErrorType,
@@ -225,7 +226,7 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
     if (userMatch) {
       const targetUserId = decodeURIComponent(userMatch[1]);
       await recordAdminAction(env.DB, adminUserId, "view_user", nowSeconds, targetUserId);
-      const details = await getAdminUserDetails(env.DB, targetUserId, nowSeconds);
+      const details = await getAdminUserDetails(env.DB, targetUserId, nowSeconds, proProviderBudgetMicros(env));
       return details ? jsonResponse(details) : spookyErrorResponse(404, SpookyErrorType.invalidRequest, "User not found.");
     }
   }
@@ -305,18 +306,33 @@ async function routeRequest(request: Request, env: Env, url: URL, nowSeconds: nu
       return handleSpeech(request, url, env, userId, nowSeconds, "/with-timestamps");
     case "POST /transcribe-token":
       {
-        const tokenResponse = (
-          (await rateLimitedResponseIfOver(env, RATE_LIMITS.transcriptionTokensPerUser, userId, nowSeconds)) ??
-          fetchAssemblyAIToken(env)
-        );
+        const rateLimited = await rateLimitedResponseIfOver(env, RATE_LIMITS.transcriptionTokensPerUser, userId, nowSeconds);
+        if (rateLimited) return rateLimited;
+        const periodStart = await activeProBudgetPeriod(env, userId, nowSeconds);
+        const usageSessionId = crypto.randomUUID();
+        const reserved = periodStart === null || await reserveProviderCost(env.DB, env, {
+          userId, periodStart, provider: "assemblyai", requestId: usageSessionId,
+          estimatedCostMicros: estimateAssemblyAIReservationMicros(), nowSeconds,
+        });
+        if (!reserved) return providerAllowanceExhaustedResponse();
+        let tokenResponse: Response;
+        try {
+          tokenResponse = await fetchAssemblyAIToken(env);
+        } catch (error) {
+          if (periodStart !== null) await releaseProviderCost(env.DB, { userId, provider: "assemblyai", requestId: usageSessionId, nowSeconds });
+          throw error;
+        }
         const response = await tokenResponse;
         if (!response.ok) await recordOperationalEvent(env.DB, userId, "assemblyai", "request_failed", response.status, nowSeconds);
-        if (!response.ok) return response;
+        if (!response.ok) {
+          if (periodStart !== null) await releaseProviderCost(env.DB, { userId, provider: "assemblyai", requestId: usageSessionId, nowSeconds });
+          return response;
+        }
         const tokenPayload = await response.json() as Record<string, unknown>;
         if (typeof tokenPayload.token !== "string" || tokenPayload.token.length === 0) {
+          if (periodStart !== null) await releaseProviderCost(env.DB, { userId, provider: "assemblyai", requestId: usageSessionId, nowSeconds });
           return spookyErrorResponse(502, SpookyErrorType.upstreamFailed, "The transcription provider returned an invalid session token.");
         }
-        const usageSessionId = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO provider_usage_sessions (id, user_id, issued_at) VALUES (?1, ?2, ?3)")
           .bind(usageSessionId, userId, nowSeconds).run();
         return jsonResponse({ ...tokenPayload, usage_session_id: usageSessionId });
@@ -343,6 +359,18 @@ async function reportTaskStatus(env: Env, userId: string, body: Record<string, u
     return spookyErrorResponse(404, SpookyErrorType.invalidRequest, "That task is no longer active.");
   }
   return jsonResponse({ updated: true });
+}
+
+async function activeProBudgetPeriod(env: Env, userId: string, nowSeconds: number): Promise<number | null> {
+  const user = await findUserById(env.DB, userId);
+  if (user?.plan !== "pro" || !user.billing_period_start || !user.billing_period_end || user.billing_period_end <= nowSeconds) {
+    return null;
+  }
+  return user.billing_period_start;
+}
+
+function providerAllowanceExhaustedResponse(): Response {
+  return outOfQuestionsResponse("Your included Spooky usage for this billing period is used. It will be available again when your plan renews.");
 }
 
 async function reportAssemblyAIUsage(env: Env, userId: string, body: Record<string, unknown>, nowSeconds: number): Promise<Response> {
@@ -380,6 +408,7 @@ async function reportAssemblyAIUsage(env: Env, userId: string, body: Record<stri
     nowSeconds,
   });
   if (!recorded) return spookyErrorResponse(503, SpookyErrorType.upstreamFailed, "Transcription usage could not be recorded; please retry.");
+  await settleProviderCost(env.DB, { userId, provider: "assemblyai", requestId: usageSessionId, actualCostMicros: costMicros, nowSeconds });
   await env.DB.prepare(
     `UPDATE provider_usage_sessions SET reported_at = ?3, duration_seconds = ?4, cost_micros = ?5
      WHERE id = ?1 AND user_id = ?2 AND reported_at IS NULL`
@@ -721,10 +750,35 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
     return (await findUserById(env.DB, userId)) ? outOfQuestionsResponse() : signInRequiredResponse();
   }
 
+  const proPeriodStart = await activeProBudgetPeriod(env, userId, nowSeconds);
+  let providerBudgetReserved = false;
+  if (proPeriodStart !== null) {
+    providerBudgetReserved = await reserveProviderCost(env.DB, env, {
+      userId,
+      periodStart: proPeriodStart,
+      provider: "anthropic",
+      requestId,
+      estimatedCostMicros: estimateAnthropicReservationMicros(requestBodyText, requestKind),
+      nowSeconds,
+    });
+    if (!providerBudgetReserved) {
+      if (questionCreditReservation) {
+        await refundCreditReservation(env.DB, questionCreditReservation.requestId, "question", nowSeconds, "included-usage-limit");
+      }
+      if (taskCreditReservation) {
+        await refundCreditReservation(env.DB, taskCreditReservation.requestId, "task", nowSeconds, "included-usage-limit");
+        await env.DB.prepare("DELETE FROM paid_tasks WHERE id = ?1 AND user_id = ?2 AND steps_used = 0")
+          .bind(taskCreditReservation.taskId, userId).run();
+      }
+      return providerAllowanceExhaustedResponse();
+    }
+  }
+
   let upstreamResponse: Response;
   try {
     upstreamResponse = await forwardToAnthropic(requestBodyText, request.headers, env);
   } catch (error) {
+    if (providerBudgetReserved) await releaseProviderCost(env.DB, { userId, provider: "anthropic", requestId, nowSeconds });
     await recordOperationalEvent(env.DB, userId, "anthropic", "request_failed", 0, nowSeconds);
     if (questionCreditReservation) {
       await refundCreditReservation(env.DB, questionCreditReservation.requestId, "question", nowSeconds, "provider-request-failed");
@@ -738,6 +792,7 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
   }
   if (!upstreamResponse.ok) {
     await recordOperationalEvent(env.DB, userId, "anthropic", "request_failed", upstreamResponse.status, nowSeconds);
+    if (providerBudgetReserved) await releaseProviderCost(env.DB, { userId, provider: "anthropic", requestId, nowSeconds });
   }
   if (!upstreamResponse.ok && questionCreditReservation) {
     // Claude failed (overloaded, for example); the SDK may retry, and that retry pays instead.
@@ -754,7 +809,8 @@ async function handleClaudeRequest(request: Request, env: Env, userId: string, n
     responseHeaders.set(headerName, headerValue);
   }
   const meteredBody = upstreamResponse.ok
-    ? trackAnthropicUsageStream(upstreamResponse.body, env.DB, userId, requestId, requestKind, nowSeconds)
+    ? trackAnthropicUsageStream(upstreamResponse.body, env.DB, userId, requestId, requestKind, nowSeconds,
+      providerBudgetReserved ? (actualCostMicros) => settleProviderCost(env.DB, { userId, provider: "anthropic", requestId, actualCostMicros, nowSeconds }) : undefined)
     : upstreamResponse.body;
   const responseBody = upstreamResponse.ok && (questionCreditReservation || taskCreditReservation || taskStep)
     ? creditLifecycleStream(
@@ -910,27 +966,41 @@ async function handleSpeech(
   // Only voices the app offers, so nobody spends the owner's plan on an expensive library voice.
   const requestedVoiceId = request.headers.get("x-spooky-voice-id");
   const voiceId = requestedVoiceId && ALLOWED_VOICE_IDS.has(requestedVoiceId) ? requestedVoiceId : env.ELEVENLABS_VOICE_ID;
+  const requestId = requestIdForAttempt(request);
+  const proPeriodStart = await activeProBudgetPeriod(env, userId, nowSeconds);
+  let providerBudgetReserved = false;
+  if (proPeriodStart !== null) {
+    providerBudgetReserved = await reserveProviderCost(env.DB, env, {
+      userId, periodStart: proPeriodStart, provider: "elevenlabs", requestId,
+      estimatedCostMicros: estimateElevenLabsReservationMicros(Array.from(speechRequest.text).length), nowSeconds,
+    });
+    if (!providerBudgetReserved) return providerAllowanceExhaustedResponse();
+  }
   try {
     const response = await forwardToElevenLabs(requestBodyText, url, env, endpointSuffix, voiceId);
     if (!response.ok) {
+      if (providerBudgetReserved) await releaseProviderCost(env.DB, { userId, provider: "elevenlabs", requestId, nowSeconds });
       await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", response.status, nowSeconds);
     } else {
       const characters = Array.from(speechRequest.text).length;
+      const costMicros = elevenLabsCostMicros(characters);
       await recordProviderUsage(env.DB, {
         userId,
         provider: "elevenlabs",
-        requestId: requestIdForAttempt(request),
+        requestId,
         requestKind: "speech",
         model: String(speechRequest.model_id ?? "eleven_flash_v2_5"),
         usageKind: "characters",
         quantity: characters,
-        costMicros: elevenLabsCostMicros(characters),
+        costMicros,
         usageStatus: "complete",
         nowSeconds,
       });
+      if (providerBudgetReserved) await settleProviderCost(env.DB, { userId, provider: "elevenlabs", requestId, actualCostMicros: costMicros, nowSeconds });
     }
     return response;
   } catch (error) {
+    if (providerBudgetReserved) await releaseProviderCost(env.DB, { userId, provider: "elevenlabs", requestId, nowSeconds });
     await recordOperationalEvent(env.DB, userId, "elevenlabs", "request_failed", 0, nowSeconds);
     throw error;
   }

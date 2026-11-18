@@ -18,6 +18,7 @@ ADMIN_EMAILS = ""
 # Daily owner email alerts. These are notifications only; they do not limit or pause usage.
 PROVIDER_SPEND_ALERT_THRESHOLDS_USD = "25,50,100"
 OPERATIONAL_ERROR_ALERT_COUNT = "5"
+PRO_USER_PROVIDER_BUDGET_USD = "10"
 # The sign-in email's From address, on a domain verified with Resend.
 SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 
@@ -28,7 +29,7 @@ SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 [[d1_databases]]
 binding = "DB"
 database_name = "spooky-accounts"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "f558f938-5621-49ab-906a-a28af2eb7dcf"
 migrations_dir = "migrations"
 
 # Daily cleanup/retention and bounded Stripe subscription reconciliation.

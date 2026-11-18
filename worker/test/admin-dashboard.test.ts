@@ -63,11 +63,22 @@ test("admin sees provider cost totals and per-user usage without content", async
       model: "claude-haiku-5-5", usageKind: "tokens", inputTokens: 1000, outputTokens: 500,
       costMicros: 350, usageStatus: "complete", nowSeconds,
     });
+    env.DB.sqlite.prepare(
+      `INSERT INTO provider_cost_reservations
+       (id, user_id, period_start, provider, request_id, reserved_cost_micros, status, created_at, updated_at)
+       VALUES ('budget-reservation-1', ?1, ?2, 'elevenlabs', 'budget-request-1', 3000, 'reserved', ?3, ?3)`
+    ).run(customer.id, nowSeconds - 86_400, nowSeconds);
 
     const overview = await callWorker(env, "GET", "/admin/api/overview", { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);
     assert.equal(overview.provider_cost_this_month_usd, 0.00035);
     const detail = await callWorker(env, "GET", `/admin/api/users/${customer.id}`, { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);
     assert.equal(detail.provider_cost_current_cycle_usd.anthropic, 0.00035);
+    assert.deepEqual(detail.provider_budget_current_cycle, {
+      limit_usd: 10,
+      used_usd: 0,
+      reserved_usd: 0.003,
+      remaining_usd: 9.997,
+    });
     assert.equal(detail.estimated_current_cycle_plan_price_usd, 19);
     assert.equal(detail.estimated_current_cycle_contribution_before_fees_tax_and_infrastructure_usd, 18.99965);
     assert.equal(detail.provider_usage[0].request_kind, "question");

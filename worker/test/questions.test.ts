@@ -192,6 +192,35 @@ test("Pro Auto is charged three credits even when the router selects Haiku", asy
   assert.equal(mismatchedChoice.status, 400);
 });
 
+test("the hidden Pro provider allowance is shared and customers receive only credit balances", async () => {
+  const { env, sessionToken } = await setUpSignedInUser({ PRO_USER_PROVIDER_BUDGET_USD: "0.01" });
+  const userId = env.DB.sqlite.prepare("SELECT id FROM users").get()?.id as string;
+  const start = Math.floor(Date.now() / 1000) - 60;
+  env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2").run(start, start + 2_592_000);
+  await grantCredits(env.DB, { userId, creditType: "question", credits: 150, periodKey: `pro:${start}`, idempotencyKey: "budget-test", nowSeconds: start, reason: "test" });
+
+  const tts = await callWorker(env, "POST", "/tts", {
+    body: { text: "x".repeat(200), model_id: "eleven_flash_v2_5" },
+    headers: bearer(sessionToken),
+  });
+  assert.equal(tts.status, 200, await tts.clone().text());
+  const blocked = await callWorker(env, "POST", "/v1/messages", {
+    body: questionBody("claude-haiku-5-5"),
+    headers: bearer(sessionToken),
+  });
+  assert.equal(blocked.status, 402);
+  assert.match((await blocked.json() as any).error.message, /included Spooky usage/);
+  assert.equal(anthropicRequests().length, 0);
+
+  const account = await callWorker(env, "GET", "/account", { headers: bearer(sessionToken) });
+  const accountText = JSON.stringify(await account.json());
+  assert.doesNotMatch(accountText, /anthropic|elevenlabs|assemblyai|provider|budget|\\$0\\.01/i);
+  assert.equal(env.DB.sqlite.prepare("SELECT SUM(amount_delta) AS balance FROM credit_ledger WHERE user_id=?1 AND credit_type='question' AND period_key=?2")
+    .get(userId, `pro:${start}`)?.balance, 150);
+  assert.equal(env.DB.sqlite.prepare("SELECT SUM(actual_cost_micros) AS used FROM provider_cost_reservations WHERE user_id=?1")
+    .get(userId)?.used, 10_000);
+});
+
 test("a new month starts again from 30", async () => {
   const { env, sessionToken } = await setUpSignedInUser();
   env.DB.sqlite.exec("UPDATE users SET usage_month = '2000-01', questions_used = 30, helper_requests_used = 50");

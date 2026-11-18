@@ -32,6 +32,12 @@ test("daily cleanup removes expired sessions and request metadata after twelve m
     `INSERT INTO provider_usage_sessions (id, user_id, issued_at, reported_at) VALUES
       ('session-orphan', ?1, ?2, NULL), ('session-recent', ?1, ?3, NULL), ('session-old', ?1, ?4, ?4)`
   ).run(userId, now - 2 * 86_400, now - 3_600, now - 400 * 86_400);
+  DB.sqlite.prepare(
+    `INSERT INTO provider_cost_reservations
+      (id, user_id, period_start, provider, request_id, reserved_cost_micros, status, created_at, updated_at)
+     VALUES ('budget-old', ?1, 1, 'anthropic', 'budget-old', 100, 'settled', ?2, ?2),
+       ('budget-new', ?1, 1, 'anthropic', 'budget-new', 100, 'reserved', ?3, ?3)`
+  ).run(userId, now - 400 * 86_400, now - 10);
 
   await deleteExpiredRows(DB, now);
 
@@ -50,4 +56,6 @@ test("daily cleanup removes expired sessions and request metadata after twelve m
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE id = 'session-orphan'").get()?.count, 0);
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE id = 'session-recent'").get()?.count, 1);
   assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_usage_sessions WHERE id = 'session-old'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_cost_reservations WHERE id = 'budget-old'").get()?.count, 0);
+  assert.equal(DB.sqlite.prepare("SELECT COUNT(*) AS count FROM provider_cost_reservations WHERE id = 'budget-new'").get()?.count, 1);
 });
