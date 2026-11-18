@@ -20,7 +20,7 @@ SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 [[d1_databases]]
 binding = "DB"
 database_name = "spooky-accounts-staging"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "38cf8ef8-adbc-4694-aa56-6471df1d1962"
 migrations_dir = "migrations"
 
 [triggers]
