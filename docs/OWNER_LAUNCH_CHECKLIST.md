@@ -20,6 +20,8 @@ For each provider, sign in to its developer account, add a payment method or bil
 - **AssemblyAI:** create a project/API key, set up billing, and configure usage/balance alerts. Store it as `ASSEMBLYAI_API_KEY`.
 - **ElevenLabs:** create an API key for the workspace, set billing and any key-level quota/notifications you want, and store it as `ELEVENLABS_API_KEY`.
 
+The Worker can email the owner when recorded monthly provider-cost estimates cross `$25`, `$50`, and `$100`, and when it records at least 5 provider/Worker errors in a 24-hour window. These thresholds are configurable Worker vars and are notifications only: they do not pause service or limit spend. Alerts run in the daily Worker job and require `ADMIN_EMAILS`, Resend, and the verified sender to be configured. Also set provider-side usage notifications in each provider console; those can be more timely than the daily app-side estimate.
+
 Official setup: [Anthropic API key](https://platform.claude.com/docs/en/get-api-key), [AssemblyAI account and usage](https://www.assemblyai.com/docs/account-management), and [ElevenLabs API keys](https://elevenlabs.io/docs/overview/administration/workspaces/api-keys).
 
 ## 2. Verify your email sender with Resend

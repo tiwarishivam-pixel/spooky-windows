@@ -15,6 +15,9 @@ STRIPE_TAX_ENABLED = "false"
 STRIPE_ALLOWED_COUNTRIES = ""
 # Comma-separated owner emails for the read-only dashboard at /admin. Empty disables admin access.
 ADMIN_EMAILS = ""
+# Daily owner email alerts. These are notifications only; they do not limit or pause usage.
+PROVIDER_SPEND_ALERT_THRESHOLDS_USD = "25,50,100"
+OPERATIONAL_ERROR_ALERT_COUNT = "5"
 # The sign-in email's From address, on a domain verified with Resend.
 SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 

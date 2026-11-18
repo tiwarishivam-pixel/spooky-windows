@@ -68,6 +68,7 @@ import {
 } from "./stripe-billing.ts";
 import { fetchAssemblyAIToken, forwardToAnthropic, forwardToElevenLabs } from "./upstream-proxies.ts";
 import { assemblyAICostMicros, elevenLabsCostMicros, recordProviderUsage, trackAnthropicUsageStream } from "./provider-usage.ts";
+import { sendOwnerAlerts } from "./owner-alerts.ts";
 import {
   SpookyErrorType,
   htmlPageResponse,
@@ -143,6 +144,7 @@ export default {
     executionContext.waitUntil(Promise.all([
       deleteExpiredRows(env.DB, nowSeconds),
       isBillingConfigured(env) ? reconcileStripeSubscriptions(env, nowSeconds) : Promise.resolve({ checked: 0, failed: 0 }),
+      sendOwnerAlerts(env.DB, env, nowSeconds),
     ]));
   },
 };

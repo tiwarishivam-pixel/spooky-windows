@@ -27,6 +27,7 @@ test("admin APIs require a signed-in allowlisted owner", async () => {
     const events = await callWorker(env, "GET", "/admin/api/events", { headers: bearer(ownerToken) });
     const eventBody = await events.json() as any;
     assert.equal(eventBody.admin_activity.length, 4);
+    assert.deepEqual(eventBody.owner_alerts, []);
     assert.deepEqual(eventBody.operational_errors[0], {
       user_id: null, provider: "anthropic", event_type: "request_failed", status_code: 529, created_at: 2000000000,
     });
