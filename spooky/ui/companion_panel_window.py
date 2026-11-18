@@ -11,6 +11,7 @@ Sections (same order as the macOS panel):
                 and never in proxy mode, where signing in already asks for the email)
   permissions   microphone (the only permission Windows needs)
   settings      Show Spooky toggle, speech-to-text provider, model picker
+  support       optional email button (SPOOKY_SUPPORT_EMAIL)
   feedback      optional link button (SPOOKY_FEEDBACK_URL)
   footer        Quit Spooky, Watch Onboarding Again
 
@@ -251,6 +252,8 @@ class CompanionPanelWindow(QWidget):
             self._add_email_and_start_section()
         self._add_permissions_section()
         self._add_settings_section()
+        if self.companion_manager.app_configuration.support_email:
+            self._add_support_button()
         if self.companion_manager.app_configuration.feedback_url:
             self._add_feedback_button()
         self._add_footer()
@@ -793,6 +796,13 @@ class CompanionPanelWindow(QWidget):
         feedback_button = _make_button("Got feedback? Bugs, ideas, anything")
         feedback_button.clicked.connect(lambda: webbrowser.open(self.companion_manager.app_configuration.feedback_url))
         self.panel_layout.addWidget(feedback_button)
+
+    def _add_support_button(self) -> None:
+        support_button = _make_button("Contact support")
+        support_button.clicked.connect(
+            lambda: webbrowser.open(f"mailto:{self.companion_manager.app_configuration.support_email}")
+        )
+        self.panel_layout.addWidget(support_button)
 
     def _add_footer(self) -> None:
         footer_row = QHBoxLayout()

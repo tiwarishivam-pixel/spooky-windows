@@ -57,7 +57,7 @@ class EchoCanceller:
             self.audio_frame_class = rtc.AudioFrame
             logger.info("Echo cancellation: WebRTC AEC3 ready")
         except Exception as error:
-            logger.warning("Echo cancellation unavailable (%s); hands-free mode won't hear you over Spooky", error)
+            logger.warning("Echo cancellation unavailable (%s); hands-free mode won't hear you over Spooky", type(error).__name__)
 
     @property
     def is_available(self) -> bool:

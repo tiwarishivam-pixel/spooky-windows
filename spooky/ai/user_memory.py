@@ -72,7 +72,7 @@ class UserMemory:
             self.memory_file_path.parent.mkdir(parents=True, exist_ok=True)
             self.memory_file_path.write_text(MEMORY_FILE_HEADING + "".join(f"- {fact}\n" for fact in facts), "utf-8")
         except OSError as error:
-            logger.warning("Could not save memory: %s", error)
+            logger.warning("Could not save memory (%s)", type(error).__name__)
 
     def apply_updates(self, facts_to_remember: list[str], things_to_forget: list[str]) -> None:
         if not facts_to_remember and not things_to_forget:
@@ -113,7 +113,7 @@ class UserMemory:
             try:
                 file_path.unlink(missing_ok=True)
             except OSError as error:
-                logger.warning("Could not delete %s: %s", file_path.name, error)
+                logger.warning("Could not delete local memory data (%s)", type(error).__name__)
 
     def save_recent_conversation(self, exchanges: list[tuple[str, str]], now: float | None = None) -> None:
         """Words only; screenshots are never written to disk."""
@@ -123,7 +123,7 @@ class UserMemory:
                 json.dumps({"savedAt": now if now is not None else time.time(), "exchanges": exchanges}), "utf-8"
             )
         except OSError as error:
-            logger.warning("Could not save the recent conversation: %s", error)
+            logger.warning("Could not save the recent conversation (%s)", type(error).__name__)
 
     def load_recent_conversation(self, now: float | None = None) -> list[tuple[str, str]]:
         try:

@@ -39,7 +39,7 @@ class SpookyAnalytics:
             try:
                 httpx.post(self.posthog_capture_url, json=request_body, timeout=10)
             except Exception as error:
-                logger.debug("analytics send failed: %s", error)
+                logger.debug("analytics send failed (%s)", type(error).__name__)
 
         threading.Thread(target=send_event, name="analytics", daemon=True).start()
 

@@ -504,7 +504,7 @@ class CompanionManager(QObject):
             try:
                 httpx.post(email_signup_url, json={"email": trimmed_email}, timeout=15)
             except Exception as error:
-                logger.warning("Email signup failed: %s", error)
+                logger.warning("Email signup failed (%s)", type(error).__name__)
 
         threading.Thread(target=post_email, name="email-signup", daemon=True).start()
 
@@ -537,7 +537,7 @@ class CompanionManager(QObject):
         self.run_account_request_in_background(
             self.spooky_account.refresh_status,
             on_success=lambda account_status: None,
-            on_failure=lambda error: logger.info("Could not refresh the account: %s", error),
+            on_failure=lambda error: logger.info("Could not refresh the account (%s)", type(error).__name__),
         )
 
     def _report_task_status_in_background(self, task_id: str, status: str) -> None:
@@ -767,7 +767,7 @@ class CompanionManager(QObject):
         try:
             ensure_wake_word_model(self.wake_word_model_url)
         except Exception as error:
-            logger.warning("Couldn't download the \"hey spooky\" model yet: %s", error)
+            logger.warning("Couldn't download the \"hey spooky\" model yet (%s)", type(error).__name__)
 
     def _handle_wake_word_spotter_ready(self) -> None:
         self.voice_status_pill.set_wake_word_ready(True)
@@ -1098,7 +1098,7 @@ class CompanionManager(QObject):
                     text = choose_cleaned_text(text, self.claude_vision_client.clean_up_dictation(text))
                 except Exception as error:
                     # Their own words are still worth having.
-                    logger.warning("Dictation clean-up failed, using the words as heard: %s", error)
+                    logger.warning("Dictation clean-up failed, using the words as heard (%s)", type(error).__name__)
             else:
                 text = choose_cleaned_text(text, None)
             self._insert_text_into_front_app(text, self.dictation_target_window_handle)

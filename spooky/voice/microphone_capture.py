@@ -67,7 +67,7 @@ def list_microphone_names() -> list[str]:
             and "sound mapper" not in device["name"].lower()
         ]
     except (StopIteration, sounddevice.PortAudioError) as error:
-        logger.warning("Could not list microphones: %s", error)
+        logger.warning("Could not list microphones (%s)", type(error).__name__)
         return []
 
 
@@ -80,7 +80,7 @@ def find_input_device_index(microphone_name: str) -> int | None:
             if device["name"] == microphone_name and device["max_input_channels"] > 0:
                 return device_index
     except sounddevice.PortAudioError as error:
-        logger.warning("Could not look up the microphone: %s", error)
+        logger.warning("Could not look up the microphone (%s)", type(error).__name__)
     logger.info("Selected microphone isn't connected; using the Windows default")
     return None
 
@@ -165,10 +165,10 @@ class MicrophoneCapture:
             )
             input_stream.start()
         except (StopIteration, ValueError, AttributeError, sounddevice.PortAudioError) as error:
-            logger.warning("Raw microphone unavailable (%s); using the normal route", error)
+            logger.warning("Raw microphone unavailable (%s); using the normal route", type(error).__name__)
             return False
         self.input_stream = input_stream
-        logger.info("Microphone: raw mode, %s, %d Hz", device["name"], sample_rate)
+        logger.info("Microphone: raw mode, %d Hz", sample_rate)
         return True
 
     def _open_stream(self, device_index: int | None) -> None:

@@ -326,7 +326,7 @@ class SpookyAccount:
             )
         except OSError as error:
             # Still signed in for this run; the user signs in again next launch.
-            logger.warning("Could not save the session: %s", error)
+            logger.warning("Could not save the session (%s)", type(error).__name__)
 
     def _load_saved_session(self) -> None:
         try:
@@ -334,7 +334,7 @@ class SpookyAccount:
         except FileNotFoundError:
             return
         except (OSError, ValueError) as error:
-            logger.warning("Could not read the saved session: %s", error)
+            logger.warning("Could not read the saved session (%s)", type(error).__name__)
             return
         if saved_account.get("workerUrl") != self.app_configuration.worker_base_url:
             # Signed in on another worker (a local test one, say): its token means nothing here.
@@ -344,7 +344,7 @@ class SpookyAccount:
             protected_token = base64.b64decode(saved_account["protectedSessionToken"])
             self.session_token = unprotect_for_current_windows_user(protected_token).decode("utf-8")
         except (KeyError, ValueError, OSError) as error:
-            logger.warning("Saved session can't be read on this PC: %s", error)
+            logger.warning("Saved session can't be read on this PC (%s)", type(error).__name__)
             return
         self.signed_in_email = saved_account.get("email")
 
@@ -356,5 +356,5 @@ class SpookyAccount:
         try:
             self.account_file_path.unlink(missing_ok=True)
         except OSError as error:
-            logger.warning("Could not delete the saved session: %s", error)
+            logger.warning("Could not delete the saved session (%s)", type(error).__name__)
         self._notify_change_listeners()

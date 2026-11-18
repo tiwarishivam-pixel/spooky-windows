@@ -139,3 +139,17 @@ test("without an email service the worker says so instead of pretending to send"
   const codeCount = env.DB.sqlite.prepare("SELECT COUNT(*) AS code_count FROM sign_in_codes").get() as { code_count: number };
   assert.equal(codeCount.code_count, 0);
 });
+
+test("sign-in delivery logs omit recipient addresses and provider response bodies", async () => {
+  const env = createTestEnv();
+  fakeFetch = installFakeFetch({
+    "https://api.resend.com/emails": () => new Response("private-provider-detail", { status: 500 }),
+  });
+  const errorLog = mock.method(console, "error", () => {});
+
+  const response = await callWorker(env, "POST", "/auth/start", { body: { email: "private.person@example.com" } });
+  assert.equal(response.status, 502);
+  const loggedText = errorLog.mock.calls.flatMap((call) => call.arguments).join(" ");
+  assert.doesNotMatch(loggedText, /private\.person@example\.com|private-provider-detail/);
+  assert.match(loggedText, /Error/);
+});

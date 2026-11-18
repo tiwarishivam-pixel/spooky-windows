@@ -262,7 +262,7 @@ class ClaudeVisionClient:
                 self.anthropic_client.models.list(limit=1)
             except Exception as error:
                 # Expected through the worker (it has no /v1/models route); the handshake is what matters.
-                logger.debug("Claude connection warmup: %s", error)
+                logger.debug("Claude connection warmup failed (%s)", type(error).__name__)
 
         threading.Thread(target=send_warmup_request, name="claude-warmup", daemon=True).start()
 

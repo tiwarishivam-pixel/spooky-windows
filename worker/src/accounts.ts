@@ -238,7 +238,7 @@ export async function handleSignInCodeRequest(
   try {
     await deliverSignInCode(env, email, code);
   } catch (error) {
-    console.error("[/auth/start] Could not send the sign-in email:", error);
+    console.error("[/auth/start] Sign-in email delivery failed", error instanceof Error ? error.name : "unknown");
     await env.DB.prepare("DELETE FROM sign_in_codes WHERE email = ?1").bind(email).run();
     if (error instanceof SignInEmailNotConfiguredError) {
       return spookyErrorResponse(503, SpookyErrorType.notConfigured, "Sign-in emails aren't set up on this server yet.");

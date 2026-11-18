@@ -49,7 +49,8 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
    `workers.dev` subdomain once, on the dashboard page `wrangler deploy` links to.
 
 4. **Release settings**: copy `release.env.example` to `release.env` (git-ignored) and set
-   `SPOOKY_WORKER_URL` to the worker's address. The other settings are optional; read the comments.
+   `SPOOKY_WORKER_URL` to the worker's address. Set `SPOOKY_SUPPORT_EMAIL` and `SPOOKY_FEEDBACK_URL`
+   to the owner's support address and feedback form before the public build; other settings are optional.
 5. **Public releases repository**: create `tiwarishivam-pixel/spooky-releases` as a public
    repository with just a README (`gh repo create tiwarishivam-pixel/spooky-releases --public --add-readme`).
 

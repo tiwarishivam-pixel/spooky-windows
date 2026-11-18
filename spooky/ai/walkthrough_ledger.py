@@ -130,7 +130,7 @@ class WalkthroughLedger:
             file_path.parent.mkdir(parents=True, exist_ok=True)
             file_path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
         except OSError as error:
-            logger.warning("Could not save the walkthrough ledger: %s", error)
+            logger.warning("Could not save the walkthrough ledger (%s)", type(error).__name__)
 
     @staticmethod
     def load(file_path: Path) -> "WalkthroughLedger | None":
@@ -143,7 +143,7 @@ class WalkthroughLedger:
         except FileNotFoundError:
             return None
         except (OSError, ValueError, TypeError) as error:
-            logger.warning("Could not read the saved walkthrough: %s", error)
+            logger.warning("Could not read the saved walkthrough (%s)", type(error).__name__)
             return None
 
 

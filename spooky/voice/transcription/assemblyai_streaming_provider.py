@@ -130,7 +130,7 @@ class _TokenPrefetcher:
                 with self.state_lock:
                     self.ready_token, self.ready_token_fetched_at = token, time.monotonic()
             except Exception as error:
-                logger.debug("AssemblyAI token prefetch failed: %s", error)
+                logger.debug("AssemblyAI token prefetch failed (%s)", type(error).__name__)
             finally:
                 with self.state_lock:
                     self.is_fetching = False

@@ -48,6 +48,6 @@ def play_listening_chime_in_background() -> None:
                 output_stream.write(make_listening_chime_samples())
         except Exception as error:
             # The chime is only a courtesy: the turn goes on without it.
-            logger.warning("Couldn't play the listening chime: %s", error)
+            logger.warning("Couldn't play the listening chime (%s)", type(error).__name__)
 
     threading.Thread(target=play, name="listening-chime", daemon=True).start()

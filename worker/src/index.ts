@@ -971,7 +971,7 @@ async function handleBilling(route: string, request: Request, env: Env, userId: 
     return jsonResponse({ url: await createBillingPortalUrl(env, user, workerOrigin) });
   } catch (error) {
     if (error instanceof StripeRequestError) {
-      console.error(`[${route}]`, error.message);
+      console.error(`[${route}] Stripe request failed`, error.status);
       return spookyErrorResponse(502, SpookyErrorType.upstreamFailed, "Stripe didn't answer. Try again in a minute.");
     }
     throw error;

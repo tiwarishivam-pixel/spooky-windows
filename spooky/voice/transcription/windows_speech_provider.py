@@ -88,7 +88,7 @@ class WindowsSpeechTranscriptionSession:
         except Exception as error:
             if "privacy policy" in str(error).lower():
                 error = WindowsSpeechTranscriptionError(SPEECH_PRIVACY_HINT)
-            logger.error("Windows speech recognition failed: %s", error)
+            logger.error("Windows speech recognition failed (%s)", type(error).__name__)
             if not self.is_cancelled:
                 self.on_error(error)
         finally:
@@ -128,7 +128,7 @@ class WindowsSpeechTranscriptionSession:
         try:
             await continuous_session.stop_async()
         except Exception as error:
-            logger.debug("Stopping Windows speech session: %s", error)
+            logger.debug("Stopping Windows speech session (%s)", type(error).__name__)
         await asyncio.sleep(FINAL_RESULT_SETTLE_SECONDS)
         speech_recognizer.close()
 

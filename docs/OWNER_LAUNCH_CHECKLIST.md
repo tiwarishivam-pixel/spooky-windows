@@ -6,6 +6,7 @@ This guide tells the product owner what to configure outside the codebase. Work 
 
 - The email address you want on the `/admin` owner allowlist.
 - The domain you control for sign-in and support email, plus the exact addresses you want (for example, `sign-in@yourdomain.com` and `support@yourdomain.com`).
+- The URL of the customer feedback form. Set it alongside the support email in the release build settings so both links appear in the app panel.
 - Your business/home country and the countries a qualified tax adviser approves for launch.
 - Access to a Windows PC or Windows Sandbox that can be used for a clean install and uninstall test.
 - An Azure subscription for the planned installer signing setup.
@@ -133,7 +134,7 @@ After staging passes:
 3. Create a **Public Trust** certificate profile after the identity is validated.
 4. Install Microsoft's signing client and Windows SDK signing tools on the build PC and sign in with `az login`.
 5. Copy [artifact-signing-metadata.example.json](../artifact-signing-metadata.example.json) to the ignored local file `artifact-signing-metadata.json`; replace the endpoint, account, and profile placeholders using the values from Azure. This metadata contains identifiers, not signing keys.
-6. Create the local, git-ignored `release.env` from `release.env.example`; set `SPOOKY_WORKER_URL` and the matching `SPOOKY_WORKER_APP_SECRET`.
+6. Create the local, git-ignored `release.env` from `release.env.example`; set `SPOOKY_WORKER_URL`, the matching `SPOOKY_WORKER_APP_SECRET`, `SPOOKY_SUPPORT_EMAIL`, and `SPOOKY_FEEDBACK_URL`. The support and feedback links appear in the app panel; no diagnostics are attached automatically.
 7. Run `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -FreshVenv -Sign`. The script signs and verifies `Spooky.exe`, then asks Inno Setup to sign and verify the installer and generated uninstaller. Install on a clean Windows environment, test sign-in/voice/billing/usage, test update and uninstall, and run computer-use tests while supervised.
 
 Microsoft's current sequence is in [Artifact Signing quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart).
