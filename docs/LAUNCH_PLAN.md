@@ -113,7 +113,8 @@ No new product-policy decision is blocking the code work right now. The remainin
 
 ### P0 — production launch setup
 
-- Create production D1, apply migrations, configure secrets, verified Resend sender/domain, and Stripe live product/price/key/webhook/portal. Configure provider billing and usage alerts.
+- **Production setup progress (2026-11-18):** Cloudflare CLI is authenticated; production D1 was created in APAC and migrations `0001` through `0009` were applied. Cloudflare secrets uploaded: `SESSION_SIGNING_SECRET`, `ANTHROPIC_API_KEY`, `ASSEMBLYAI_API_KEY`, `ELEVENLABS_API_KEY`, and `RESEND_API_KEY`. Secret values are intentionally not recorded here. The Worker has not been deployed yet.
+- Finish production configuration: verified Resend sender/domain, Stripe live product/price/key/webhook/portal, and provider billing/usage alerts.
 - Configure daily D1 backups and complete a restore drill. Set up Worker/provider error and spend alerts plus per-user cost reporting and the internal $10 Pro-cycle allowance.
 - Supply the support email/form and publish reviewed privacy, terms, billing/cancellation, and refund pages. Update inaccurate website copy and Pro pricing/feature details.
 - Set up the signing provider and sign the executable and installer. Update the version, create `release.env`, build the installer, and verify it contains no API keys.
