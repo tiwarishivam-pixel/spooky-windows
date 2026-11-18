@@ -88,6 +88,7 @@ from spooky.core.spooky_account import (
     SpookyAccountError,
     WorkerRateLimitedError,
 )
+from spooky.core.task_recovery import TaskRecoveryStore
 from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
@@ -158,6 +159,7 @@ TEXT_LEFT_ON_CLIPBOARD_MESSAGE = "if it didn't go in, it's on your clipboard: ct
 MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
 RECENT_CONVERSATION_FILE_PATH = APP_DATA_DIRECTORY / "recent_conversation.json"
 WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
+TASK_RECOVERY_DIRECTORY = APP_DATA_DIRECTORY / "task-recovery"
 # A long-open recording can go silent without failing (seen after the laptop slept), so
 # hands-free reopens it this often while nobody is talking, and push-to-talk always
 # starts with a recording opened just now.
@@ -326,6 +328,7 @@ class CompanionManager(QObject):
             say_line=self._say_short_line,
             results_folder=Path.home() / "Documents" / "Spooky",
             refresh_account=self.refresh_account_in_background,
+            task_recovery_store=TaskRecoveryStore(TASK_RECOVERY_DIRECTORY),
         )
         self.tour_card = TourCard()
         self.top_layer_keeper.keep_on_top(self.tour_card)
@@ -1738,6 +1741,9 @@ class CompanionManager(QObject):
 
     def delete_account_local_data(self) -> None:
         """Clear local user context after the Worker has deleted the account."""
+        self.action_center.stop_everything()
+        if self.action_center.task_recovery_store is not None:
+            self.action_center.task_recovery_store.clear()
         self.walkthrough_controller.stop(announce=False)
         self.user_memory.forget_everything()
         self.conversation_history = []
