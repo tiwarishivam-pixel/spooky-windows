@@ -11,7 +11,7 @@ STRIPE_PRO_PRICE_ID = ""
 # Set true and choose a temporary test-country allowlist only for staging tests.
 STRIPE_TAX_ENABLED = "false"
 STRIPE_ALLOWED_COUNTRIES = ""
-ADMIN_EMAILS = ""
+ADMIN_EMAILS = "shivam810414@gmail.com"
 PROVIDER_SPEND_ALERT_THRESHOLDS_USD = "25,50,100"
 OPERATIONAL_ERROR_ALERT_COUNT = "5"
 PRO_USER_PROVIDER_BUDGET_USD = "10"
