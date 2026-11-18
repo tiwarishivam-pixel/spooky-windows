@@ -55,6 +55,8 @@ test("admin sees provider cost totals and per-user usage without content", async
     const customerToken = await signIn(env, mailbox, "customer@example.com");
     const customer = env.DB.sqlite.prepare("SELECT id FROM users WHERE email='customer@example.com'").get() as { id: string };
     const nowSeconds = Math.floor(Date.now() / 1000);
+    env.DB.sqlite.prepare("UPDATE users SET plan='pro', billing_period_start=?1, billing_period_end=?2 WHERE id=?3")
+      .run(nowSeconds - 86_400, nowSeconds + 29 * 86_400, customer.id);
     await recordProviderUsage(env.DB, {
       userId: customer.id, provider: "anthropic", requestId: "usage-request-1", requestKind: "question",
       model: "claude-haiku-5-5", usageKind: "tokens", inputTokens: 1000, outputTokens: 500,
@@ -65,6 +67,8 @@ test("admin sees provider cost totals and per-user usage without content", async
     assert.equal(overview.provider_cost_this_month_usd, 0.00035);
     const detail = await callWorker(env, "GET", `/admin/api/users/${customer.id}`, { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);
     assert.equal(detail.provider_cost_current_cycle_usd.anthropic, 0.00035);
+    assert.equal(detail.estimated_current_cycle_plan_price_usd, 19);
+    assert.equal(detail.estimated_current_cycle_contribution_before_fees_tax_and_infrastructure_usd, 18.99965);
     assert.equal(detail.provider_usage[0].request_kind, "question");
     assert.equal("prompt" in detail.provider_usage[0], false);
     const events = await callWorker(env, "GET", "/admin/api/events", { headers: bearer(ownerToken) }).then((response) => response.json() as Promise<any>);

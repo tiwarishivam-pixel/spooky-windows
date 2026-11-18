@@ -70,8 +70,9 @@ with another `name`), then deploy the worker and publish the release together.
    put its `price_...` ID in `STRIPE_PRO_PRICE_ID`. Create a restricted `rk_live_` key with write
    access to Customers, Checkout Sessions and Customer Portal sessions, and read access to
    Subscriptions. Turn on the Customer Portal. Add a webhook endpoint at `<worker>/stripe/webhook` for
-   `checkout.session.completed`, `checkout.session.async_payment_succeeded` and
-   `customer.subscription.created`, `.updated` and `.deleted`, and note its `whsec_` signing secret.
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `customer.subscription.created`, `.updated`, `.deleted`, `.paused` and `.resumed`, plus `invoice.paid` and
+   `invoice.payment_failed`, and note its `whsec_` signing secret. `invoice.paid` grants monthly credits, so do not omit it.
    Enable Stripe Tax, set the SaaS product tax category, complete required tax registrations, and
    review the legal countries before selling. Only then set `STRIPE_TAX_ENABLED = "true"` and put the
    approved ISO alpha-2 codes in `STRIPE_ALLOWED_COUNTRIES` (for example, `US,CA`). Checkout remains

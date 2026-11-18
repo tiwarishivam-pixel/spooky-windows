@@ -2,6 +2,8 @@
 
 This is the source of truth for the first public paid release. It records the decisions made on 2026-11-17/18 and the work required to ship them. Revisit the credit limits after the first month of measured production usage.
 
+For the owner's account-by-account setup steps, use [OWNER_LAUNCH_CHECKLIST.md](OWNER_LAUNCH_CHECKLIST.md).
+
 ## Current status — 2026-11-18
 
 **Launch status: not ready for public sales yet.** The core account, subscription-credit, customer-balance, and owner-dashboard code is implemented and pushed. Production services are not configured, and several launch controls still need implementation or live verification.
@@ -94,7 +96,7 @@ No new product-policy decision is blocking the code work right now. The remainin
 - **Done:** Public plan copy now spells out weighted question credits, UTC limits, task caps, no overages, cancellation timing, and the actual hands-free wake-phrase confirmation data flow. It no longer claims that no audio leaves the PC before wake-phrase confirmation.
 - **Done:** Signed-in account balances refresh in the background after a normal question, walkthrough task start/resume, computer-use task, or background-agent task, so an open panel can show the latest server balance without delaying the response.
 - **Done:** The owner can pause/resume new Claude requests from `/admin`; paused requests fail before credit reservation. This is an emergency control while automatic cross-provider spend enforcement remains open.
-- **Partly done:** The Worker records Anthropic token/cache/web-search usage and estimates cost, ElevenLabs speech characters and estimated cost, and AssemblyAI streaming duration reported by the desktop app. `/admin` shows total provider cost for the UTC month, provider breakdown, unreported AssemblyAI token sessions, and per-user provider usage/cost for the billing cycle. These are app-side estimates to reconcile against provider invoices; interrupted streams may be partial, and owner alerts/reconciliation remain open.
+- **Partly done:** The Worker records Anthropic token/cache/web-search usage and estimates cost, ElevenLabs speech characters and estimated cost, and AssemblyAI streaming duration reported by the desktop app. `/admin` shows total provider cost for the UTC month, provider breakdown, unreported AssemblyAI token sessions, and per-user provider usage/cost for the billing cycle. Per-Pro-user contribution is shown as $19 less estimated provider cost only; it excludes fees, taxes, infrastructure, refunds, and unreported use. These are app-side estimates to reconcile against provider invoices; interrupted streams may be partial, and owner alerts/reconciliation remain open.
 - **Done:** Pro is now listed at $19/month across the desktop panel, public website, owner MRR estimate, and release docs. The production/test Stripe monthly Price ID must be recreated or selected at $19 before checkout can be enabled.
 - **Verified:** Worker suite passes 67 tests after cost metering, owner dashboard, retention, operational error, task-status, stale-task cleanup, billing, and emergency-pause coverage; full Python suite passes 377 tests, including encrypted checkpoint recovery, task resume, fresh-screen context, account-deletion invalidation, and allowance-exhaustion messages. `git diff --check` is clean. Wrangler's production bundle check is still pending because Wrangler is not installed in this checkout and npm dependency installation stalled in this environment.
 

@@ -134,6 +134,9 @@ export async function getAdminUserDetails(db: D1Database, userId: string, nowSec
        SUM(CASE WHEN usage_status = 'partial' THEN 1 ELSE 0 END) AS partial_events
      FROM provider_usage_events WHERE user_id = ?1 AND created_at >= ?2 GROUP BY provider`
   ).bind(userId, cycleStart).all();
+  const providerCostMicros = providerUsage.results.reduce((total: number, row: any) => total + Number(row.cost_micros ?? 0), 0);
+  const isPro = (user as { plan?: string }).plan === "pro";
+  const estimatedPlanPriceUsd = isPro ? 19 : 0;
   const unreportedAssemblyAI = await db.prepare(
     `SELECT COUNT(*) AS count FROM provider_usage_sessions
      WHERE user_id = ?1 AND reported_at IS NULL AND issued_at >= ?2`
@@ -149,6 +152,10 @@ export async function getAdminUserDetails(db: D1Database, userId: string, nowSec
     credit_activity: activity.results,
     tasks: tasks.results,
     provider_cost_current_cycle_usd: Object.fromEntries(providerUsage.results.map((row: any) => [row.provider, row.cost_micros / 1_000_000])),
+    estimated_current_cycle_plan_price_usd: estimatedPlanPriceUsd,
+    estimated_current_cycle_contribution_before_fees_tax_and_infrastructure_usd: isPro
+      ? Math.round((estimatedPlanPriceUsd - providerCostMicros / 1_000_000) * 1_000_000) / 1_000_000
+      : null,
     unreported_assemblyai_sessions: unreportedAssemblyAI?.count ?? 0,
     provider_usage: recentProviderUsage.results,
   };
@@ -199,7 +206,7 @@ export const ADMIN_PAGE = `<!doctype html>
 </style></head><body><main>
 <section id="login"><h1>Spooky Admin</h1><p class="muted">Sign in with an owner-approved email.</p><div id="email-step"><input id="email" type="email" placeholder="Owner email" autocomplete="email"><button id="send">Send code</button></div><div id="code-step" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="6-digit code"><button id="verify">Verify</button></div><p id="login-error" class="error"></p></section>
 <div id="app" class="hidden"><div class="row"><div><h1>Spooky Admin</h1><span id="owner" class="muted"></span></div><button id="pause-toggle">Pause new Claude requests</button><button id="refresh">Refresh</button><button id="signout">Sign out</button></div><p id="pause-notice" class="muted">Emergency control: pauses new Claude questions and task requests before they reserve credits. Requests already in progress may finish.</p>
-<div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing, operations and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><p class="muted">Provider cost in this cycle is an estimate based on recorded usage. Open cost breakdown for model tokens, speech characters, and reported transcription seconds; it excludes provider usage that was not reported.</p><pre id="detail-json"></pre></section></div></main>
+<div id="cards" class="grid"></div><div class="split"><section><h2>Users</h2><div class="row"><input id="search" placeholder="Search email or user ID"><button id="search-button">Search</button></div><div class="scroll"><table><thead><tr><th>User</th><th>Plan</th><th>Billing</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table></div></section><section><h2>Billing, operations and owner activity</h2><div id="events"></div></section></div><section id="details" class="hidden"><h2>Account detail</h2><p class="muted">Provider cost and the contribution estimate for the current billing cycle use recorded app-side usage and the $19 plan price. The estimate subtracts provider usage only; it excludes card fees, tax, infrastructure, refunds, unreported usage, and other costs. Compare it with Stripe and provider invoices before making pricing decisions.</p><pre id="detail-json"></pre></section></div></main>
 <script>
 let token=sessionStorage.getItem('spooky_admin_token')||'';let email=sessionStorage.getItem('spooky_admin_email')||'';const $=id=>document.getElementById(id);const fmt=v=>v?new Date(v*1000).toLocaleString():'—';const money=v=>'$'+Number(v||0).toFixed(2);const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,options={}){const r=await fetch(path,{...options,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(options.headers||{})}});if(r.status===401||r.status===403)throw new Error('Access denied. Sign in with an approved owner email.');const data=await r.json();if(!r.ok)throw new Error(data.error?.message||'Request failed');return data}
