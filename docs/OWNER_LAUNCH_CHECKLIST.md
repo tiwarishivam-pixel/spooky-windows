@@ -56,6 +56,8 @@ In Stripe Dashboard, switch to **test mode** before creating these items:
    - `invoice.payment_failed`
 7. Copy the webhook signing secret into staging as `STRIPE_WEBHOOK_SECRET`.
 
+**Progress (2026-11-19):** The `$19/month` test price is configured in staging, the restricted Stripe test key and a separate staging session-signing secret are saved in Cloudflare, and the Test-mode Customer Portal is configured for payment-method updates, invoice history, and cancellation at the billing-period end. Staging code deployment, test webhook/signing secret, test-only tax/country configuration, and full payment/credit lifecycle checks are still pending.
+
 Stripe's webhook guide explains endpoint setup and signing secrets: [Stripe webhooks](https://docs.stripe.com/webhooks). Keep all of these test-mode values separate from live-mode credentials.
 
 ## 4. Create an isolated Cloudflare staging Worker and D1 database
