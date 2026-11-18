@@ -260,9 +260,14 @@ def test_computer_task_checkpoint_is_encrypted_and_resumes_with_fresh_screen_con
     responses = [response_with(tool_use("0", "screenshot"))]
     responses.extend(response_with(tool_use(str(number), "left_click")) for number in range(1, MAXIMUM_STEPS))
     client = FakeClient(responses)
-    paused = run_computer_use_task(client, "rename the report", lambda name, tool_input: capture, lambda: False, recovery_store=store)
+    progress = []
+    paused = run_computer_use_task(
+        client, "rename the report", lambda name, tool_input: capture, lambda: False,
+        recovery_store=store, on_step_completed=lambda step, total: progress.append((step, total)),
+    )
 
     assert paused.was_paused and paused.checkpoint_id
+    assert progress == [(step, MAXIMUM_STEPS) for step in range(1, MAXIMUM_STEPS + 1)]
     checkpoint_file = tmp_path / "recovery" / f"{paused.checkpoint_id}.task"
     assert b"rename the report" not in checkpoint_file.read_bytes()
     saved = store.load(paused.checkpoint_id)
@@ -346,9 +351,11 @@ def test_background_job_checkpoints_and_resumes_after_its_continuation_limit(mon
     store = TaskRecoveryStore(tmp_path / "recovery", protect=lambda value: value, unprotect=lambda value: value)
     first = BackgroundAgentJob(title="Laptops", task="compare three laptops")
     first_client = FakeClient([response_with(stop_reason="pause_turn"), response_with(stop_reason="pause_turn")])
-    run_background_agent(first_client, first, tmp_path, lambda job: None, store)
+    progress = []
+    run_background_agent(first_client, first, tmp_path, lambda job: None, store, on_progress=lambda step, total: progress.append((step, total)))
 
     assert first.was_paused and first.recovery_checkpoint_id
+    assert progress == [(1, 2), (2, 2)]
     checkpoint = store.load(first.recovery_checkpoint_id)
     assert checkpoint is not None and checkpoint.steps_used == 2
     resumed = BackgroundAgentJob(title=checkpoint.title, task=checkpoint.task)

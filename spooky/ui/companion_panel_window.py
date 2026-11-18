@@ -110,6 +110,27 @@ def _format_reset_date(usage_resets_at: str) -> str:
     return f"{reset_moment:%B} {reset_moment.day}"
 
 
+def _account_limit_messages(account_status) -> tuple[str, ...]:
+    """Explicitly say why a request is paused and when that allowance returns."""
+    messages = []
+    if account_status.is_pro:
+        if account_status.questions_left_this_month == 0:
+            reset_date = _format_reset_date(account_status.renewal_at or account_status.usage_resets_at)
+            messages.append(f"You've used this cycle's question credits. They reset {reset_date}.")
+        elif account_status.question_credits_left_today == 0:
+            messages.append("You've reached today's Pro question-credit limit. It resets at 00:00 UTC.")
+        if account_status.task_credits_left_today == 0 and account_status.task_credits_left > 0:
+            messages.append("Today's task credit is used. Another is available at 00:00 UTC.")
+    elif account_status.is_out_of_questions:
+        messages.append(f"You've used this month's free question credits. They reset {_format_reset_date(account_status.usage_resets_at)}.")
+    elif account_status.question_credits_left_today == 0:
+        messages.append(
+            f"You've reached today's free question-credit limit. It resets at 00:00 UTC; "
+            f"{account_status.questions_left_this_month} monthly credits remain."
+        )
+    return tuple(messages)
+
+
 def _make_button(text: str, object_name: str | None = None) -> QPushButton:
     button = QPushButton(text)
     if object_name:
@@ -443,6 +464,8 @@ class CompanionPanelWindow(QWidget):
                     "mutedText",
                 )
             )
+            for message in _account_limit_messages(account_status):
+                self.panel_layout.addWidget(_make_label(message, "warningText"))
             manage_plan_button = _make_button("Manage plan")
             manage_plan_button.clicked.connect(
                 lambda: self._open_billing_page(manage_plan_button, spooky_account.create_billing_portal_url, "")
@@ -450,10 +473,8 @@ class CompanionPanelWindow(QWidget):
             self.panel_layout.addWidget(manage_plan_button)
         else:
             reset_date_text = _format_reset_date(account_status.usage_resets_at)
-            if account_status.is_out_of_questions:
-                self.panel_layout.addWidget(
-                    _make_label(f"You've used this month's free question credits. They reset {reset_date_text}.", "warningText")
-                )
+            for message in _account_limit_messages(account_status):
+                self.panel_layout.addWidget(_make_label(message, "warningText"))
             else:
                 self.panel_layout.addWidget(
                     _make_label(

@@ -181,6 +181,7 @@ def run_computer_use_task(
     context_notes: tuple[str, ...] = (),
     recovery_store: TaskRecoveryStore | None = None,
     resume_checkpoint: TaskCheckpoint | None = None,
+    on_step_completed: Callable[[int, int], None] | None = None,
 ) -> ComputerUseResult:
     """Blocks until the task ends. Runs on a background thread."""
     # The task is first, then what's known; instruction text before images helps Claude click accurately.
@@ -231,6 +232,8 @@ def run_computer_use_task(
                     "computer_use", task, task, messages, steps_used_before_resume + completed_steps, checkpoint_id,
                     generation=recovery_generation,
                 )
+            if on_step_completed is not None:
+                on_step_completed(step_number, MAXIMUM_STEPS)
         logger.info("Computer use reached its limit")
         final_status = "paused"
         return ComputerUseResult(

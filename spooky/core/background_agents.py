@@ -78,6 +78,7 @@ def run_background_agent(
     on_finished: Callable[[BackgroundAgentJob], None],
     recovery_store: TaskRecoveryStore | None = None,
     resume_checkpoint: TaskCheckpoint | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> None:
     """Blocks until the job ends; runs on its own thread. Always calls on_finished."""
     try:
@@ -114,6 +115,8 @@ def run_background_agent(
                     "background_agent", job.title, job.task, messages,
                     job.recovery_steps_used + continuation_count, job.recovery_checkpoint_id, generation=recovery_generation,
                 )
+            if on_progress is not None:
+                on_progress(continuation_count, MAXIMUM_CONTINUATIONS)
         if response is not None and response.stop_reason == "pause_turn":
             job.was_paused = True
             job.error_message = "this job reached its continuation limit"

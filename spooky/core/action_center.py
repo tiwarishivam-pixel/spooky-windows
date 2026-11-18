@@ -199,6 +199,9 @@ class ActionCenter(QObject):
             result = run_computer_use_task(
                 self.create_task_client("computer_use"), task, driver.run_action, stop_event.is_set,
                 recovery_store=self.task_recovery_store, resume_checkpoint=recovery_checkpoint,
+                on_step_completed=lambda step, total: self.main_thread_invoker.run_later(
+                    lambda: self._update_driving_progress(step, total)
+                ),
             )
             if result.was_stopped_by_user and result.checkpoint_id and self.task_recovery_store is not None:
                 self.task_recovery_store.delete(result.checkpoint_id)
@@ -227,6 +230,10 @@ class ActionCenter(QObject):
             if checkpoint is not None:
                 self._offer_recovery(checkpoint)
 
+    def _update_driving_progress(self, step: int, total: int) -> None:
+        if self.drive_card is not None:
+            self.drive_card.set_contents("Spooky is using your computer", f"Step {step} of {total} complete. Move the mouse or press Esc to stop.", [])
+
     # MARK: Background jobs
 
     def _start_agent(self, agent_request: AgentRequest, recovery_checkpoint: TaskCheckpoint | None = None) -> None:
@@ -247,6 +254,14 @@ class ActionCenter(QObject):
             card.set_contents(job.title, "Stopping…", [])
 
         card.set_contents(job.title, "Working on this in the background. You can carry on.", [("Stop", stop)])
+
+        def report_progress(step: int, total: int) -> None:
+            self.main_thread_invoker.run_later(
+                lambda: card.set_contents(
+                    job.title, f"Working in the background · step {step} of {total}.", [("Stop", stop)]
+                )
+            )
+
         logger.info("Background agent started")
         threading.Thread(
             target=run_background_agent,
@@ -257,6 +272,7 @@ class ActionCenter(QObject):
                 lambda finished_job: self.main_thread_invoker.run_later(lambda: self._finish_agent(finished_job, card)),
                 self.task_recovery_store,
                 recovery_checkpoint,
+                report_progress,
             ),
             name="background-agent",
             daemon=True,
