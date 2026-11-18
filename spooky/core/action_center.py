@@ -144,7 +144,7 @@ class ActionCenter(QObject):
         try:
             was_done = run_quick_action(quick_action)
         except OSError as error:
-            logger.warning("Quick action failed: %s", error)
+            logger.warning("Quick action failed (%s)", type(error).__name__)
             was_done = False
         if not was_done:
             self.say_line(f"i couldn't find {quick_action.target}." if quick_action.kind == "open_app" else "that didn't work, sorry.")
@@ -187,7 +187,8 @@ class ActionCenter(QObject):
                 return
 
             def handle_takeover(reason: str) -> None:
-                logger.info("Computer use: stopping, %s", reason)
+                safe_reason = reason if reason in {"mouse moved", "escape pressed", "user spoke"} else "takeover"
+                logger.info("Computer use: stopping (%s)", safe_reason)
                 stop_event.set()
 
             takeover_watcher = TakeoverWatcher(handle_takeover)
@@ -208,10 +209,10 @@ class ActionCenter(QObject):
             self.say_line(result.spoken_summary)
         except SpookyAccountError as error:
             # Out of questions, for example: the worker's own words say what to do.
-            logger.info("Computer use refused: %s", error)
+            logger.info("Computer use refused (%s)", type(error).__name__)
             self.say_line(str(error))
-        except Exception:
-            logger.exception("Computer use failed")
+        except Exception as error:
+            logger.error("Computer use failed (%s)", type(error).__name__)
             self.say_line("something went wrong, so i've stopped.")
         finally:
             if takeover_watcher is not None:
@@ -303,7 +304,7 @@ class ActionCenter(QObject):
                 return
             card.dismiss()
         else:
-            logger.warning("Background agent didn't finish: %s", job.error_message)
+            logger.warning("Background agent didn't finish")
             checkpoint = self.task_recovery_store.load(job.recovery_checkpoint_id) if self.task_recovery_store and job.recovery_checkpoint_id else None
             if checkpoint is not None:
                 card.set_contents(job.title, "Saved progress is available. Resuming uses a new task credit.", [

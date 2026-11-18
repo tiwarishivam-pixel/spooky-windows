@@ -140,7 +140,7 @@ def run_background_agent(
             job.recovery_checkpoint_id = None
         logger.info("Background agent finished in %.0f s", time.monotonic() - job.start_time)
     except Exception as error:
-        logger.exception("Background agent failed")
+        logger.error("Background agent failed (%s)", type(error).__name__)
         job.error_message = str(error)
     finally:
         report_status = getattr(anthropic_client, "report_status", None)

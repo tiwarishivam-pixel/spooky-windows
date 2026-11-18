@@ -461,12 +461,12 @@ class AssemblyAIStreamingTranscriptionSession:
                 and not self.has_delivered_final_transcript
                 and latest_transcript_text
             ):
-                logger.warning("AssemblyAI error during active session, using partial transcript: %s", error)
+                logger.warning("AssemblyAI error during active session (%s); using partial transcript", type(error).__name__)
                 self._deliver_final_transcript_if_needed(latest_transcript_text)
                 return
             if self.has_delivered_final_transcript:
                 return
-        logger.error("AssemblyAI session failed: %s", error)
+        logger.error("AssemblyAI session failed (%s)", type(error).__name__)
         self.on_error(error)
 
     def _close_websocket(self) -> None:

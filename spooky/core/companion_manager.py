@@ -656,7 +656,7 @@ class CompanionManager(QObject):
                     logger.info("Onboarding demo: no element to point at")
                     return
                 target_position = self._map_to_screen_point(cursor_screen_capture, parse_result.coordinate_in_screenshot_pixels)
-                logger.info("Onboarding demo: pointing at %r — %r", parse_result.element_label, parse_result.spoken_text)
+                logger.info("Onboarding demo: pointing at an element")
                 # Claude's comment becomes the bubble text instead of a random "right here!".
                 self.main_thread_invoker.run_later(
                     lambda: self.buddy_overlay_window.navigate_to_screen_point(
@@ -753,7 +753,7 @@ class CompanionManager(QObject):
             self.microphone_capture.start()
             return True
         except MicrophoneUnavailableError as error:
-            logger.error("%s", error)
+            logger.error("Microphone unavailable (%s)", type(error).__name__)
             self.user_facing_error.emit(str(error))
             if self.is_hands_free_enabled:
                 self.is_hands_free_enabled = False
@@ -1024,7 +1024,7 @@ class CompanionManager(QObject):
             self._schedule_transient_hide_if_needed()
             return
 
-        logger.info("Companion received transcript: %s", final_transcript)
+        logger.info("Companion received a transcript (%d characters)", len(final_transcript))
         self.unanswered_hands_free_transcript = final_transcript if was_hands_free_turn else None
         self._answer_question(final_transcript, question_finished_time=self.question_finished_time)
 
@@ -1154,7 +1154,7 @@ class CompanionManager(QObject):
             self._cancel_current_dictation()
         self.unanswered_hands_free_transcript = None
         self._prepare_for_new_question()
-        logger.info("Companion received a typed question: %s", question_text)
+        logger.info("Companion received a typed question (%d characters)", len(question_text))
         self._answer_question(question_text, question_finished_time=time.monotonic(), is_typed_question=True)
 
     def _handle_transcription_error(self, transcription_session: StreamingTranscriptionSession, error: Exception) -> None:
@@ -1276,7 +1276,7 @@ class CompanionManager(QObject):
             self.buddy_overlay_window.show_buddy(play_welcome_message=False)
         self.buddy_overlay_window.cancel_navigation()
         self.drawing_board.clear_now()
-        logger.info("Walkthrough: asking for the next step (%s)", event_description)
+        logger.info("Walkthrough: requesting the next step")
         step_message = f"task ledger:\n{ledger.to_prompt_text()}\n\nwhat just happened: {event_description}"
         needs_task_credit = self.walkthrough_controller.consume_resume_task_credit()
         self._send_transcript_to_claude_with_screenshot(
@@ -1294,7 +1294,7 @@ class CompanionManager(QObject):
             try:
                 self.elevenlabs_tts_client.speak_text(utterance)
             except Exception as error:
-                logger.error("ElevenLabs TTS error: %s", error)
+                logger.error("ElevenLabs TTS error (%s)", type(error).__name__)
 
         threading.Thread(target=speak, name="short-line", daemon=True).start()
 
@@ -1478,7 +1478,7 @@ class CompanionManager(QObject):
                 return
             speak_piece(speech_segmenter.take_final_segment(full_response_text), is_final_piece=True)
             streaming_speech.finish()
-            logger.info("Claude reply: %s", full_response_text)
+            logger.info("Claude reply received (%d characters)", len(full_response_text))
             if answer_so_far.has_visuals:
                 logger.info("Explained visually in %d spoken piece(s)", speech_segmenter.handed_out_segment_count)
 
@@ -1505,13 +1505,7 @@ class CompanionManager(QObject):
                 rough_target_position = self._map_to_screen_point(
                     target_screen_capture, pointing.coordinate_in_screenshot_pixels
                 )
-                logger.info(
-                    "Element pointing: %s -> (%d, %d) %r",
-                    pointing.coordinate_in_screenshot_pixels,
-                    rough_target_position.x(),
-                    rough_target_position.y(),
-                    pointing.element_label,
-                )
+                logger.info("Element pointing at screen %d", pointing.screen_number)
                 self.analytics.track_element_pointed(pointing.element_label)
                 self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
                 # Started from the main thread, which owns the pending-refinement count.
@@ -1525,7 +1519,7 @@ class CompanionManager(QObject):
                     )
                 )
             else:
-                logger.info("Element pointing: %s", pointing.element_label if pointing else "no element")
+                logger.info("Element pointing: %s", "yes" if pointing else "no")
                 if not answer_so_far.has_visuals:
                     # A plain spoken answer still fits if the user moves on, so nothing to watch.
                     self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
@@ -1543,11 +1537,11 @@ class CompanionManager(QObject):
             try:
                 self.elevenlabs_tts_client.speak_text(SCREEN_CHANGED_UTTERANCE)
             except Exception as error:
-                logger.error("ElevenLabs TTS error: %s", error)
+                logger.error("ElevenLabs TTS error (%s)", type(error).__name__)
         except ClaudeResponseCancelled:
             return
         except SpookyAccountError as error:
-            logger.info("The worker turned the question down: %s", error)
+            logger.info("The worker turned the request down (%s)", type(error).__name__)
             if streaming_speech is not None:
                 streaming_speech.stop()
             if is_walkthrough_step and isinstance(error, OutOfQuestionsError):
@@ -1555,7 +1549,7 @@ class CompanionManager(QObject):
             if not cancellation_event.is_set():
                 self._explain_account_refusal(error)
         except Exception as error:
-            logger.exception("Companion response failed")
+            logger.error("Companion response failed (%s)", type(error).__name__)
             self.analytics.track_response_error(str(error))
             if streaming_speech is not None:
                 streaming_speech.stop()
@@ -1588,7 +1582,7 @@ class CompanionManager(QObject):
             # Speech needs no credit, so even "you're out of questions" is said in Spooky's own voice.
             self.elevenlabs_tts_client.speak_text(utterance)
         except Exception as error:
-            logger.info("Spooky's voice is unavailable (%s); using the Windows voice", error)
+            logger.info("Spooky's voice is unavailable (%s); using the Windows voice", type(error).__name__)
             speak_with_windows_system_voice(utterance)
 
     def _acknowledge_if_still_waiting(self, streaming_speech: StreamingSpeech, cancellation_event: threading.Event) -> None:

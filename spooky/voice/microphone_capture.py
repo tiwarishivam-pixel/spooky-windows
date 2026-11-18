@@ -81,7 +81,7 @@ def find_input_device_index(microphone_name: str) -> int | None:
                 return device_index
     except sounddevice.PortAudioError as error:
         logger.warning("Could not look up the microphone: %s", error)
-    logger.info("Microphone %r isn't connected; using the Windows default", microphone_name)
+    logger.info("Selected microphone isn't connected; using the Windows default")
     return None
 
 
@@ -133,7 +133,7 @@ class MicrophoneCapture:
                 if device_index is None:
                     raise
                 # The chosen one is listed but won't open (HeyClicky falls back the same way).
-                logger.warning("Couldn't open %r (%s); using the Windows default", self.selected_microphone_name, error)
+                logger.warning("Couldn't open the selected microphone (%s); using the Windows default", type(error).__name__)
                 self._open_stream(None)
             self.opened_at = time.monotonic()
         except sounddevice.PortAudioError as error:

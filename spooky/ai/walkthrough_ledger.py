@@ -163,7 +163,7 @@ def _read_step_report(record_text: str) -> StepReport | None:
     try:
         record = json.loads(record_text.strip())
     except json.JSONDecodeError:
-        logger.info("Skipping a walkthrough step record with malformed JSON: %r", record_text[:120])
+        logger.info("Skipping a walkthrough step record with malformed JSON")
         return None
     if not isinstance(record, dict):
         return None

@@ -377,7 +377,7 @@ class ScreenChangeWatcher(QObject):
         if page_change_reason:
             self.has_page_changed = True
             self.stop_watching()
-            logger.info("Screen changed under the answer: %s", page_change_reason)
+            logger.info("Screen changed under the answer")
             self.page_changed.emit(page_change_reason)
             return
         self.total_content_offset += QPointF(moved_x, moved_y)
@@ -453,7 +453,7 @@ class _WatchThread:
             return False  # Spooky's own panel is in front for a moment; nothing to compare.
 
         if current_window_state.window_handle != baseline_window_state.window_handle:
-            self.report_observation(self.watch_number, 0.0, 0.0, f"switched to {current_window_state.title[:60]!r}")
+            self.report_observation(self.watch_number, 0.0, 0.0, "switched to another window")
             return True
         if (current_window_state.width, current_window_state.height) != (
             baseline_window_state.width,
@@ -485,7 +485,7 @@ class _WatchThread:
                 "",
             )
         elif changed_tile_share(self.previous_snapshot, current_snapshot) > PAGE_CHANGED_TILE_SHARE:
-            self.report_observation(self.watch_number, 0.0, 0.0, f"new page in {current_window_state.title[:60]!r}")
+            self.report_observation(self.watch_number, 0.0, 0.0, "new page")
             return True
         # Small changes in place (a blinking cursor, a playing video) just become the new reference.
         self.previous_snapshot = current_snapshot

@@ -67,7 +67,7 @@ class SpokenAcknowledgements:
                     CACHE_DIRECTORY.mkdir(parents=True, exist_ok=True)
                     numpy.save(cache_file_path, pcm_samples)
             except Exception as error:
-                logger.warning("Could not prepare the acknowledgement %r: %s", phrase, error)
+                logger.warning("Could not prepare an acknowledgement (%s)", type(error).__name__)
                 continue
             with self.ready_clips_lock:
                 self.ready_clips.append(

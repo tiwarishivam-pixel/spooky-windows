@@ -15,10 +15,6 @@ from spooky.core.app_configuration import AppConfiguration, UserPreferences
 
 logger = logging.getLogger(__name__)
 
-# Long user/AI text is truncated before it leaves the machine, like the original.
-MAXIMUM_TRACKED_TEXT_LENGTH = 200
-
-
 class SpookyAnalytics:
     def __init__(self, app_configuration: AppConfiguration, user_preferences: UserPreferences) -> None:
         self.posthog_api_key = app_configuration.posthog_api_key
@@ -26,10 +22,12 @@ class SpookyAnalytics:
         self.user_preferences = user_preferences
 
     def _capture(self, event_name: str, event_properties: dict | None = None) -> None:
-        logger.info("analytics: %s %s", event_name, event_properties or "")
+        # Event properties must stay content-free in both local logs and PostHog.
+        logger.info("analytics: %s", event_name)
         if not self.posthog_api_key:
             return
-        distinct_identifier = self.user_preferences.submitted_email or self.user_preferences.anonymous_analytics_identifier
+        # Use a random per-install ID; never send the account email as an analytics identifier.
+        distinct_identifier = self.user_preferences.anonymous_analytics_identifier
         request_body = {
             "api_key": self.posthog_api_key,
             "event": event_name,
@@ -70,22 +68,16 @@ class SpookyAnalytics:
         self._capture("push_to_talk_released")
 
     def track_user_message_sent(self, transcript: str) -> None:
-        self._capture(
-            "user_message_sent",
-            {"transcript": transcript[:MAXIMUM_TRACKED_TEXT_LENGTH], "character_count": len(transcript)},
-        )
+        self._capture("user_message_sent", {"character_count": len(transcript)})
 
     def track_ai_response_received(self, response: str) -> None:
-        self._capture(
-            "ai_response_received",
-            {"response": response[:MAXIMUM_TRACKED_TEXT_LENGTH], "character_count": len(response)},
-        )
+        self._capture("ai_response_received", {"character_count": len(response)})
 
     def track_element_pointed(self, element_label: str | None) -> None:
-        self._capture("element_pointed", {"element_label": element_label or "unknown"})
+        self._capture("element_pointed", {"has_label": bool(element_label)})
 
     def track_response_error(self, error: str) -> None:
-        self._capture("response_error", {"error": error[:MAXIMUM_TRACKED_TEXT_LENGTH]})
+        self._capture("response_error")
 
     def track_tts_error(self, error: str) -> None:
-        self._capture("tts_error", {"error": error[:MAXIMUM_TRACKED_TEXT_LENGTH]})
+        self._capture("tts_error")

@@ -131,11 +131,13 @@ After staging passes:
 1. In the Azure Portal, create an Artifact Signing account in a supported region.
 2. Complete the appropriate **individual** or **organization** identity validation in the portal; Microsoft says this validation step is portal-only.
 3. Create a **Public Trust** certificate profile after the identity is validated.
-4. Install Microsoft's signing client and Windows SDK signing tools on the build PC. Follow the project's [release guide](RELEASING.md) to sign `Spooky.exe` and `SpookySetup.exe`.
-5. Create the local, git-ignored `release.env` from `release.env.example`; set `SPOOKY_WORKER_URL` and the matching `SPOOKY_WORKER_APP_SECRET`.
-6. Build the installer, verify it contains no provider API keys, install on a clean Windows environment, test sign-in/voice/billing/usage, test update and uninstall, and run computer-use tests while supervised.
+4. Install Microsoft's signing client and Windows SDK signing tools on the build PC and sign in with `az login`.
+5. Copy [artifact-signing-metadata.example.json](../artifact-signing-metadata.example.json) to the ignored local file `artifact-signing-metadata.json`; replace the endpoint, account, and profile placeholders using the values from Azure. This metadata contains identifiers, not signing keys.
+6. Create the local, git-ignored `release.env` from `release.env.example`; set `SPOOKY_WORKER_URL` and the matching `SPOOKY_WORKER_APP_SECRET`.
+7. Run `powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -FreshVenv -Sign`. The script signs and verifies `Spooky.exe`, then asks Inno Setup to sign and verify the installer and generated uninstaller. Install on a clean Windows environment, test sign-in/voice/billing/usage, test update and uninstall, and run computer-use tests while supervised.
 
 Microsoft's current sequence is in [Artifact Signing quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart).
+Check that Public Trust is available for your country and business type before creating resources: Microsoft's current quickstart limits individual developers to the United States and Canada and lists eligible countries for organizations. If you are not eligible, choose a signing provider that supports your legal location before publishing a Windows installer.
 
 ## What to give Codex to continue
 

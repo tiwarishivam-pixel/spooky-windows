@@ -223,7 +223,7 @@ class SpookyAccount:
             self.signed_in_email = account_status.email
             self.account_status = account_status
         self._save_session()
-        logger.info("Signed in as %s (%s plan)", account_status.email, account_status.plan)
+        logger.info("Signed in (%s plan)", account_status.plan)
         self._notify_change_listeners()
         return account_status
 
@@ -297,7 +297,7 @@ class SpookyAccount:
         if response.status_code >= 300:
             account_error = account_error_from_worker_response(response.status_code, response_body)
             if account_error is None:
-                logger.warning("Worker %s %s failed (%d): %s", method, path, response.status_code, str(response_body)[:300])
+                logger.warning("Worker %s %s failed (HTTP %d)", method, path, response.status_code)
                 raise SpookyAccountError(f"Spooky's server had a problem (HTTP {response.status_code}). Try again.")
             self.handle_worker_error(account_error)
             raise account_error

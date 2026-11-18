@@ -210,7 +210,7 @@ class WalkthroughController(QObject):
         self.phase = WalkthroughPhase.WAITING_FOR_ACTION
         self.click_watcher.start()
         self.idle_timer.start()
-        logger.info("Walkthrough started: %s (plan: %s)", self.ledger.goal, "; ".join(self.ledger.plan))
+        logger.info("Walkthrough started (%d planned steps)", len(self.ledger.plan))
 
     def resume_saved(self) -> bool:
         """'continue': picks the saved walkthrough back up. False if there is none to resume."""
@@ -226,7 +226,7 @@ class WalkthroughController(QObject):
         self.target = None
         self.missed_control_names = []
         self.click_watcher.start()
-        logger.info("Walkthrough resumed at step %d: %s", self.ledger.completed_step_count + 1, self.ledger.goal)
+        logger.info("Walkthrough resumed at step %d", self.ledger.completed_step_count + 1)
         self._ask_for_step("the user came back and said continue. look at the screen and carry on from where they are.")
         return True
 
@@ -274,7 +274,7 @@ class WalkthroughController(QObject):
         previous_step = self.ledger.current_step
         if step_report is None:
             # Claude left the record out: keep waiting on the step the user is on.
-            logger.info("Walkthrough reply had no step record; still on: %s", previous_step)
+            logger.info("Walkthrough reply had no step record; keeping the current step")
         else:
             if step_report.goal:
                 self.ledger.goal = step_report.goal
@@ -291,7 +291,7 @@ class WalkthroughController(QObject):
                 self.is_current_step_recorded = False
             self.ledger.save(self.ledger_file_path)
         if self.ledger.is_finished:
-            logger.info("Walkthrough finished after %d steps: %s", self.ledger.completed_step_count, self.ledger.goal)
+            logger.info("Walkthrough finished after %d steps", self.ledger.completed_step_count)
             self._end("completed")
             return
         self.missed_control_names = []
@@ -299,11 +299,10 @@ class WalkthroughController(QObject):
         self.idle_timer.start()
         current_step = self.ledger.current_step
         logger.info(
-            "Walkthrough step %d: %s (%s%s)",
+            "Walkthrough step %d ready (%s%s)",
             self.ledger.completed_step_count + 1,
-            current_step.instruction if current_step else "?",
             current_step.kind if current_step else "?",
-            f", target {current_step.target_label!r}" if current_step and current_step.target_label else "",
+            " with target" if current_step and current_step.target_label else "",
         )
 
     def set_target(self, target: WalkthroughTarget | None) -> None:
@@ -368,7 +367,7 @@ class WalkthroughController(QObject):
             return
 
         if is_click_on_target(physical_x, physical_y, target_at_click, clicked_controls):
-            logger.info("Walkthrough: clicked the target %r", target_at_click.label)
+            logger.info("Walkthrough: clicked the target")
             self.ledger.record_completed_step(step_at_click.instruction)
             self.is_current_step_recorded = True
             self.ledger.save(self.ledger_file_path)
@@ -376,7 +375,7 @@ class WalkthroughController(QObject):
             self._settle_then_ask(f"the user clicked {target_at_click.label!r}, as asked.")
             return
 
-        logger.info("Walkthrough: clicked %r instead of %r", clicked_name, target_at_click.label)
+        logger.info("Walkthrough: clicked a different control")
         self.missed_control_names.append(clicked_name)
         del self.missed_control_names[:-5]
         if time.monotonic() - self.last_nudge_time >= SECONDS_BETWEEN_NUDGES:
