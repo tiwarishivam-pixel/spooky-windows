@@ -34,10 +34,20 @@ export interface Env {
   SIGN_IN_EMAIL_FROM?: string;
   // Local development only: "log" prints sign-in codes to the wrangler console instead of emailing them.
   SIGN_IN_CODE_DELIVERY?: string;
+  // Comma-separated owner/admin email allowlist. Empty means admin access is disabled.
+  ADMIN_EMAILS?: string;
+  // Notification-only thresholds. These never stop requests or change customer credits.
+  PROVIDER_SPEND_ALERT_THRESHOLDS_USD?: string;
+  OPERATIONAL_ERROR_ALERT_COUNT?: string;
+  // Per-Pro-user combined Anthropic, ElevenLabs and AssemblyAI budget per Stripe billing cycle.
+  PRO_USER_PROVIDER_BUDGET_USD?: string;
 
   // Payments (Stripe). Without them, sign-in and the free plan still work.
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
-  // The $20 a month price of the Spooky Pro product.
+  // The $19 USD monthly price of the Spooky Pro product.
   STRIPE_PRO_PRICE_ID?: string;
+  // Checkout remains disabled until Stripe Tax and an owner-reviewed country allowlist are configured.
+  STRIPE_TAX_ENABLED?: string;
+  STRIPE_ALLOWED_COUNTRIES?: string;
 }

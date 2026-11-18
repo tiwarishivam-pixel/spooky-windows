@@ -95,7 +95,7 @@ def _decode_command_dictionaries(tag_body: str) -> list[dict]:
     try:
         decoded_value = json.loads(tag_body.strip())
     except json.JSONDecodeError:
-        logger.info("Skipping a drawing with malformed JSON: %r", tag_body[:120])
+        logger.info("Skipping a drawing with malformed JSON")
         return []
     if isinstance(decoded_value, dict):
         return [decoded_value]
@@ -108,7 +108,7 @@ def _build_drawing_command(command_dictionary: dict, speech_character_offset: in
     shape = str(command_dictionary.get("shape", "")).lower()
     shape = SHAPE_ALIASES.get(shape, shape)
     if shape not in SUPPORTED_SHAPES:
-        logger.info("Skipping a drawing with unsupported shape %r", shape)
+        logger.info("Skipping a drawing with an unsupported shape")
         return None
     common_fields = {
         "shape": shape,

@@ -420,12 +420,12 @@ def _ask_claude_on_zoomed_crop(
     )
     parse_result = parse_pointing_tag(reply_text.strip())
     if parse_result.coordinate_in_screenshot_pixels is None:
-        logger.info("Zoomed look found no %r near the first guess (reply: %r)", element_label, reply_text[:80])
+        logger.info("Zoomed look found no matching control near the first guess")
         return None
 
     x_in_zoomed_image, y_in_zoomed_image = parse_result.coordinate_in_screenshot_pixels
     if not (0 <= x_in_zoomed_image <= zoomed_image_width and 0 <= y_in_zoomed_image <= zoomed_image_height):
-        logger.info("Zoomed look answered outside the image: %r", reply_text[:80])
+        logger.info("Zoomed look returned coordinates outside the image")
         return None
 
     x_in_full_image = crop_left + x_in_zoomed_image / zoom_factor

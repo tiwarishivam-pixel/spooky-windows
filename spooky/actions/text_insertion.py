@@ -173,7 +173,7 @@ def is_text_field_focused(process_name: str) -> bool | None:
         finally:
             comtypes.CoUninitialize()
     except Exception as error:
-        logger.debug("Couldn't tell what has focus: %s", error)
+        logger.debug("Couldn't tell what has focus (%s)", type(error).__name__)
         return None
 
 

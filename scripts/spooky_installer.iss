@@ -43,6 +43,10 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 ; Spooky is stopped by the [Code] below before files are replaced, so Restart Manager has nothing to do.
 CloseApplications=no
+#if defined(SignRelease)
+SignTool=AzureArtifactSigning
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

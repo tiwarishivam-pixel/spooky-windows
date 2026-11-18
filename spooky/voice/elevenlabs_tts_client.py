@@ -311,7 +311,7 @@ class StreamingSpeech:
             try:
                 self._queue_for_playback((self.tts_client.synthesize(text), on_piece_started))
             except Exception as error:
-                logger.error("ElevenLabs TTS error: %s", error)
+                logger.error("ElevenLabs TTS failed (%s)", type(error).__name__)
                 if not self.has_reported_error:
                     self.has_reported_error = True
                     self.on_speech_error(error)

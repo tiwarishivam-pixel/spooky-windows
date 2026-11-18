@@ -1,0 +1,27 @@
+# Non-production Worker for Stripe test-mode and owner acceptance checks.
+# Create a separate D1 database and paste its ID below; never point staging at production D1.
+name = "spooky-proxy-staging"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+
+[vars]
+ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
+# Set this to the Stripe TEST-mode $19/month price before testing Checkout.
+STRIPE_PRO_PRICE_ID = "price_1UdCumGgoDfKWtPFOw0XxBfq"
+# Set true and choose a temporary test-country allowlist only for staging tests.
+STRIPE_TAX_ENABLED = "false"
+STRIPE_ALLOWED_COUNTRIES = ""
+ADMIN_EMAILS = "shivam810414@gmail.com"
+PROVIDER_SPEND_ALERT_THRESHOLDS_USD = "25,50,100"
+OPERATIONAL_ERROR_ALERT_COUNT = "5"
+PRO_USER_PROVIDER_BUDGET_USD = "10"
+SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "spooky-accounts-staging"
+database_id = "38cf8ef8-adbc-4694-aa56-6471df1d1962"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["17 4 * * *"]

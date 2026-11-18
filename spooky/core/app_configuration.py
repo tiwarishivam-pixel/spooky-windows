@@ -12,6 +12,7 @@ Two ways to reach the AI services:
 import json
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +81,8 @@ class AppConfiguration:
     # Optional: PostHog product analytics. Unset = events only go to the local log.
     posthog_api_key: str | None
     posthog_host: str
+    # Optional: support contact shown in the panel. Unset = no support link.
+    support_email: str | None = None
     # "okay, one sec" while Claude looks, when the answer takes a moment to start.
     speak_acknowledgements: bool = True
     # Where the offline "hey spooky" model is downloaded from on first launch. None = the
@@ -121,7 +124,7 @@ def load_settings_into_environment() -> None:
     try:
         baked_settings = json.loads(baked_settings_path.read_text("utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        logger.error("Could not read the settings baked into this build: %s", error)
+        logger.error("Could not read the settings baked into this build (%s)", type(error).__name__)
         return
     for setting_name, setting_value in baked_settings.items():
         os.environ.setdefault(setting_name, setting_value)
@@ -153,6 +156,7 @@ def load_app_configuration() -> AppConfiguration:
         feedback_url=_read_environment_value("SPOOKY_FEEDBACK_URL"),
         posthog_api_key=_read_environment_value("POSTHOG_API_KEY"),
         posthog_host=(_read_environment_value("POSTHOG_HOST") or "https://us.i.posthog.com").rstrip("/"),
+        support_email=_read_environment_value("SPOOKY_SUPPORT_EMAIL"),
         speak_acknowledgements=(_read_environment_value("SPOOKY_ACKNOWLEDGEMENTS") or "on").lower()
         not in ("off", "false", "0", "no"),
         wake_word_model_url=_read_environment_value("SPOOKY_WAKE_WORD_MODEL_URL"),
@@ -162,6 +166,8 @@ def load_app_configuration() -> AppConfiguration:
 
     if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):
         raise ConfigurationError("SPOOKY_TRANSCRIPTION_PROVIDER must be assemblyai, openai or windows")
+    if configuration.support_email and not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", configuration.support_email):
+        raise ConfigurationError("SPOOKY_SUPPORT_EMAIL must be a valid email address")
 
     if not configuration.is_using_worker_proxy:
         # Speech-to-text keys are not required: the provider factory falls back
@@ -211,7 +217,7 @@ class UserPreferences:
         except FileNotFoundError:
             pass
         except (OSError, json.JSONDecodeError) as error:
-            logger.warning("Could not read preferences, using defaults: %s", error)
+            logger.warning("Could not read preferences, using defaults (%s)", type(error).__name__)
 
     def _save(self) -> None:
         APP_DATA_DIRECTORY.mkdir(parents=True, exist_ok=True)

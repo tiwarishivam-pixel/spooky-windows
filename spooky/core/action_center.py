@@ -20,6 +20,7 @@ from spooky.ai.reply_actions import AgentRequest, ReplyActions, read_yes_or_no
 from spooky.core.background_agents import BackgroundAgentJob, run_background_agent
 from spooky.core.computer_use_session import TakeoverWatcher, run_computer_use_task
 from spooky.core.spooky_account import SpookyAccountError
+from spooky.core.task_recovery import TaskCheckpoint, TaskRecoveryStore
 from spooky.ui.action_card import ActionCard, ActionCardStack
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,8 @@ class ActionCenter(QObject):
         capture_screen: Callable,
         say_line: Callable[[str], None],
         results_folder: Path,
+        refresh_account: Callable[[], None] | None = None,
+        task_recovery_store: TaskRecoveryStore | None = None,
     ) -> None:
         super().__init__()
         # One per task: the worker charges the first request of a task and not the rest.
@@ -55,7 +58,9 @@ class ActionCenter(QObject):
         self.card_stack = card_stack
         self.capture_screen = capture_screen
         self.say_line = say_line
+        self.refresh_account = refresh_account
         self.results_folder = results_folder
+        self.task_recovery_store = task_recovery_store
         self.permission_card: ActionCard | None = None
         self.answer_permission: Callable[[bool], None] | None = None
         self.permission_timer = QTimer(self)
@@ -64,6 +69,8 @@ class ActionCenter(QObject):
         self.drive_stop_event: threading.Event | None = None
         self.drive_card: ActionCard | None = None
         self.running_jobs: list[BackgroundAgentJob] = []
+        if self.task_recovery_store is not None:
+            QTimer.singleShot(0, self._offer_saved_recoveries)
 
     # MARK: What the reply asked for
 
@@ -137,7 +144,7 @@ class ActionCenter(QObject):
         try:
             was_done = run_quick_action(quick_action)
         except OSError as error:
-            logger.warning("Quick action failed: %s", error)
+            logger.warning("Quick action failed (%s)", type(error).__name__)
             was_done = False
         if not was_done:
             self.say_line(f"i couldn't find {quick_action.target}." if quick_action.kind == "open_app" else "that didn't work, sorry.")
@@ -152,28 +159,36 @@ class ActionCenter(QObject):
         if self.drive_stop_event is not None:
             self.drive_stop_event.set()
 
-    def _request_driving(self, task: str) -> None:
+    def _request_driving(self, task: str, recovery_checkpoint: TaskCheckpoint | None = None) -> None:
         if self.is_driving:
             return
         # No "always allow": every task gets its own yes, as Anthropic's guidance asks of products like this.
-        self._ask_permission(f"Let Spooky use your computer to: {task}", DRIVE_RISK_TEXT, lambda: self._start_driving(task))
+        def start_after_approval() -> None:
+            if recovery_checkpoint is None:
+                self._start_driving(task)
+            else:
+                self._start_driving(task, recovery_checkpoint)
 
-    def _start_driving(self, task: str) -> None:
+        self._ask_permission(f"Let Spooky use your computer to: {task}", DRIVE_RISK_TEXT, start_after_approval)
+
+    def _start_driving(self, task: str, recovery_checkpoint: TaskCheckpoint | None = None) -> None:
         stop_event = threading.Event()
         self.drive_stop_event = stop_event
         self.say_line(HANDS_OFF_LINE)
         self.drive_card = ActionCard(self.card_stack)
         self.drive_card.set_contents("Spooky is using your computer", "Move the mouse or press Esc to stop.", [])
-        threading.Thread(target=self._run_driving, args=(task, stop_event), name="computer-use", daemon=True).start()
+        threading.Thread(target=self._run_driving, args=(task, stop_event, recovery_checkpoint), name="computer-use", daemon=True).start()
 
-    def _run_driving(self, task: str, stop_event: threading.Event) -> None:
+    def _run_driving(self, task: str, stop_event: threading.Event, recovery_checkpoint: TaskCheckpoint | None = None) -> None:
         takeover_watcher = None
+        result = None
         try:
             if stop_event.wait(SECONDS_BEFORE_DRIVING_STARTS):
                 return
 
             def handle_takeover(reason: str) -> None:
-                logger.info("Computer use: stopping, %s", reason)
+                safe_reason = reason if reason in {"mouse moved", "escape pressed", "user spoke"} else "takeover"
+                logger.info("Computer use: stopping (%s)", safe_reason)
                 stop_event.set()
 
             takeover_watcher = TakeoverWatcher(handle_takeover)
@@ -182,33 +197,56 @@ class ActionCenter(QObject):
                 capture_screen=lambda: self.main_thread_invoker.run_and_wait(self.capture_screen),
                 on_cursor_moved=takeover_watcher.note_cursor_moved_by_spooky,
             )
-            result = run_computer_use_task(self.create_task_client(), task, driver.run_action, stop_event.is_set)
+            result = run_computer_use_task(
+                self.create_task_client("computer_use"), task, driver.run_action, stop_event.is_set,
+                recovery_store=self.task_recovery_store, resume_checkpoint=recovery_checkpoint,
+                on_step_completed=lambda step, total: self.main_thread_invoker.run_later(
+                    lambda: self._update_driving_progress(step, total)
+                ),
+            )
+            if result.was_stopped_by_user and result.checkpoint_id and self.task_recovery_store is not None:
+                self.task_recovery_store.delete(result.checkpoint_id)
             self.say_line(result.spoken_summary)
         except SpookyAccountError as error:
             # Out of questions, for example: the worker's own words say what to do.
-            logger.info("Computer use refused: %s", error)
+            logger.info("Computer use refused (%s)", type(error).__name__)
             self.say_line(str(error))
-        except Exception:
-            logger.exception("Computer use failed")
+        except Exception as error:
+            logger.error("Computer use failed (%s)", type(error).__name__)
             self.say_line("something went wrong, so i've stopped.")
         finally:
             if takeover_watcher is not None:
                 takeover_watcher.stop()
-            self.main_thread_invoker.run_later(self._finish_driving)
+            self.main_thread_invoker.run_later(lambda: self._finish_driving(result))
 
-    def _finish_driving(self) -> None:
+    def _finish_driving(self, result=None) -> None:
         self.drive_stop_event = None
         if self.drive_card is not None:
             self.drive_card.dismiss()
             self.drive_card = None
+        if self.refresh_account is not None:
+            self.refresh_account()
+        if result is not None and result.was_paused and result.checkpoint_id and self.task_recovery_store is not None:
+            checkpoint = self.task_recovery_store.load(result.checkpoint_id)
+            if checkpoint is not None:
+                self._offer_recovery(checkpoint)
+
+    def _update_driving_progress(self, step: int, total: int) -> None:
+        if self.drive_card is not None:
+            self.drive_card.set_contents("Spooky is using your computer", f"Step {step} of {total} complete. Move the mouse or press Esc to stop.", [])
 
     # MARK: Background jobs
 
-    def _start_agent(self, agent_request: AgentRequest) -> None:
+    def _start_agent(self, agent_request: AgentRequest, recovery_checkpoint: TaskCheckpoint | None = None) -> None:
         if len(self.running_jobs) >= MAXIMUM_RUNNING_AGENTS:
             self.say_line("i've got a few things running already, so let's wait for one of those to finish.")
             return
-        job = BackgroundAgentJob(title=agent_request.title, task=agent_request.task)
+        job = BackgroundAgentJob(
+            title=agent_request.title, task=agent_request.task,
+            recovery_checkpoint_id=recovery_checkpoint.checkpoint_id if recovery_checkpoint else None,
+            recovery_messages=recovery_checkpoint.messages if recovery_checkpoint else None,
+            recovery_steps_used=recovery_checkpoint.steps_used if recovery_checkpoint else 0,
+        )
         self.running_jobs.append(job)
         card = ActionCard(self.card_stack)
 
@@ -217,14 +255,25 @@ class ActionCenter(QObject):
             card.set_contents(job.title, "Stopping…", [])
 
         card.set_contents(job.title, "Working on this in the background. You can carry on.", [("Stop", stop)])
+
+        def report_progress(step: int, total: int) -> None:
+            self.main_thread_invoker.run_later(
+                lambda: card.set_contents(
+                    job.title, f"Working in the background · step {step} of {total}.", [("Stop", stop)]
+                )
+            )
+
         logger.info("Background agent started")
         threading.Thread(
             target=run_background_agent,
             args=(
-                self.create_task_client(),
+                self.create_task_client("background_agent"),
                 job,
                 self.results_folder,
                 lambda finished_job: self.main_thread_invoker.run_later(lambda: self._finish_agent(finished_job, card)),
+                self.task_recovery_store,
+                recovery_checkpoint,
+                report_progress,
             ),
             name="background-agent",
             daemon=True,
@@ -232,6 +281,8 @@ class ActionCenter(QObject):
 
     def _finish_agent(self, job: BackgroundAgentJob, card: ActionCard) -> None:
         self.running_jobs.remove(job)
+        if self.refresh_account is not None:
+            self.refresh_account()
         if job.was_stopped:
             card.dismiss()
         elif job.result_file_path is not None:
@@ -243,15 +294,55 @@ class ActionCenter(QObject):
 
             card.set_contents(job.title, f"Ready: {result_file_path.name}", [("Open", open_result), ("Dismiss", card.dismiss)])
             self.say_line(f"that's ready: {job.title}.")
+        elif job.was_paused and job.recovery_checkpoint_id and self.task_recovery_store is not None:
+            checkpoint = self.task_recovery_store.load(job.recovery_checkpoint_id)
+            if checkpoint is not None:
+                card.set_contents(job.title, "This task reached its step limit. Resume later; it uses a new task credit.", [
+                    ("Resume", lambda: self._resume_checkpoint(checkpoint, card)),
+                    ("Discard", lambda: self._discard_checkpoint(checkpoint, card)),
+                ])
+                return
+            card.dismiss()
         else:
-            logger.warning("Background agent didn't finish: %s", job.error_message)
+            logger.warning("Background agent didn't finish")
+            checkpoint = self.task_recovery_store.load(job.recovery_checkpoint_id) if self.task_recovery_store and job.recovery_checkpoint_id else None
+            if checkpoint is not None:
+                card.set_contents(job.title, "Saved progress is available. Resuming uses a new task credit.", [
+                    ("Resume", lambda: self._resume_checkpoint(checkpoint, card)),
+                    ("Discard", lambda: self._discard_checkpoint(checkpoint, card)),
+                ])
+            else:
+                def retry() -> None:
+                    card.dismiss()
+                    self._start_agent(AgentRequest(job.title, job.task))
 
-            def retry() -> None:
-                card.dismiss()
-                self._start_agent(AgentRequest(job.title, job.task))
-
-            card.set_contents(job.title, "That didn't finish.", [("Try again", retry), ("Dismiss", card.dismiss)])
+                card.set_contents(job.title, "That didn't finish.", [("Try again", retry), ("Dismiss", card.dismiss)])
             self.say_line(f"i couldn't finish that one: {job.title}.")
+
+    def _offer_recovery(self, checkpoint: TaskCheckpoint) -> None:
+        card = ActionCard(self.card_stack)
+        card.set_contents(checkpoint.title, "Saved task progress found on this PC. Resuming uses a new task credit.", [
+            ("Resume", lambda: self._resume_checkpoint(checkpoint, card)),
+            ("Discard", lambda: self._discard_checkpoint(checkpoint, card)),
+        ])
+
+    def _offer_saved_recoveries(self) -> None:
+        if self.task_recovery_store is None:
+            return
+        for checkpoint in self.task_recovery_store.list():
+            self._offer_recovery(checkpoint)
+
+    def _resume_checkpoint(self, checkpoint: TaskCheckpoint, card: ActionCard) -> None:
+        card.dismiss()
+        if checkpoint.task_kind == "computer_use":
+            self._request_driving(checkpoint.task, checkpoint)
+        else:
+            self._start_agent(AgentRequest(checkpoint.title, checkpoint.task), checkpoint)
+
+    def _discard_checkpoint(self, checkpoint: TaskCheckpoint, card: ActionCard) -> None:
+        if self.task_recovery_store is not None:
+            self.task_recovery_store.delete(checkpoint.checkpoint_id)
+        card.dismiss()
 
     def stop_everything(self) -> None:
         self._answer_pending_permission(False)

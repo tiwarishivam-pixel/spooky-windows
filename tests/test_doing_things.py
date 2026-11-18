@@ -24,6 +24,7 @@ from spooky.core.computer_use_session import (  # noqa: E402
     build_tool_results,
     run_computer_use_task,
 )
+from spooky.core.task_recovery import TaskRecoveryStore  # noqa: E402
 from spooky.screen.screen_capture import ScreenCapture  # noqa: E402
 from spooky.ui.action_card import ActionCardStack  # noqa: E402
 
@@ -157,23 +158,35 @@ def test_key_combinations():
 # --- The computer-use loop
 
 
+class ModelBlock(SimpleNamespace):
+    def model_dump(self, exclude_none=False):
+        return vars(self)
+
+
 def tool_use(block_id, name, tool_input=None):
-    return SimpleNamespace(type="tool_use", id=block_id, name=name, input=tool_input or {})
+    return ModelBlock(type="tool_use", id=block_id, name=name, input=tool_input or {})
 
 
 def text_block(text):
-    return SimpleNamespace(type="text", text=text)
+    return ModelBlock(type="text", text=text)
 
 
 class FakeClient:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.requests = []
+        self.reported_statuses = []
+        self.has_started = False
         self.messages = SimpleNamespace(create=self._create)
 
     def _create(self, **arguments):
+        self.has_started = True
         self.requests.append(arguments)
         return next(self.responses)
+
+    def report_status(self, status):
+        if self.has_started:
+            self.reported_statuses.append(status)
 
 
 def response_with(*blocks, stop_reason="tool_use"):
@@ -209,12 +222,14 @@ def test_taking_over_stops_before_the_next_action():
     result = run_computer_use_task(client, "a task", run_action, lambda: bool(stopped))
     assert ran == ["left_click"]
     assert result.was_stopped_by_user
+    assert client.reported_statuses == ["cancelled"]
 
 
 def test_it_stops_before_anything_if_already_stopped():
     client = FakeClient([])
     assert run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: True).was_stopped_by_user
     assert client.requests == []
+    assert client.reported_statuses == []
 
 
 def test_it_finishes_with_what_claude_says():
@@ -222,6 +237,7 @@ def test_it_finishes_with_what_claude_says():
     result = run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: False)
     assert result.spoken_summary == "all done."
     assert client.requests[0]["tools"][0]["type"] == "computer_toolset_20260801"
+    assert client.reported_statuses == ["completed"]
 
 
 def test_it_can_never_run_past_its_limit():
@@ -230,6 +246,50 @@ def test_it_can_never_run_past_its_limit():
     result = run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: False)
     assert len(client.requests) == MAXIMUM_STEPS
     assert "stopped" in result.spoken_summary
+    assert result.was_paused
+    assert client.reported_statuses == ["paused"]
+
+
+def test_computer_task_checkpoint_is_encrypted_and_resumes_with_fresh_screen_context(tmp_path):
+    store = TaskRecoveryStore(
+        tmp_path / "recovery",
+        protect=lambda value: bytes(byte ^ 0x5A for byte in value),
+        unprotect=lambda value: bytes(byte ^ 0x5A for byte in value),
+    )
+    capture = make_capture()
+    responses = [response_with(tool_use("0", "screenshot"))]
+    responses.extend(response_with(tool_use(str(number), "left_click")) for number in range(1, MAXIMUM_STEPS))
+    client = FakeClient(responses)
+    progress = []
+    paused = run_computer_use_task(
+        client, "rename the report", lambda name, tool_input: capture, lambda: False,
+        recovery_store=store, on_step_completed=lambda step, total: progress.append((step, total)),
+    )
+
+    assert paused.was_paused and paused.checkpoint_id
+    assert progress == [(step, MAXIMUM_STEPS) for step in range(1, MAXIMUM_STEPS + 1)]
+    checkpoint_file = tmp_path / "recovery" / f"{paused.checkpoint_id}.task"
+    assert b"rename the report" not in checkpoint_file.read_bytes()
+    saved = store.load(paused.checkpoint_id)
+    assert saved is not None and saved.steps_used == MAXIMUM_STEPS
+    resumed_client = FakeClient([response_with(text_block("done"), stop_reason="end_turn")])
+    done = run_computer_use_task(
+        resumed_client, saved.task, lambda name, tool_input: capture, lambda: False,
+        recovery_store=store, resume_checkpoint=saved,
+    )
+
+    assert done.spoken_summary == "done"
+    assert store.load(saved.checkpoint_id) is None
+    resumed_messages = resumed_client.requests[0]["messages"]
+    assert any(
+        isinstance(message.get("content"), str) and message["content"].startswith("This task is resuming")
+        for message in resumed_messages
+    )
+    assert any(
+        isinstance(block, dict) and "Earlier screenshot omitted" in str(block.get("content", ""))
+        for message in resumed_messages
+        for block in (message.get("content", []) if isinstance(message.get("content"), list) else [])
+    )
 
 
 def test_it_stops_after_too_many_screenshots():
@@ -237,13 +297,15 @@ def test_it_stops_after_too_many_screenshots():
     client = FakeClient(responses)
     capture = make_capture()
     result = run_computer_use_task(client, "a task", lambda name, tool_input: capture, lambda: False)
-    assert len(client.requests) == 19
+    assert len(client.requests) == MAXIMUM_STEPS
     assert "stopped" in result.spoken_summary
+    assert client.reported_statuses == ["paused"]
 
 
 def test_a_refusal_ends_it():
     client = FakeClient([response_with(stop_reason="refusal")])
     assert "can't" in run_computer_use_task(client, "a task", lambda name, tool_input: "OK", lambda: False).spoken_summary
+    assert client.reported_statuses == ["completed"]
 
 
 # --- Background jobs
@@ -275,6 +337,7 @@ def test_a_job_saves_its_result(monkeypatch, tmp_path):
     assert "the answer" in job.result_file_path.read_text("utf-8")
     # Web tools only.
     assert {tool["name"] for tool in client.requests[0]["tools"]} == {"web_search", "web_fetch"}
+    assert client.reported_statuses == ["completed"]
 
 
 def test_a_paused_job_carries_on(monkeypatch, tmp_path):
@@ -282,9 +345,34 @@ def test_a_paused_job_carries_on(monkeypatch, tmp_path):
     assert len(client.requests) == 2 and job.result_file_path is not None
 
 
+def test_background_job_checkpoints_and_resumes_after_its_continuation_limit(monkeypatch, tmp_path):
+    monkeypatch.setattr("spooky.core.background_agents.CANCEL_WINDOW_SECONDS", 0.0)
+    monkeypatch.setattr("spooky.core.background_agents.MAXIMUM_CONTINUATIONS", 2)
+    store = TaskRecoveryStore(tmp_path / "recovery", protect=lambda value: value, unprotect=lambda value: value)
+    first = BackgroundAgentJob(title="Laptops", task="compare three laptops")
+    first_client = FakeClient([response_with(stop_reason="pause_turn"), response_with(stop_reason="pause_turn")])
+    progress = []
+    run_background_agent(first_client, first, tmp_path, lambda job: None, store, on_progress=lambda step, total: progress.append((step, total)))
+
+    assert first.was_paused and first.recovery_checkpoint_id
+    assert progress == [(1, 2), (2, 2)]
+    checkpoint = store.load(first.recovery_checkpoint_id)
+    assert checkpoint is not None and checkpoint.steps_used == 2
+    resumed = BackgroundAgentJob(title=checkpoint.title, task=checkpoint.task)
+    resumed_client = FakeClient([response_with(text_block("the comparison"), stop_reason="end_turn")])
+    run_background_agent(resumed_client, resumed, tmp_path, lambda job: None, store, checkpoint)
+
+    assert resumed.result_file_path is not None
+    assert "the comparison" in resumed.result_file_path.read_text("utf-8")
+    assert store.load(checkpoint.checkpoint_id) is None
+    assert first_client.reported_statuses == ["paused"]
+    assert resumed_client.reported_statuses == ["completed"]
+
+
 def test_stopping_inside_the_cancel_window_spends_nothing(monkeypatch, tmp_path):
     job, client = run_job(monkeypatch, tmp_path, [], stop=True)
     assert client.requests == [] and job.result_file_path is None
+    assert client.reported_statuses == []
 
 
 def test_a_failed_job_reports_it(monkeypatch, tmp_path):

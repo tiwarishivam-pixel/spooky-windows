@@ -2,6 +2,8 @@ import json
 import os
 import sys
 
+import pytest
+
 from spooky.core import app_configuration
 from spooky.core.app_configuration import PROJECT_ROOT_DIRECTORY
 
@@ -31,3 +33,33 @@ def test_project_root_is_the_folder_that_holds_env_example():
     # the same folder as .env.example, not the spooky package folder.
     assert (PROJECT_ROOT_DIRECTORY / ".env.example").is_file()
     assert (PROJECT_ROOT_DIRECTORY / "pyproject.toml").is_file()
+
+
+@pytest.mark.parametrize("support_email", ["help@example.com", "support+spooky@example.co.uk"])
+def test_installed_build_reads_valid_support_email(tmp_path, monkeypatch, support_email):
+    (tmp_path / "build_settings.json").write_text(
+        json.dumps({"SPOOKY_WORKER_URL": "https://worker.example", "SPOOKY_SUPPORT_EMAIL": support_email}),
+        "utf-8",
+    )
+    monkeypatch.setattr(app_configuration, "PROJECT_ROOT_DIRECTORY", tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.delenv("SPOOKY_WORKER_URL", raising=False)
+    monkeypatch.delenv("SPOOKY_SUPPORT_EMAIL", raising=False)
+
+    configuration = app_configuration.load_app_configuration()
+
+    assert configuration.support_email == support_email
+
+
+def test_installed_build_rejects_invalid_support_email(tmp_path, monkeypatch):
+    (tmp_path / "build_settings.json").write_text(
+        json.dumps({"SPOOKY_WORKER_URL": "https://worker.example", "SPOOKY_SUPPORT_EMAIL": "not an email"}),
+        "utf-8",
+    )
+    monkeypatch.setattr(app_configuration, "PROJECT_ROOT_DIRECTORY", tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.delenv("SPOOKY_WORKER_URL", raising=False)
+    monkeypatch.delenv("SPOOKY_SUPPORT_EMAIL", raising=False)
+
+    with pytest.raises(app_configuration.ConfigurationError, match="SPOOKY_SUPPORT_EMAIL"):
+        app_configuration.load_app_configuration()

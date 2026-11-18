@@ -49,29 +49,39 @@ in `release.env.example`, and fails if a `.env` file or any API key from your `.
    `workers.dev` subdomain once, on the dashboard page `wrangler deploy` links to.
 
 4. **Release settings**: copy `release.env.example` to `release.env` (git-ignored) and set
-   `SPOOKY_WORKER_URL` to the worker's address. The other settings are optional; read the comments.
+   `SPOOKY_WORKER_URL` to the worker's address. Set `SPOOKY_SUPPORT_EMAIL` and `SPOOKY_FEEDBACK_URL`
+   to the owner's support address and feedback form before the public build; other settings are optional.
 5. **Public releases repository**: create `tiwarishivam-pixel/spooky-releases` as a public
    repository with just a README (`gh repo create tiwarishivam-pixel/spooky-releases --public --add-readme`).
 
 ## Turning on accounts and payments
 
-Until this is done, the live worker has no per-user limit: every install spends your API credits.
+Until this is done, the live worker has no per-user account limits: every install spends your API credits.
 
 **The order matters.** A worker with accounts refuses every request without a session, and copies
 of Spooky from before accounts (0.1.1 and older) can't sign in, so they stop answering the moment
 it is deployed. Build and test the new installer first (against a local worker, or a second worker
 with another `name`), then deploy the worker and publish the release together.
 
-1. **Set spending limits today**, whatever else happens: Anthropic Console (Settings > Limits),
-   ElevenLabs and AssemblyAI. A limit is what stops a bad day from becoming a large bill.
+1. **Set up provider billing and usage alerts** in Anthropic Console, ElevenLabs and AssemblyAI.
+   Pro has a combined internal $10 provider-cost allowance per paid billing cycle. This uses app-side
+   estimates and can overshoot due to in-flight or unreported usage; keep provider-console alerts enabled.
+   Customers see only their Spooky credits and a generic included-usage message. The owner can review
+   provider cost and budget state in `/admin`.
 2. **Sign-in email.** Create a Resend account, verify a domain you own, and create an API key. Put
    the From address in `SIGN_IN_EMAIL_FROM` in `worker/wrangler.toml`.
-3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $20 a month price, and
+3. **Payments.** In Stripe's live mode create the product "Spooky Pro" with a $19 USD monthly price, and
    put its `price_...` ID in `STRIPE_PRO_PRICE_ID`. Create a restricted `rk_live_` key with write
    access to Customers, Checkout Sessions and Customer Portal sessions, and read access to
    Subscriptions. Turn on the Customer Portal. Add a webhook endpoint at `<worker>/stripe/webhook` for
-   `checkout.session.completed`, `checkout.session.async_payment_succeeded` and
-   `customer.subscription.created`, `.updated` and `.deleted`, and note its `whsec_` signing secret.
+   `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `customer.subscription.created`, `.updated`, `.deleted`, `.paused` and `.resumed`, plus `invoice.paid` and
+   `invoice.payment_failed`, and note its `whsec_` signing secret. `invoice.paid` grants monthly credits, so do not omit it.
+   Enable Stripe Tax, set the SaaS product tax category, complete required tax registrations, and
+   review the legal countries before selling. Only then set `STRIPE_TAX_ENABLED = "true"` and put the
+   approved ISO alpha-2 codes in `STRIPE_ALLOWED_COUNTRIES` (for example, `US,CA`). Checkout remains
+   disabled if either setting is missing. The Worker also denies Checkout requests whose Cloudflare
+   source country is outside that list; verify cases where a user's source and billing countries differ.
    (Without Stripe the worker still runs: everyone is on the free plan and Upgrade says it isn't set up.)
 4. **Database and secrets**, in a real terminal, pasting each value when asked:
 
@@ -89,6 +99,9 @@ with another `name`), then deploy the worker and publish the release together.
    npx wrangler secret put STRIPE_SECRET_KEY
    npx wrangler secret put STRIPE_WEBHOOK_SECRET
    ```
+
+   Set `ADMIN_EMAILS` to the comma-separated owner email allowlist. Keep it empty until the intended
+   admin addresses are confirmed; an empty value denies `/admin` access.
 
    `SESSION_SIGNING_SECRET` is any long random string, for example from
    `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it later signs everyone out.
@@ -114,6 +127,11 @@ What each kind of request costs is in `AGENTS.md`, along with the limits on Pro.
    `build\dist\Spooky`, checks it for keys, collects the licence notices and compiles
    `scripts\spooky_installer.iss` into `dist\SpookySetup.exe`. `-FreshVenv` makes sure nothing left
    over from an older `requirements.txt` is bundled; leave it out for quicker test builds.
+   For the launch build, copy `artifact-signing-metadata.example.json` to the ignored local file
+   `artifact-signing-metadata.json`, fill in your Azure Artifact Signing endpoint/account/profile,
+   install the Windows SDK and Artifact Signing client tools, and sign in with `az login`. Then add
+   `-Sign` to the build command. The build signs and verifies `Spooky.exe`, the installer, and the
+   generated uninstaller. It fails if signing inputs or Azure identity access are unavailable.
 4. Test the installer, ideally on a PC that has never had Python or Spooky (Windows Sandbox works):
    install it, start Spooky from the Start menu, check the tray icon, ask a question with ctrl + alt,
    turn on hands-free mode, then uninstall it from Settings > Apps. `%LOCALAPPDATA%\SpookyWindows\spooky.log`
@@ -135,21 +153,20 @@ People who already have Spooky update by downloading and running the new `Spooky
 
 ## Code signing and the SmartScreen warning
 
-An unsigned installer downloaded from the internet makes Windows show "Windows protected your PC"
-with "Unknown publisher"; people have to click "More info" and then "Run anyway". Signing the files
-is how to remove that. **Azure Trusted Signing** is Microsoft's own signing service and the cheapest
-way to do it (a monthly subscription, no hardware token):
+Signing identifies the publisher and reduces the "Unknown publisher" warning, but a new identity
+may still receive SmartScreen warnings while reputation builds. Azure Artifact Signing (formerly
+Trusted Signing) needs account/profile setup, identity validation, the Windows SDK SignTool, the
+Artifact Signing client tools, and Azure authentication. Public Trust eligibility depends on the
+signer's country and business type; verify it before paying or starting identity validation.
 
-1. In the Azure portal, create a Trusted Signing account, complete identity validation for yourself
-   or your company, and create a certificate profile. Check Microsoft's current eligibility rules
-   for individual developers and organisations before you start.
-2. Install the signing tools on the build PC: the Windows SDK's `signtool.exe` and Microsoft's
-   Trusted Signing client (`Microsoft.Trusted.Signing.Client`), and sign in with `az login`.
-3. Sign `build\dist\Spooky\Spooky.exe` after the PyInstaller step, then let Inno Setup sign the
-   installer and the uninstaller: add `SignTool=trustedsigning` and `SignedUninstaller=yes` to the
-   `[Setup]` section of `scripts\spooky_installer.iss`, and pass the command to ISCC, for example
-   `/Strustedsigning="signtool.exe sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib <path to Azure.CodeSigning.Dlib.dll> /dmdf <path to metadata.json> $f"`.
+The build script handles the signing steps. After the owner completes Azure setup, creates the local
+ignored metadata file, and signs in with `az login`, run:
 
-Signed files show your verified name instead of "Unknown publisher". SmartScreen also weighs how
-many people have downloaded files signed by that identity, so a brand-new identity can still see
-the warning for its first downloads; it goes away as the signature builds reputation.
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -FreshVenv -Sign
+```
+
+With `-Sign`, the script signs and verifies `Spooky.exe`, then Inno Setup signs the installer and its
+generated uninstaller. The signing metadata example is in
+`artifact-signing-metadata.example.json`; the local `artifact-signing-metadata.json` is git-ignored.
+The unsigned build remains useful for local testing, but do not publish it as the launch installer.

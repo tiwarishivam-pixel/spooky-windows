@@ -83,6 +83,14 @@ class FakeWorker:
             return httpx.Response(200, json={"session_token": "spooky1.payload.signature", "account": FREE_ACCOUNT_JSON})
         if request.url.path == "/account":
             return self.account_response
+        if request.url.path == "/account/sessions":
+            return httpx.Response(200, json={"sessions": [{"id": "session-1", "current": True}]})
+        if request.url.path == "/account/sessions/revoke":
+            return httpx.Response(200, json={"revoked": True})
+        if request.url.path == "/account/sessions/revoke-others":
+            return httpx.Response(200, json={"revoked_count": 2})
+        if request.url.path == "/account/delete":
+            return httpx.Response(200, json={"deleted": True})
         if request.url.path == "/billing/checkout":
             return httpx.Response(200, json={"url": "https://checkout.stripe.com/c/pay/cs_test_1"})
         return httpx.Response(404)
@@ -115,6 +123,7 @@ def test_signing_in_stores_the_token_encrypted_and_the_next_launch_reads_it(tmp_
     assert json.loads(fake_worker.received_requests[0].content) == {"email": "asker@example.com"}
 
     account_status = spooky_account.verify_sign_in_code("asker@example.com", "123456")
+    assert json.loads(fake_worker.received_requests[-1].content)["device_label"] == "Spooky for Windows"
     assert account_status.questions_left_this_month == 27
     assert spooky_account.worker_request_headers() == {
         "x-spooky-app-secret": "app-secret",
@@ -126,6 +135,21 @@ def test_signing_in_stores_the_token_encrypted_and_the_next_launch_reads_it(tmp_
     next_launch_account = make_account(tmp_path, FakeWorker())
     assert next_launch_account.session_token == "spooky1.payload.signature"
     assert next_launch_account.signed_in_email == "asker@example.com"
+
+
+def test_signed_in_users_can_manage_sessions_and_delete_their_account(tmp_path):
+    fake_worker = FakeWorker()
+    spooky_account = signed_in_account(tmp_path, fake_worker)
+    assert spooky_account.list_sessions() == [{"id": "session-1", "current": True}]
+    assert spooky_account.revoke_session("another-session")
+    assert json.loads(fake_worker.received_requests[-1].content) == {"session_id": "another-session"}
+    assert spooky_account.revoke_other_sessions() == 2
+
+    result = spooky_account.delete_account()
+    assert result["deleted"] is True
+    assert not spooky_account.is_signed_in
+    assert not (tmp_path / "account.json").exists()
+    assert fake_worker.received_requests[-1].url.path == "/account/delete"
 
 
 def test_a_wrong_code_explains_itself_and_signs_nobody_in(tmp_path):
@@ -257,11 +281,13 @@ def test_a_question_carries_the_token_and_out_of_questions_is_its_own_error(tmp_
             user_prompt="what is this?",
             on_text_chunk=lambda accumulated_text: None,
             cancellation_event=threading.Event(),
+            model_choice="auto",
         )
     question_request = recording_transport.received_requests[0]
     assert question_request.headers["authorization"] == "Bearer spooky1.payload.signature"
     assert question_request.headers["x-spooky-app-secret"] == "app-secret"
     assert question_request.headers["x-spooky-request-kind"] == "question"
+    assert question_request.headers["x-spooky-model-choice"] == "auto"
     # The panel now shows none left, without waiting for the next refresh.
     assert spooky_account.account_status.questions_left_this_month == 0
     assert spooky_account.account_status.is_out_of_questions
@@ -321,11 +347,11 @@ def test_transcription_tokens_through_the_worker_carry_the_session(tmp_path, mon
 
     def fake_post(url, headers, timeout):
         sent_headers.update(headers)
-        return httpx.Response(200, json={"token": "assemblyai-temporary-token"}, request=httpx.Request("POST", url))
+        return httpx.Response(200, json={"token": "assemblyai-temporary-token", "usage_session_id": "usage-session-1"}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(assemblyai_streaming_provider.httpx, "post", fake_post)
     token = assemblyai_streaming_provider.fetch_temporary_assemblyai_token(PROXY_CONFIGURATION, spooky_account)
-    assert token == "assemblyai-temporary-token"
+    assert token == ("assemblyai-temporary-token", "usage-session-1")
     assert sent_headers["authorization"] == "Bearer spooky1.payload.signature"
 
 
@@ -345,12 +371,21 @@ def test_a_task_labels_its_first_request_and_the_rest_differently():
     from spooky.ai.claude_vision_client import REQUEST_KIND_AGENT_STEP, REQUEST_KIND_AGENT_TASK, TaskClaudeClient
 
     sent_kinds = []
+    sent_task_ids = []
     fake_vision_client = SimpleNamespace(
-        anthropic_client=SimpleNamespace(messages=SimpleNamespace(create=lambda **arguments: sent_kinds.append(arguments["extra_headers"]["kind"]))),
-        _worker_request_headers=lambda request_kind: {"kind": request_kind},
+        anthropic_client=SimpleNamespace(messages=SimpleNamespace(create=lambda **arguments: (
+            sent_kinds.append(arguments["extra_headers"]["kind"]),
+            sent_task_ids.append(arguments["extra_headers"]["task_id"]),
+        ))),
+        _worker_request_headers=lambda request_kind, task_id=None, task_kind=None: {
+            "kind": request_kind,
+            "task_id": task_id,
+            "task_kind": task_kind,
+        },
     )
     task_client = TaskClaudeClient(fake_vision_client)
     task_client.messages.create(model="m")
     task_client.messages.create(model="m")
     task_client.messages.create(model="m")
     assert sent_kinds == [REQUEST_KIND_AGENT_TASK, REQUEST_KIND_AGENT_STEP, REQUEST_KIND_AGENT_STEP]
+    assert all(task_id == task_client.task_id for task_id in sent_task_ids)

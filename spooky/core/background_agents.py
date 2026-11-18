@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from spooky.core.task_recovery import TaskCheckpoint, TaskRecoveryStore
+
 logger = logging.getLogger(__name__)
 
 AGENT_MODEL = "claude-sonnet-5-5"
@@ -43,6 +45,10 @@ class BackgroundAgentJob:
     start_time: float = field(default_factory=time.monotonic)
     result_file_path: Path | None = None
     error_message: str | None = None
+    recovery_checkpoint_id: str | None = None
+    recovery_messages: list[dict] | None = None
+    recovery_steps_used: int = 0
+    was_paused: bool = False
 
     @property
     def was_stopped(self) -> bool:
@@ -65,13 +71,28 @@ def unused_file_path(folder: Path, title: str) -> Path:
     return candidate
 
 
-def run_background_agent(anthropic_client, job: BackgroundAgentJob, results_folder: Path, on_finished: Callable[[BackgroundAgentJob], None]) -> None:
+def run_background_agent(
+    anthropic_client,
+    job: BackgroundAgentJob,
+    results_folder: Path,
+    on_finished: Callable[[BackgroundAgentJob], None],
+    recovery_store: TaskRecoveryStore | None = None,
+    resume_checkpoint: TaskCheckpoint | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> None:
     """Blocks until the job ends; runs on its own thread. Always calls on_finished."""
     try:
         # Stopped within the cancel window: nothing is spent.
         if job.stop_event.wait(CANCEL_WINDOW_SECONDS):
             return
-        messages: list[dict] = [{"role": "user", "content": job.task}]
+        messages: list[dict] = resume_checkpoint.messages if resume_checkpoint is not None else job.recovery_messages or [{"role": "user", "content": job.task}]
+        job.recovery_checkpoint_id = resume_checkpoint.checkpoint_id if resume_checkpoint is not None else job.recovery_checkpoint_id
+        recovery_generation = recovery_store.begin_task() if recovery_store is not None else None
+        continuation_count = 0
+        if recovery_store is not None and resume_checkpoint is None:
+            job.recovery_checkpoint_id = recovery_store.save(
+                "background_agent", job.title, job.task, messages, 0, generation=recovery_generation
+            )
         response = None
         for _ in range(MAXIMUM_CONTINUATIONS):
             if job.was_stopped:
@@ -88,10 +109,24 @@ def run_background_agent(anthropic_client, job: BackgroundAgentJob, results_fold
                 break
             # Sent back unchanged, the server carries on from where it paused.
             messages.append({"role": "assistant", "content": response.content})
+            continuation_count += 1
+            if recovery_store is not None:
+                job.recovery_checkpoint_id = recovery_store.save(
+                    "background_agent", job.title, job.task, messages,
+                    job.recovery_steps_used + continuation_count, job.recovery_checkpoint_id, generation=recovery_generation,
+                )
+            if on_progress is not None:
+                on_progress(continuation_count, MAXIMUM_CONTINUATIONS)
+        if response is not None and response.stop_reason == "pause_turn":
+            job.was_paused = True
+            job.error_message = "this job reached its continuation limit"
+            return
         if job.was_stopped:
             return
         if response.stop_reason == "refusal":
             job.error_message = "that's not something i can do"
+            if recovery_store is not None and job.recovery_checkpoint_id:
+                recovery_store.delete(job.recovery_checkpoint_id)
             return
         result_text = "".join(block.text for block in response.content if block.type == "text").strip()
         if not result_text:
@@ -100,9 +135,15 @@ def run_background_agent(anthropic_client, job: BackgroundAgentJob, results_fold
         results_folder.mkdir(parents=True, exist_ok=True)
         job.result_file_path = unused_file_path(results_folder, job.title)
         job.result_file_path.write_text(f"# {job.title}\n\n{result_text}\n", "utf-8")
+        if recovery_store is not None and job.recovery_checkpoint_id:
+            recovery_store.delete(job.recovery_checkpoint_id)
+            job.recovery_checkpoint_id = None
         logger.info("Background agent finished in %.0f s", time.monotonic() - job.start_time)
     except Exception as error:
-        logger.exception("Background agent failed")
+        logger.error("Background agent failed (%s)", type(error).__name__)
         job.error_message = str(error)
     finally:
+        report_status = getattr(anthropic_client, "report_status", None)
+        if report_status is not None:
+            report_status("cancelled" if job.was_stopped else "paused" if job.was_paused else "completed" if job.result_file_path else "failed")
         on_finished(job)

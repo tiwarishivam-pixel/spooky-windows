@@ -3,10 +3,11 @@
  * requests and can't be used as a general, free Claude proxy.
  *
  * The app labels each request with x-spooky-request-kind:
- *   question           a question (the default when the header is missing): uses one credit
- *   agent-task         the first request of a task Spooky does for the user: uses one credit
+ *   question           a normal question: spends weighted question credits
+ *   agent-task         the first request of a computer/background task: spends one task credit
+ *   walkthrough-task   the first request of an explicit walkthrough: spends one task credit
  *   agent-step         the later requests of that task: no credit, counted as a helper
- *   walkthrough-step   the next step of a guided walkthrough: no credit, counted as a helper
+ *   walkthrough-step   the next step of a guided walkthrough: one of the task's ten steps
  *   dictation-cleanup  tidying dictated words: no credit, counted as a helper
  *   pointing-check     the zoomed-in second look that puts the pointer on the right control
  *   onboarding-demo    the one-off demo during onboarding
@@ -18,6 +19,7 @@ export type ClaudeRequestKind =
   | "question"
   | "agent-task"
   | "agent-step"
+  | "walkthrough-task"
   | "walkthrough-step"
   | "dictation-cleanup"
   | "pointing-check"
@@ -27,6 +29,7 @@ const REQUEST_KINDS: ReadonlySet<string> = new Set<ClaudeRequestKind>([
   "question",
   "agent-task",
   "agent-step",
+  "walkthrough-task",
   "walkthrough-step",
   "dictation-cleanup",
   "pointing-check",
@@ -40,7 +43,7 @@ export const MAXIMUM_MAX_TOKENS = 4096;
 const MAXIMUM_MESSAGES_PER_QUESTION = 25;
 // One screenshot per monitor, for this question and the one before it.
 const MAXIMUM_IMAGES_PER_QUESTION = 8;
-// A task's 25 steps, each a request and its results.
+// Ten model steps, each a request and its results.
 const MAXIMUM_MESSAGES_PER_AGENT_STEP = 60;
 const MAXIMUM_IMAGES_PER_AGENT_STEP = 20;
 // The basic web tools only: the filtering versions cost twice the tokens.
@@ -55,9 +58,9 @@ export function parseClaudeRequestKind(headerValue: string | null): ClaudeReques
   return REQUEST_KINDS.has(headerValue) ? (headerValue as ClaudeRequestKind) : null;
 }
 
-/** Whether this kind of request uses one of the user's questions, rather than counting as a helper. */
+/** Whether this request consumes question credits (task starts use task credits). */
 export function usesAQuestion(requestKind: ClaudeRequestKind): boolean {
-  return requestKind === "question" || requestKind === "agent-task";
+  return requestKind === "question";
 }
 
 /** Returns a message saying what is wrong with the request body, or null if it is fine. */
@@ -73,6 +76,12 @@ export function findClaudeRequestProblem(requestBodyText: string, requestKind: C
   }
   if (typeof requestBody.model !== "string" || !ALLOWED_CLAUDE_MODELS.has(requestBody.model)) {
     return `Spooky only answers with ${[...ALLOWED_CLAUDE_MODELS].join(" or ")}.`;
+  }
+  if (
+    (requestKind === "agent-task" || requestKind === "agent-step" || requestKind === "walkthrough-task" || requestKind === "walkthrough-step") &&
+    requestBody.model !== "claude-sonnet-5-5"
+  ) {
+    return "Tasks and walkthroughs always use Sonnet.";
   }
   if (typeof requestBody.max_tokens !== "number" || requestBody.max_tokens > MAXIMUM_MAX_TOKENS) {
     return `max_tokens must be ${MAXIMUM_MAX_TOKENS} or less.`;
@@ -98,6 +107,11 @@ export function findClaudeRequestProblem(requestBodyText: string, requestKind: C
       return imageCount > MAXIMUM_IMAGES_PER_QUESTION ? "Too many images in one question." : null;
     case "agent-task":
       return messageCount !== 1 || imageCount > 0 ? "A task starts with one message and no images." : null;
+    case "walkthrough-task":
+      if (messageCount > MAXIMUM_MESSAGES_PER_QUESTION) {
+        return "The conversation is too long for a walkthrough start.";
+      }
+      return imageCount > MAXIMUM_IMAGES_PER_QUESTION ? "Too many images in one walkthrough start." : null;
     case "agent-step":
       if (messageCount < 2 || messageCount > MAXIMUM_MESSAGES_PER_AGENT_STEP) {
         return "A task step continues a task, and a task can only be so long.";
@@ -139,7 +153,7 @@ function findToolProblem(tools: unknown, requestKind: ClaudeRequestKind): string
 function isAllowedTool(tool: { type?: unknown; max_uses?: unknown }, requestKind: ClaudeRequestKind, isAgentRequest: boolean): boolean {
   const useLimit = typeof tool?.max_uses === "number" ? tool.max_uses : Infinity;
   if (tool?.type === "web_search_20250305") {
-    if (requestKind === "question") {
+    if (requestKind === "question" || requestKind === "walkthrough-task") {
       return useLimit <= MAXIMUM_SEARCHES_PER_QUESTION;
     }
     return isAgentRequest && useLimit <= MAXIMUM_SEARCHES_PER_AGENT_REQUEST;
@@ -147,7 +161,7 @@ function isAllowedTool(tool: { type?: unknown; max_uses?: unknown }, requestKind
   if (tool?.type === "web_fetch_20250910") {
     return isAgentRequest && useLimit <= MAXIMUM_FETCHES_PER_AGENT_REQUEST;
   }
-  return tool?.type === "computer_toolset_20260801" && isAgentRequest;
+  return tool?.type === "computer_toolset_20260801" && isAgentRequest && useLimit <= 10;
 }
 
 // Screenshots in a task come back inside its tool results, so those are counted too.

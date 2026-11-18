@@ -168,19 +168,23 @@
           <p class="plan-price"><span>$0</span></p>
           <p class="plan-summary">For trying Spooky out.</p>
           <ul>
-            <li>30 questions a month</li>
+            <li>30 Haiku question credits each UTC month · 5 per UTC day</li>
             <li>Voice, pointing and drawing</li>
             <li>Hands-free mode</li>
+            <li>No guided tasks</li>
           </ul>
           <a class="plan-button download-link" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe">Download for Windows</a>
         </article>
         <article class="plan plan-featured">
           <h3>Pro</h3>
-          <p class="plan-price"><span>$20</span> a month</p>
+          <p class="plan-price"><span>$19</span> a month</p>
           <p class="plan-summary">For learning a new tool every day.</p>
           <ul>
-            <li>Unlimited questions</li>
-            <li>Our smartest model for every answer</li>
+            <li>150 question credits per billing cycle · 20 credits per UTC day</li>
+            <li>Haiku uses 1 credit; Auto and Sonnet use 3</li>
+            <li>Choose Auto, Haiku or Sonnet</li>
+            <li>5 task credits per cycle · 1 per UTC day</li>
+            <li>Up to 10 steps in each task</li>
             <li>Everything in Free</li>
           </ul>
           <span class="plan-button plan-button-soon">Coming soon</span>
@@ -193,11 +197,27 @@
       <div class="question-list">
         <details>
           <summary>Does Spooky watch my screen all the time?</summary>
-          <p>No. Spooky takes a screenshot only when you ask it something, uses it to answer, and doesn't keep it.</p>
+          <p>No. Spooky captures the screen while answering a question or carrying out a task you approved. Screenshots are sent to Claude for that work and aren't stored in Spooky's account or billing records.</p>
         </details>
         <details>
           <summary>Is the microphone always on in hands-free mode?</summary>
-          <p>In hands-free mode Spooky listens for "hey spooky" on your own PC. Nothing you say leaves your computer until you say it. Tap Ctrl three times to turn hands-free off, and Spooky only listens while you hold Ctrl + Alt.</p>
+          <p>In hands-free mode, wake phrase detection runs on your PC. When it hears "hey spooky" or a close match, Spooky sends that speech segment to AssemblyAI to confirm and transcribe it. Only a confirmed question is sent to Claude. Tap Ctrl three times to turn hands-free off; push-to-talk listens only while you hold Ctrl + Alt.</p>
+        </details>
+        <details>
+          <summary>How do question credits work?</summary>
+          <p>Free includes 30 Haiku question credits per UTC month, with a limit of 5 per UTC day. Pro includes 150 credits per billing cycle and a limit of 20 per UTC day. Haiku uses 1 credit; Auto and Sonnet use 3. Asking Spooky to continue an answer uses credits again.</p>
+        </details>
+        <details>
+          <summary>What does a task credit cover?</summary>
+          <p>Pro includes 5 task credits per billing cycle, with a limit of 1 per UTC day. One task can use up to 10 model steps. If a guided walkthrough pauses at the step limit, continuing it later uses another task credit.</p>
+        </details>
+        <details>
+          <summary>Will I be charged extra if I run out?</summary>
+          <p>No. There are no overage charges or credit top-ups in v1. Wait for the daily limit or billing-cycle allowance to reset.</p>
+        </details>
+        <details>
+          <summary>Can I cancel Pro?</summary>
+          <p>Yes. Manage or cancel the subscription from the billing link in Spooky's account panel. Cancellation stops the next renewal, and Pro stays active through the paid period end.</p>
         </details>
         <details>
           <summary>Which computers does it work on?</summary>

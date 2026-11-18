@@ -75,7 +75,7 @@ def find_controls_at_physical_point(physical_x: int, physical_y: int) -> list[Co
     try:
         return _walk_controls_from_point(physical_x, physical_y)
     except Exception as error:
-        logger.info("UI Automation lookup failed at (%d, %d): %s", physical_x, physical_y, error)
+        logger.info("UI Automation lookup failed (%s)", type(error).__name__)
         return []
     finally:
         # Every COM object lived inside _walk_controls_from_point and was released
@@ -99,7 +99,7 @@ def find_clickable_controls_in_window_at_physical_point(physical_x: int, physica
     try:
         return _collect_clickable_controls_in_window(physical_x, physical_y)
     except Exception as error:
-        logger.info("UI Automation search failed around (%d, %d): %s", physical_x, physical_y, error)
+        logger.info("UI Automation search failed (%s)", type(error).__name__)
         return []
     finally:
         comtypes.CoUninitialize()

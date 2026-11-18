@@ -6,9 +6,19 @@ compatibility_date = "2024-01-01"
 # Jessica, a premade voice the free ElevenLabs plan can use. The original app's library voice
 # (kPzsL2i3teMYv0FxEYQ6) needs a paid plan.
 ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
-# The $20 a month price of the Spooky Pro product (Stripe Dashboard > Product catalog).
+# The $19 USD monthly price of the Spooky Pro product (Stripe Dashboard > Product catalog).
 # Test mode and live mode have different price IDs.
 STRIPE_PRO_PRICE_ID = ""
+# Set true only after enabling Stripe Tax and verifying the product tax category/registrations.
+STRIPE_TAX_ENABLED = "false"
+# Comma-separated two-letter ISO countries approved for paid launch. Empty keeps Checkout disabled.
+STRIPE_ALLOWED_COUNTRIES = ""
+# Comma-separated owner emails for the read-only dashboard at /admin. Empty disables admin access.
+ADMIN_EMAILS = "shivam810414@gmail.com"
+# Daily owner email alerts. These are notifications only; they do not limit or pause usage.
+PROVIDER_SPEND_ALERT_THRESHOLDS_USD = "25,50,100"
+OPERATIONAL_ERROR_ALERT_COUNT = "5"
+PRO_USER_PROVIDER_BUDGET_USD = "10"
 # The sign-in email's From address, on a domain verified with Resend.
 SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 
@@ -19,9 +29,9 @@ SIGN_IN_EMAIL_FROM = "Spooky <sign-in@example.com>"
 [[d1_databases]]
 binding = "DB"
 database_name = "spooky-accounts"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "f558f938-5621-49ab-906a-a28af2eb7dcf"
 migrations_dir = "migrations"
 
-# Daily cleanup of old rate limit windows and expired sign-in codes.
+# Daily cleanup/retention and bounded Stripe subscription reconciliation.
 [triggers]
 crons = ["17 4 * * *"]

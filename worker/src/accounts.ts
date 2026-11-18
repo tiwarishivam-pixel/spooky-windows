@@ -2,7 +2,7 @@
  * Accounts: signing in with an emailed 6-digit code, and each user's plan and
  * monthly question credits.
  *
- * Free plan: 30 questions a calendar month (UTC). Pro: unlimited. One
+ * Free plan: 30 questions a calendar month (UTC). Pro: fixed question/task credits. One
  * question is one Claude request from the voice pipeline. Pointing checks
  * and the onboarding demo don't use a question, but on the free plan they
  * are capped at a few per question asked, so they can't stand in for questions.
@@ -13,7 +13,7 @@
 
 import type { D1Database, Env } from "./environment.ts";
 import { RATE_LIMITS, checkRateLimit } from "./rate-limits.ts";
-import { createSessionToken, bytesToHex, constantTimeEqual, hmacSha256 } from "./session-tokens.ts";
+import { createSessionToken, bytesToHex, constantTimeEqual, hashSessionToken, hmacSha256, SESSION_TOKEN_LIFETIME_SECONDS } from "./session-tokens.ts";
 import { SignInEmailNotConfiguredError, deliverSignInCode } from "./sign-in-email.ts";
 import { SpookyErrorType, jsonResponse, rateLimitedResponse, spookyErrorResponse } from "./worker-responses.ts";
 
@@ -36,6 +36,10 @@ export interface UserRow {
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;
   stripe_subscription_status: string | null;
+  billing_period_start: number | null;
+  billing_period_end: number | null;
+  cancel_at_period_end: number;
+  stripe_price_id: string | null;
   usage_month: string;
   questions_used: number;
   helper_requests_used: number;
@@ -117,6 +121,22 @@ export async function refundQuestion(database: D1Database, userId: string, nowSe
 
 /** Counts a pointing check or onboarding demo. Returns false when a free user is past the cap. */
 export async function consumeHelperRequest(database: D1Database, userId: string, nowSeconds: number): Promise<boolean> {
+  const month = usageMonthFor(nowSeconds);
+  const ledgerPeriod = `free:${month}`;
+  const ledgerUsage = await database
+    .prepare(
+      `SELECT SUM(CASE WHEN event_type = 'grant' THEN amount_delta ELSE 0 END) AS granted,
+              SUM(amount_delta) AS balance
+       FROM credit_ledger WHERE user_id = ?1 AND credit_type = 'question' AND period_key = ?2`
+    )
+    .bind(userId, ledgerPeriod)
+    .first<{ granted: number | null; balance: number | null }>();
+  const legacyUser = await database.prepare("SELECT questions_used, usage_month FROM users WHERE id = ?1").bind(userId)
+    .first<{ questions_used: number; usage_month: string }>();
+  const questionsUsed = ledgerUsage?.granted
+    ? Math.max(0, ledgerUsage.granted - (ledgerUsage.balance ?? 0))
+    : legacyUser?.usage_month === month ? legacyUser.questions_used : 0;
+  const helperLimit = questionsUsed * HELPER_REQUESTS_PER_QUESTION + HELPER_REQUESTS_ALWAYS_ALLOWED;
   const updatedRow = await database
     .prepare(
       `UPDATE users SET
@@ -124,20 +144,20 @@ export async function consumeHelperRequest(database: D1Database, userId: string,
          questions_used = CASE WHEN usage_month = ?1 THEN questions_used ELSE 0 END,
          usage_month = ?1
        WHERE id = ?2 AND (
-         plan = 'pro' OR usage_month != ?1 OR helper_requests_used < questions_used * ?3 + ?4
+         plan = 'pro' OR usage_month != ?1 OR helper_requests_used < ?3
        )
        RETURNING plan`
     )
-    .bind(usageMonthFor(nowSeconds), userId, HELPER_REQUESTS_PER_QUESTION, HELPER_REQUESTS_ALWAYS_ALLOWED)
+    .bind(month, userId, helperLimit)
     .first<{ plan: string }>();
   return updatedRow !== null;
 }
 
-export function outOfQuestionsResponse(): Response {
+export function outOfQuestionsResponse(message?: string): Response {
   return spookyErrorResponse(
     402,
     SpookyErrorType.outOfQuestions,
-    `You've used all ${FREE_PLAN_QUESTIONS_PER_MONTH} free questions this month. Upgrade to Spooky Pro for unlimited questions.`
+    message ?? `You've used all ${FREE_PLAN_QUESTIONS_PER_MONTH} free questions this month. Upgrade to Spooky Pro for more questions.`
   );
 }
 
@@ -218,7 +238,7 @@ export async function handleSignInCodeRequest(
   try {
     await deliverSignInCode(env, email, code);
   } catch (error) {
-    console.error("[/auth/start] Could not send the sign-in email:", error);
+    console.error("[/auth/start] Sign-in email delivery failed", error instanceof Error ? error.name : "unknown");
     await env.DB.prepare("DELETE FROM sign_in_codes WHERE email = ?1").bind(email).run();
     if (error instanceof SignInEmailNotConfiguredError) {
       return spookyErrorResponse(503, SpookyErrorType.notConfigured, "Sign-in emails aren't set up on this server yet.");
@@ -285,8 +305,18 @@ export async function handleSignInCodeVerification(
     throw new Error(`User row missing right after creating it for ${email}`);
   }
 
+  const sessionToken = await createSessionToken(user.id, env.SESSION_SIGNING_SECRET, nowSeconds);
+  const sessionId = crypto.randomUUID();
+  const deviceLabel = typeof requestBody.device_label === "string"
+    ? requestBody.device_label.trim().slice(0, 64) || "Spooky app"
+    : "Spooky app";
+  await env.DB.prepare(
+    "INSERT INTO account_sessions (id, user_id, token_hash, issued_at, expires_at, device_label) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+  ).bind(sessionId, user.id, await hashSessionToken(sessionToken), nowSeconds, nowSeconds + SESSION_TOKEN_LIFETIME_SECONDS, deviceLabel).run();
+
   return jsonResponse({
-    session_token: await createSessionToken(user.id, env.SESSION_SIGNING_SECRET, nowSeconds),
+    session_token: sessionToken,
+    session_id: sessionId,
     account: describeAccount(user, nowSeconds),
   });
 }

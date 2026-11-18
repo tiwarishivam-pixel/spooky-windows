@@ -30,6 +30,7 @@ import logging
 import re
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -51,6 +52,7 @@ from spooky.ai.claude_vision_client import (
     REQUEST_KIND_ONBOARDING_DEMO,
     REQUEST_KIND_QUESTION,
     REQUEST_KIND_WALKTHROUGH_STEP,
+    REQUEST_KIND_WALKTHROUGH_TASK,
     ClaudeResponseCancelled,
     ClaudeVisionClient,
     ConversationExchange,
@@ -66,13 +68,13 @@ from spooky.ai.companion_prompts import (
 )
 from spooky.ai.dictation_cleanup import choose_cleaned_text, needs_ai_cleanup, remove_filler_words
 from spooky.ai.drawing_script_parser import parse_drawing_script
-from spooky.ai.model_router import ModelRoute, model_for_pointing_checks, route_question
+from spooky.ai.model_router import DEEP_MODEL, FAST_MODEL, ModelRoute, model_for_pointing_checks, route_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.reply_actions import read_reply_actions, remove_action_tags
 from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.ai.user_memory import UserMemory, split_memory_updates, split_write_request
-from spooky.ai.walkthrough_ledger import extract_step_report, is_resume_request
+from spooky.ai.walkthrough_ledger import extract_step_report, is_explicit_walkthrough_request, is_resume_request
 from spooky.core.action_center import ActionCenter
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
@@ -86,6 +88,7 @@ from spooky.core.spooky_account import (
     SpookyAccountError,
     WorkerRateLimitedError,
 )
+from spooky.core.task_recovery import TaskRecoveryStore
 from spooky.core.walkthrough_controller import WalkthroughController, WalkthroughTarget
 from spooky.core.windows_permissions import has_microphone_permission
 from spooky.screen.screen_capture import ScreenCapture, capture_all_screens_as_jpeg
@@ -156,6 +159,7 @@ TEXT_LEFT_ON_CLIPBOARD_MESSAGE = "if it didn't go in, it's on your clipboard: ct
 MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
 RECENT_CONVERSATION_FILE_PATH = APP_DATA_DIRECTORY / "recent_conversation.json"
 WALKTHROUGH_LEDGER_FILE_PATH = APP_DATA_DIRECTORY / "walkthrough.json"
+TASK_RECOVERY_DIRECTORY = APP_DATA_DIRECTORY / "task-recovery"
 # A long-open recording can go silent without failing (seen after the laptop slept), so
 # hands-free reopens it this often while nobody is talking, and push-to-talk always
 # starts with a recording opened just now.
@@ -245,6 +249,7 @@ class CompanionManager(QObject):
             ),
             stop_speaking=self._stop_answer_for_walkthrough,
             say_short_line=self._say_short_line,
+            report_task_status=self._report_task_status_in_background,
         )
 
         # The client's own model is the one for zoomed pointing checks; each question gets its route.
@@ -322,6 +327,8 @@ class CompanionManager(QObject):
             capture_screen=self._capture_cursor_screen_for_driving,
             say_line=self._say_short_line,
             results_folder=Path.home() / "Documents" / "Spooky",
+            refresh_account=self.refresh_account_in_background,
+            task_recovery_store=TaskRecoveryStore(TASK_RECOVERY_DIRECTORY),
         )
         self.tour_card = TourCard()
         self.top_layer_keeper.keep_on_top(self.tour_card)
@@ -497,7 +504,7 @@ class CompanionManager(QObject):
             try:
                 httpx.post(email_signup_url, json={"email": trimmed_email}, timeout=15)
             except Exception as error:
-                logger.warning("Email signup failed: %s", error)
+                logger.warning("Email signup failed (%s)", type(error).__name__)
 
         threading.Thread(target=post_email, name="email-signup", daemon=True).start()
 
@@ -525,11 +532,25 @@ class CompanionManager(QObject):
         threading.Thread(target=run_request, name="spooky-account", daemon=True).start()
 
     def refresh_account_in_background(self) -> None:
+        if not self.spooky_account.is_signed_in:
+            return
         self.run_account_request_in_background(
             self.spooky_account.refresh_status,
             on_success=lambda account_status: None,
-            on_failure=lambda error: logger.info("Could not refresh the account: %s", error),
+            on_failure=lambda error: logger.info("Could not refresh the account (%s)", type(error).__name__),
         )
+
+    def _report_task_status_in_background(self, task_id: str, status: str) -> None:
+        if not self.spooky_account.is_signed_in:
+            return
+
+        def report() -> None:
+            try:
+                self.spooky_account.report_task_status(task_id, status)
+            except Exception as error:
+                logger.info("Could not update walkthrough status (%s)", type(error).__name__)
+
+        threading.Thread(target=report, name="walkthrough-status", daemon=True).start()
 
     def sign_out(self) -> None:
         self.set_hands_free_enabled(False)
@@ -635,7 +656,7 @@ class CompanionManager(QObject):
                     logger.info("Onboarding demo: no element to point at")
                     return
                 target_position = self._map_to_screen_point(cursor_screen_capture, parse_result.coordinate_in_screenshot_pixels)
-                logger.info("Onboarding demo: pointing at %r — %r", parse_result.element_label, parse_result.spoken_text)
+                logger.info("Onboarding demo: pointing at an element")
                 # Claude's comment becomes the bubble text instead of a random "right here!".
                 self.main_thread_invoker.run_later(
                     lambda: self.buddy_overlay_window.navigate_to_screen_point(
@@ -732,7 +753,7 @@ class CompanionManager(QObject):
             self.microphone_capture.start()
             return True
         except MicrophoneUnavailableError as error:
-            logger.error("%s", error)
+            logger.error("Microphone unavailable (%s)", type(error).__name__)
             self.user_facing_error.emit(str(error))
             if self.is_hands_free_enabled:
                 self.is_hands_free_enabled = False
@@ -746,7 +767,7 @@ class CompanionManager(QObject):
         try:
             ensure_wake_word_model(self.wake_word_model_url)
         except Exception as error:
-            logger.warning("Couldn't download the \"hey spooky\" model yet: %s", error)
+            logger.warning("Couldn't download the \"hey spooky\" model yet (%s)", type(error).__name__)
 
     def _handle_wake_word_spotter_ready(self) -> None:
         self.voice_status_pill.set_wake_word_ready(True)
@@ -1003,7 +1024,7 @@ class CompanionManager(QObject):
             self._schedule_transient_hide_if_needed()
             return
 
-        logger.info("Companion received transcript: %s", final_transcript)
+        logger.info("Companion received a transcript (%d characters)", len(final_transcript))
         self.unanswered_hands_free_transcript = final_transcript if was_hands_free_turn else None
         self._answer_question(final_transcript, question_finished_time=self.question_finished_time)
 
@@ -1022,10 +1043,23 @@ class CompanionManager(QObject):
                 self._set_voice_state(CompanionVoiceState.IDLE)
                 self._schedule_transient_hide_if_needed()
             return
-        if is_resume_request(question_text) and self.walkthrough_controller.resume_saved():
+        if is_resume_request(question_text):
+            account_status = self.spooky_account.account_status if self.spooky_account is not None else None
+            if account_status is not None and not account_status.is_pro and self.walkthrough_controller.has_resumable_walkthrough():
+                self._say_short_line("Resuming a guided task uses a Pro task credit. You can see the Pro plan in the Spooky panel.")
+                return
+            if self.walkthrough_controller.resume_saved():
+                return
+        is_walkthrough_start = is_explicit_walkthrough_request(question_text)
+        account_status = self.spooky_account.account_status if self.spooky_account is not None else None
+        if is_walkthrough_start and account_status is not None and not account_status.is_pro:
+            self._say_short_line("Guided tasks use Pro task credits. You can see the Pro plan in the Spooky panel.")
             return
         self._send_transcript_to_claude_with_screenshot(
-            question_text, question_finished_time=question_finished_time, is_typed_question=is_typed_question
+            question_text,
+            question_finished_time=question_finished_time,
+            is_typed_question=is_typed_question,
+            is_walkthrough_start=is_walkthrough_start,
         )
 
     # MARK: - Dictation and writing into other apps
@@ -1064,7 +1098,7 @@ class CompanionManager(QObject):
                     text = choose_cleaned_text(text, self.claude_vision_client.clean_up_dictation(text))
                 except Exception as error:
                     # Their own words are still worth having.
-                    logger.warning("Dictation clean-up failed, using the words as heard: %s", error)
+                    logger.warning("Dictation clean-up failed, using the words as heard (%s)", type(error).__name__)
             else:
                 text = choose_cleaned_text(text, None)
             self._insert_text_into_front_app(text, self.dictation_target_window_handle)
@@ -1120,7 +1154,7 @@ class CompanionManager(QObject):
             self._cancel_current_dictation()
         self.unanswered_hands_free_transcript = None
         self._prepare_for_new_question()
-        logger.info("Companion received a typed question: %s", question_text)
+        logger.info("Companion received a typed question (%d characters)", len(question_text))
         self._answer_question(question_text, question_finished_time=time.monotonic(), is_typed_question=True)
 
     def _handle_transcription_error(self, transcription_session: StreamingTranscriptionSession, error: Exception) -> None:
@@ -1142,6 +1176,7 @@ class CompanionManager(QObject):
         self,
         transcript: str,
         is_walkthrough_step: bool = False,
+        is_walkthrough_start: bool = False,
         question_finished_time: float | None = None,
         is_typed_question: bool = False,
     ) -> None:
@@ -1152,7 +1187,15 @@ class CompanionManager(QObject):
         self._set_voice_state(CompanionVoiceState.PROCESSING)
         # A walkthrough step carries its own ledger instead of the conversation, so step 50 costs what step 5 does.
         conversation_history_snapshot = [] if is_walkthrough_step else self._conversation_history_for_request()
-        model_route = self._pick_model_route(transcript, is_walkthrough_step)
+        walkthrough_task_id = (
+            self.walkthrough_controller.ledger.task_id
+            if is_walkthrough_step and self.walkthrough_controller.ledger
+            else str(uuid.uuid4()) if is_walkthrough_start else None
+        )
+        selected_model = self.user_preferences.selected_claude_model
+        account_status = self.spooky_account.account_status
+        question_model_choice = selected_model if account_status is None or account_status.is_pro else "claude-haiku-5-5"
+        model_route = self._pick_model_route(transcript, is_walkthrough_step, is_walkthrough_start)
         now = time.monotonic()
         response_timing = ResponseTiming(
             question_finished_time=question_finished_time,
@@ -1169,7 +1212,10 @@ class CompanionManager(QObject):
                 cancellation_event,
                 conversation_history_snapshot,
                 is_walkthrough_step,
+                is_walkthrough_start,
+                walkthrough_task_id,
                 model_route,
+                question_model_choice,
                 response_timing,
                 should_show_captions,
             ),
@@ -1188,14 +1234,14 @@ class CompanionManager(QObject):
         seconds_since_last_exchange = None if self.last_exchange_time is None else time.monotonic() - self.last_exchange_time
         return drop_stale_earlier_screens(self.conversation_history, seconds_since_last_exchange)
 
-    def _pick_model_route(self, transcript: str, is_walkthrough_step: bool) -> ModelRoute:
+    def _pick_model_route(self, transcript: str, is_walkthrough_step: bool, is_walkthrough_start: bool = False) -> ModelRoute:
         selected_model = self.user_preferences.selected_claude_model
-        if is_walkthrough_step:
-            # Each step has to find the right control on a new screen: always the sharper model.
+        if is_walkthrough_step or is_walkthrough_start:
+            # Task and walkthrough requests always use Sonnet, independent of the normal-question picker.
             model_route = ModelRoute(
-                model=model_for_pointing_checks(selected_model),
+                model=DEEP_MODEL,
                 effort=self.app_configuration.claude_effort,
-                reason="walkthrough step",
+                reason="task always uses Sonnet",
             )
         else:
             seconds_since_last_deep_question = (
@@ -1208,6 +1254,11 @@ class CompanionManager(QObject):
                 seconds_since_last_deep_question,
                 user_drew_on_screen=bool(self.pointer_trail_recorder.trail_points),
             )
+        account_status = self.spooky_account.account_status if self.spooky_account is not None else None
+        if account_status is not None and not account_status.is_pro and not is_walkthrough_step:
+            # Free accounts are Haiku-only. Keep Auto useful without letting the router
+            # choose a model the Worker will reject (or bill at Pro rates).
+            model_route = ModelRoute(model=FAST_MODEL, effort=model_route.effort, reason="Free plan: Haiku only")
         if model_route.is_deep:
             self.last_deep_question_time = time.monotonic()
         logger.info("Model: %s at %s effort (%s)", model_route.model, model_route.effort, model_route.reason)
@@ -1225,9 +1276,12 @@ class CompanionManager(QObject):
             self.buddy_overlay_window.show_buddy(play_welcome_message=False)
         self.buddy_overlay_window.cancel_navigation()
         self.drawing_board.clear_now()
-        logger.info("Walkthrough: asking for the next step (%s)", event_description)
+        logger.info("Walkthrough: requesting the next step")
         step_message = f"task ledger:\n{ledger.to_prompt_text()}\n\nwhat just happened: {event_description}"
-        self._send_transcript_to_claude_with_screenshot(step_message, is_walkthrough_step=True)
+        needs_task_credit = self.walkthrough_controller.consume_resume_task_credit()
+        self._send_transcript_to_claude_with_screenshot(
+            step_message, is_walkthrough_step=True, is_walkthrough_start=needs_task_credit
+        )
 
     def _stop_answer_for_walkthrough(self) -> None:
         """The user already did the step: whatever Spooky was still saying about it can stop."""
@@ -1240,7 +1294,7 @@ class CompanionManager(QObject):
             try:
                 self.elevenlabs_tts_client.speak_text(utterance)
             except Exception as error:
-                logger.error("ElevenLabs TTS error: %s", error)
+                logger.error("ElevenLabs TTS error (%s)", type(error).__name__)
 
         threading.Thread(target=speak, name="short-line", daemon=True).start()
 
@@ -1299,7 +1353,10 @@ class CompanionManager(QObject):
         cancellation_event: threading.Event,
         conversation_history_snapshot: list[ConversationExchange],
         is_walkthrough_step: bool,
+        is_walkthrough_start: bool,
+        walkthrough_task_id: str | None,
         model_route: ModelRoute,
+        question_model_choice: str,
         response_timing: ResponseTiming,
         should_show_captions: bool,
     ) -> None:
@@ -1410,13 +1467,18 @@ class CompanionManager(QObject):
                 # A walkthrough step is about the screen in front of them, and has to stay quick.
                 allow_web_search=not is_walkthrough_step,
                 # Only the question that started a walkthrough uses a credit, not every step.
-                request_kind=REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else REQUEST_KIND_QUESTION,
+                request_kind=(
+                    REQUEST_KIND_WALKTHROUGH_TASK if is_walkthrough_start else
+                    REQUEST_KIND_WALKTHROUGH_STEP if is_walkthrough_step else REQUEST_KIND_QUESTION
+                ),
+                task_id=walkthrough_task_id,
+                model_choice=None if is_walkthrough_step or is_walkthrough_start else question_model_choice,
             )
             if cancellation_event.is_set():
                 return
             speak_piece(speech_segmenter.take_final_segment(full_response_text), is_final_piece=True)
             streaming_speech.finish()
-            logger.info("Claude reply: %s", full_response_text)
+            logger.info("Claude reply received (%d characters)", len(full_response_text))
             if answer_so_far.has_visuals:
                 logger.info("Explained visually in %d spoken piece(s)", speech_segmenter.handed_out_segment_count)
 
@@ -1434,20 +1496,16 @@ class CompanionManager(QObject):
             if is_walkthrough_step:
                 self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.handle_step_reply(step_report))
             elif step_report is not None and step_report.step is not None:
-                self.main_thread_invoker.run_later(lambda: self.walkthrough_controller.start(step_report, transcript))
+                self.main_thread_invoker.run_later(
+                    lambda: self.walkthrough_controller.start(step_report, transcript, walkthrough_task_id)
+                )
             pointing = answer_so_far.pointing
             if pointing is not None and pointing.coordinate_in_screenshot_pixels is not None:
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, pointing.screen_number)
                 rough_target_position = self._map_to_screen_point(
                     target_screen_capture, pointing.coordinate_in_screenshot_pixels
                 )
-                logger.info(
-                    "Element pointing: %s -> (%d, %d) %r",
-                    pointing.coordinate_in_screenshot_pixels,
-                    rough_target_position.x(),
-                    rough_target_position.y(),
-                    pointing.element_label,
-                )
+                logger.info("Element pointing at screen %d", pointing.screen_number)
                 self.analytics.track_element_pointed(pointing.element_label)
                 self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
                 # Started from the main thread, which owns the pending-refinement count.
@@ -1461,12 +1519,12 @@ class CompanionManager(QObject):
                     )
                 )
             else:
-                logger.info("Element pointing: %s", pointing.element_label if pointing else "no element")
+                logger.info("Element pointing: %s", "yes" if pointing else "no")
                 if not answer_so_far.has_visuals:
                     # A plain spoken answer still fits if the user moves on, so nothing to watch.
                     self.main_thread_invoker.run_later(self.screen_change_watcher.stop_watching)
 
-            if not is_walkthrough_step:
+            if not is_walkthrough_step or is_walkthrough_start:
                 self.main_thread_invoker.run_later(
                     lambda: self._remember_exchange(transcript, spoken_text, tuple(labeled_images))
                 )
@@ -1479,17 +1537,19 @@ class CompanionManager(QObject):
             try:
                 self.elevenlabs_tts_client.speak_text(SCREEN_CHANGED_UTTERANCE)
             except Exception as error:
-                logger.error("ElevenLabs TTS error: %s", error)
+                logger.error("ElevenLabs TTS error (%s)", type(error).__name__)
         except ClaudeResponseCancelled:
             return
         except SpookyAccountError as error:
-            logger.info("The worker turned the question down: %s", error)
+            logger.info("The worker turned the request down (%s)", type(error).__name__)
             if streaming_speech is not None:
                 streaming_speech.stop()
+            if is_walkthrough_step and isinstance(error, OutOfQuestionsError):
+                self.main_thread_invoker.run_later(self.walkthrough_controller.pause_for_new_credit)
             if not cancellation_event.is_set():
                 self._explain_account_refusal(error)
         except Exception as error:
-            logger.exception("Companion response failed")
+            logger.error("Companion response failed (%s)", type(error).__name__)
             self.analytics.track_response_error(str(error))
             if streaming_speech is not None:
                 streaming_speech.stop()
@@ -1498,6 +1558,9 @@ class CompanionManager(QObject):
         finally:
             if cancellation_event.is_set() and streaming_speech is not None:
                 streaming_speech.stop()
+            if not is_walkthrough_step:
+                # The question or walkthrough-start reservation may have committed or been refunded.
+                self.main_thread_invoker.run_later(self.refresh_account_in_background)
             if not cancellation_event.is_set():
                 self.main_thread_invoker.run_later(lambda: self._finish_response(cancellation_event))
 
@@ -1519,7 +1582,7 @@ class CompanionManager(QObject):
             # Speech needs no credit, so even "you're out of questions" is said in Spooky's own voice.
             self.elevenlabs_tts_client.speak_text(utterance)
         except Exception as error:
-            logger.info("Spooky's voice is unavailable (%s); using the Windows voice", error)
+            logger.info("Spooky's voice is unavailable (%s); using the Windows voice", type(error).__name__)
             speak_with_windows_system_voice(utterance)
 
     def _acknowledge_if_still_waiting(self, streaming_speech: StreamingSpeech, cancellation_event: threading.Event) -> None:
@@ -1669,6 +1732,19 @@ class CompanionManager(QObject):
         self.user_memory.forget_everything()
         self.conversation_history = []
         logger.info("Memory: forgot everything, as the user asked")
+
+    def delete_account_local_data(self) -> None:
+        """Clear local user context after the Worker has deleted the account."""
+        self.action_center.stop_everything()
+        if self.action_center.task_recovery_store is not None:
+            self.action_center.task_recovery_store.clear()
+        self.walkthrough_controller.stop(announce=False)
+        self.user_memory.forget_everything()
+        self.conversation_history = []
+        try:
+            WALKTHROUGH_LEDGER_FILE_PATH.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("Could not remove the saved walkthrough after account deletion: %s", type(error).__name__)
 
     def _show_caption(self, cancellation_event: threading.Event, piece_text: str, speech_timing: SpeechTiming) -> None:
         if not cancellation_event.is_set():

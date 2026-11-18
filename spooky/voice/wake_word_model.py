@@ -60,7 +60,7 @@ def ensure_wake_word_model(model_url: str) -> Path:
         model_directory = find_wake_word_model()
         if model_directory is not None:
             return model_directory
-        logger.info("Downloading the offline \"hey spooky\" model (41 MB, once) from %s", model_url)
+        logger.info("Downloading the offline \"hey spooky\" model (41 MB, once)")
         return download_wake_word_model(model_url, CACHED_MODELS_DIRECTORY)
 
 
@@ -93,7 +93,7 @@ def install_wake_word_model_zip(zip_path: Path, models_directory: Path, expected
         if installed_model_directory.exists():
             shutil.rmtree(installed_model_directory)
         os.replace(unpacked_model_directory, installed_model_directory)
-        logger.info("Offline \"hey spooky\" model ready at %s", installed_model_directory)
+        logger.info("Offline \"hey spooky\" model ready")
         return installed_model_directory
     finally:
         shutil.rmtree(unpacking_directory, ignore_errors=True)

@@ -71,9 +71,9 @@ def test_a_model_picked_by_hand_always_wins():
     assert route_question("who wrote hamlet", DEEP_MODEL, "low").reason == "chosen in the panel"
 
 
-def test_pointing_checks_and_walkthrough_steps_use_the_deep_model_on_auto():
+def test_pointing_checks_and_walkthrough_steps_always_use_the_deep_model():
     assert model_for_pointing_checks(AUTO_MODEL_CHOICE) == DEEP_MODEL
-    assert model_for_pointing_checks(FAST_MODEL) == FAST_MODEL
+    assert model_for_pointing_checks(FAST_MODEL) == DEEP_MODEL
 
 
 def test_first_word_line_splits_the_wait_into_stages():

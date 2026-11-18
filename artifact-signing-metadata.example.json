@@ -1,0 +1,5 @@
+{
+  "Endpoint": "https://<region>.codesigning.azure.net/",
+  "CodeSigningAccountName": "<your-artifact-signing-account>",
+  "CertificateProfileName": "<your-public-trust-profile>"
+}

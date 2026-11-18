@@ -26,7 +26,6 @@ export async function forwardToAnthropic(requestBodyText: string, incomingHeader
 
   if (!response.ok) {
     const errorBody = await response.text();
-    console.error(`[/v1/messages] Anthropic API error ${response.status}: ${errorBody}`);
     return new Response(errorBody, {
       status: response.status,
       headers: { "content-type": "application/json" },
@@ -50,7 +49,6 @@ export async function fetchAssemblyAIToken(env: Env): Promise<Response> {
 
   if (!response.ok) {
     const errorBody = await response.text();
-    console.error(`[/transcribe-token] AssemblyAI token error ${response.status}: ${errorBody}`);
     return new Response(errorBody, {
       status: response.status,
       headers: { "content-type": "application/json" },
@@ -84,7 +82,6 @@ export async function forwardToElevenLabs(
 
   if (!response.ok) {
     const errorBody = await response.text();
-    console.error(`[${requestUrl.pathname}] ElevenLabs API error ${response.status}: ${errorBody}`);
     return new Response(errorBody, {
       status: response.status,
       headers: { "content-type": "application/json" },

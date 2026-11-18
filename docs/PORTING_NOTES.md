@@ -22,7 +22,7 @@ Source: [farzaa/clicky](https://github.com/farzaa/clicky) as of 2026-10-21 (the 
 | `AppleSpeechTranscriptionProvider.swift` | `voice/transcription/windows_speech_provider.py` | Apple Speech → Windows WinRT SpeechRecognizer |
 | `ClaudeAPI.swift` | `spooky/ai/claude_vision_client.py` | Hand-written SSE → official `anthropic` SDK streaming; TLS warmup kept |
 | `ElevenLabsTTSClient.swift` | `spooky/voice/elevenlabs_tts_client.py` | MP3 + AVAudioPlayer → raw PCM played through a sounddevice output stream (`voice/speaker_output.py`, which turns Spooky down while the user talks over it) |
-| `ClickyAnalytics.swift` | `spooky/core/analytics.py` | Same event names; your own PostHog key, or log only |
+| `ClickyAnalytics.swift` | `spooky/core/analytics.py` | Same event names; optional PostHog with a random install ID and content-free event properties |
 | `WindowPositionManager.swift` | `spooky/core/windows_permissions.py` | Only the microphone needs a permission on Windows |
 | `AppBundleConfiguration.swift` | `spooky/core/app_configuration.py` | Info.plist keys → `.env` |
 | `DesignSystem.swift` | `spooky/ui/design_system.py` + panel style sheet | Only the tokens the UI uses |

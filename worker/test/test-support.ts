@@ -9,7 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { D1Database, D1PreparedStatement, Env } from "../src/environment.ts";
 import worker from "../src/index.ts";
 
-const MIGRATION_SQL = readFileSync(new URL("../migrations/0001_accounts.sql", import.meta.url), "utf-8");
+const MIGRATION_SQL = ["0001_accounts.sql", "0002_billing_ledger.sql", "0003_admin_audit.sql", "0004_stripe_reconciliation.sql", "0005_operational_events.sql", "0006_system_settings.sql", "0007_provider_usage.sql", "0008_owner_alerts.sql", "0009_provider_cost_budget.sql"]
+  .map((migrationFileName) => readFileSync(new URL(`../migrations/${migrationFileName}`, import.meta.url), "utf-8"));
 
 export interface TestDatabase extends D1Database {
   sqlite: DatabaseSync;
@@ -17,7 +18,10 @@ export interface TestDatabase extends D1Database {
 
 export function createTestDatabase(): TestDatabase {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(MIGRATION_SQL);
+  sqlite.exec("PRAGMA foreign_keys = ON");
+  for (const migrationSql of MIGRATION_SQL) {
+    sqlite.exec(migrationSql);
+  }
 
   function makeStatement(query: string, boundValues: unknown[]): D1PreparedStatement {
     const sqliteValues = boundValues.map((boundValue) => (boundValue === undefined ? null : boundValue)) as never[];
@@ -54,6 +58,8 @@ export function createTestEnv(overrides: Partial<Env> = {}): Env & { DB: TestDat
     STRIPE_SECRET_KEY: "rk_test_owner",
     STRIPE_WEBHOOK_SECRET: TEST_STRIPE_WEBHOOK_SECRET,
     STRIPE_PRO_PRICE_ID: TEST_STRIPE_PRO_PRICE_ID,
+    STRIPE_TAX_ENABLED: "true",
+    STRIPE_ALLOWED_COUNTRIES: "US",
     ...overrides,
   } as Env & { DB: TestDatabase };
 }
@@ -109,14 +115,17 @@ export function createFakeMailbox() {
 }
 
 export function claudeStreamResponse(): Response {
-  return new Response("event: message_start\ndata: {}\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+  return new Response(
+    'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello."}}\n\n',
+    { status: 200, headers: { "content-type": "text/event-stream" } }
+  );
 }
 
 export async function callWorker(
   env: Env,
   method: string,
   path: string,
-  options: { body?: unknown; bodyText?: string; headers?: Record<string, string> } = {}
+  options: { body?: unknown; bodyText?: string; headers?: Record<string, string>; country?: string } = {}
 ): Promise<Response> {
   const requestHeaders: Record<string, string> = { "cf-connecting-ip": "203.0.113.7", ...options.headers };
   let bodyText = options.bodyText;
@@ -124,7 +133,9 @@ export async function callWorker(
     bodyText = JSON.stringify(options.body);
     requestHeaders["content-type"] = "application/json";
   }
-  return worker.fetch(new Request(`http://localhost:8787${path}`, { method, headers: requestHeaders, body: bodyText }), env);
+  const request = new Request(`http://localhost:8787${path}`, { method, headers: requestHeaders, body: bodyText });
+  Object.defineProperty(request, "cf", { value: { country: options.country ?? "US" } });
+  return worker.fetch(request, env);
 }
 
 /** Signs an address in through /auth/start and /auth/verify and returns the session token. */

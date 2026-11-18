@@ -223,7 +223,7 @@ class HandsFreeListener:
                 elif turn_event == TurnEvent.TURN_ENDED:
                     # Talking stopped and nobody said "hey spooky": forget it.
                     if SHOULD_LOG_WAKE_WORD_CHECKS:
-                        logger.info("Wake word check, no phrase: %r", self.wake_word_spotter.text_heard_since_reset)
+                        logger.info("Wake word check ended without the phrase")
                     self.stage = ListeningStage.WAITING
                     self.checked_chunks.clear()
             else:
@@ -279,7 +279,7 @@ class HandsFreeListener:
         chunks_to_send = [chunk.echo_cancelled_audio for chunk in self.checked_chunks][-CHUNKS_BEFORE_WAKE_WORD_TO_SEND:]
         wake_phrase_level = max(_chunk_level(chunk) for chunk in chunks_to_send[-WAKE_PHRASE_LEVEL_CHUNK_COUNT:])
         if SHOULD_LOG_WAKE_WORD_CHECKS:
-            logger.info("Wake word check, heard it: %r", self.wake_word_spotter.text_heard_since_reset)
+            logger.info("Wake word phrase detected")
         self.turn_detector.start_turn_at_level(wake_phrase_level)
         self.stage = ListeningStage.IN_TURN
         self.buffered_turn_chunks = chunks_to_send

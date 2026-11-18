@@ -45,4 +45,4 @@ def set_start_with_windows(enabled: bool) -> None:
                 except FileNotFoundError:
                     pass
     except OSError as error:
-        logger.warning("Could not change start with Windows: %s", error)
+        logger.warning("Could not change start with Windows (%s)", type(error).__name__)

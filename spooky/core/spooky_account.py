@@ -93,6 +93,15 @@ class AccountStatus:
     usage_resets_at: str
     # False when the worker has no Stripe keys yet.
     can_upgrade: bool = True
+    question_credits_left_today: int = 0
+    question_credits_per_day: int = 0
+    task_credits_left: int = 0
+    task_credits_per_month: int = 0
+    task_credits_left_today: int = 0
+    task_credits_per_day: int = 0
+    renewal_at: str | None = None
+    subscription_status: str | None = None
+    cancel_at_period_end: bool = False
 
     @property
     def is_pro(self) -> bool:
@@ -112,6 +121,15 @@ class AccountStatus:
             questions_left_this_month=account_json["questions_left_this_month"],
             usage_resets_at=account_json["usage_resets_at"],
             can_upgrade=can_upgrade,
+            question_credits_left_today=account_json.get("question_credits_left_today", 0),
+            question_credits_per_day=account_json.get("question_credits_per_day", 0),
+            task_credits_left=account_json.get("task_credits_left", 0),
+            task_credits_per_month=account_json.get("task_credits_per_month", 0),
+            task_credits_left_today=account_json.get("task_credits_left_today", 0),
+            task_credits_per_day=account_json.get("task_credits_per_day", 0),
+            renewal_at=account_json.get("renewal_at"),
+            subscription_status=account_json.get("subscription_status"),
+            cancel_at_period_end=account_json.get("cancel_at_period_end", False),
         )
 
 
@@ -196,14 +214,16 @@ class SpookyAccount:
         self._call_worker("POST", "/auth/start", {"email": email.strip()})
 
     def verify_sign_in_code(self, email: str, code: str) -> AccountStatus:
-        response_body = self._call_worker("POST", "/auth/verify", {"email": email.strip(), "code": code.strip()})
+        response_body = self._call_worker(
+            "POST", "/auth/verify", {"email": email.strip(), "code": code.strip(), "device_label": "Spooky for Windows"}
+        )
         account_status = AccountStatus.from_worker_json(response_body["account"])
         with self.state_lock:
             self.session_token = response_body["session_token"]
             self.signed_in_email = account_status.email
             self.account_status = account_status
         self._save_session()
-        logger.info("Signed in as %s (%s plan)", account_status.email, account_status.plan)
+        logger.info("Signed in (%s plan)", account_status.plan)
         self._notify_change_listeners()
         return account_status
 
@@ -225,9 +245,42 @@ class SpookyAccount:
     def create_billing_portal_url(self) -> str:
         return self._call_worker("POST", "/billing/portal")["url"]
 
+    def report_task_status(self, task_id: str, status: str) -> None:
+        self._call_worker("POST", "/tasks/status", {"task_id": task_id, "status": status})
+
+    def list_sessions(self) -> list[dict]:
+        return self._call_worker("GET", "/account/sessions").get("sessions", [])
+
+    def revoke_session(self, session_id: str) -> bool:
+        return bool(self._call_worker("POST", "/account/sessions/revoke", {"session_id": session_id}).get("revoked"))
+
+    def revoke_other_sessions(self) -> int:
+        return int(self._call_worker("POST", "/account/sessions/revoke-others", {}).get("revoked_count", 0))
+
+    def delete_account(self) -> dict:
+        result = self._call_worker("POST", "/account/delete", {})
+        self._forget_session()
+        logger.info("Account deleted")
+        return result
+
     def sign_out(self) -> None:
         logger.info("Signed out")
+        with self.state_lock:
+            token = self.session_token
+        if token:
+            # Revoke remotely without holding the tray UI open for a network round trip.
+            threading.Thread(target=self._revoke_server_session, args=(token,), daemon=True).start()
         self._forget_session()
+
+    def _revoke_server_session(self, token: str) -> None:
+        request_headers = {}
+        if self.app_configuration.worker_app_secret:
+            request_headers["x-spooky-app-secret"] = self.app_configuration.worker_app_secret
+        request_headers["authorization"] = f"Bearer {token}"
+        try:
+            self.http_client.post(f"{self.app_configuration.worker_base_url}/auth/revoke", headers=request_headers)
+        except httpx.HTTPError as error:
+            logger.info("Could not revoke the signed-out session remotely: %s", type(error).__name__)
 
     def _call_worker(self, method: str, path: str, json_body: dict | None = None) -> dict:
         try:
@@ -244,7 +297,7 @@ class SpookyAccount:
         if response.status_code >= 300:
             account_error = account_error_from_worker_response(response.status_code, response_body)
             if account_error is None:
-                logger.warning("Worker %s %s failed (%d): %s", method, path, response.status_code, str(response_body)[:300])
+                logger.warning("Worker %s %s failed (HTTP %d)", method, path, response.status_code)
                 raise SpookyAccountError(f"Spooky's server had a problem (HTTP {response.status_code}). Try again.")
             self.handle_worker_error(account_error)
             raise account_error
@@ -273,7 +326,7 @@ class SpookyAccount:
             )
         except OSError as error:
             # Still signed in for this run; the user signs in again next launch.
-            logger.warning("Could not save the session: %s", error)
+            logger.warning("Could not save the session (%s)", type(error).__name__)
 
     def _load_saved_session(self) -> None:
         try:
@@ -281,7 +334,7 @@ class SpookyAccount:
         except FileNotFoundError:
             return
         except (OSError, ValueError) as error:
-            logger.warning("Could not read the saved session: %s", error)
+            logger.warning("Could not read the saved session (%s)", type(error).__name__)
             return
         if saved_account.get("workerUrl") != self.app_configuration.worker_base_url:
             # Signed in on another worker (a local test one, say): its token means nothing here.
@@ -291,7 +344,7 @@ class SpookyAccount:
             protected_token = base64.b64decode(saved_account["protectedSessionToken"])
             self.session_token = unprotect_for_current_windows_user(protected_token).decode("utf-8")
         except (KeyError, ValueError, OSError) as error:
-            logger.warning("Saved session can't be read on this PC: %s", error)
+            logger.warning("Saved session can't be read on this PC (%s)", type(error).__name__)
             return
         self.signed_in_email = saved_account.get("email")
 
@@ -303,5 +356,5 @@ class SpookyAccount:
         try:
             self.account_file_path.unlink(missing_ok=True)
         except OSError as error:
-            logger.warning("Could not delete the saved session: %s", error)
+            logger.warning("Could not delete the saved session (%s)", type(error).__name__)
         self._notify_change_listeners()

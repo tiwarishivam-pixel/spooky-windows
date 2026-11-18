@@ -72,5 +72,5 @@ def is_default_speaker_silent() -> bool:
         finally:
             comtypes.CoUninitialize()
     except Exception as error:
-        logger.debug("Couldn't read the speaker state: %s", error)
+        logger.debug("Couldn't read the speaker state (%s)", type(error).__name__)
         return False

@@ -11,6 +11,7 @@ Sections (same order as the macOS panel):
                 and never in proxy mode, where signing in already asks for the email)
   permissions   microphone (the only permission Windows needs)
   settings      Show Spooky toggle, speech-to-text provider, model picker
+  support       optional email button (SPOOKY_SUPPORT_EMAIL)
   feedback      optional link button (SPOOKY_FEEDBACK_URL)
   footer        Quit Spooky, Watch Onboarding Again
 
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -53,7 +55,7 @@ PANEL_CORNER_RADIUS = 14
 PANEL_BACKGROUND_COLOR = QColor(24, 24, 27)
 PERMISSION_POLL_INTERVAL_MILLISECONDS = 1500
 # Matches the Pro plan on the website and the Stripe price.
-PRO_PLAN_PRICE_TEXT = "$20 a month"
+PRO_PLAN_PRICE_TEXT = "$19 a month"
 
 PANEL_STYLE_SHEET = """
 QLabel { color: #E4E4E7; font-family: 'Segoe UI'; font-size: 12px; }
@@ -107,6 +109,27 @@ def _format_reset_date(usage_resets_at: str) -> str:
     except ValueError:
         return "the 1st"
     return f"{reset_moment:%B} {reset_moment.day}"
+
+
+def _account_limit_messages(account_status) -> tuple[str, ...]:
+    """Explicitly say why a request is paused and when that allowance returns."""
+    messages = []
+    if account_status.is_pro:
+        if account_status.questions_left_this_month == 0:
+            reset_date = _format_reset_date(account_status.renewal_at or account_status.usage_resets_at)
+            messages.append(f"You've used this cycle's question credits. They reset {reset_date}.")
+        elif account_status.question_credits_left_today == 0:
+            messages.append("You've reached today's Pro question-credit limit. It resets at 00:00 UTC.")
+        if account_status.task_credits_left_today == 0 and account_status.task_credits_left > 0:
+            messages.append("Today's task credit is used. Another is available at 00:00 UTC.")
+    elif account_status.is_out_of_questions:
+        messages.append(f"You've used this month's free question credits. They reset {_format_reset_date(account_status.usage_resets_at)}.")
+    elif account_status.question_credits_left_today == 0:
+        messages.append(
+            f"You've reached today's free question-credit limit. It resets at 00:00 UTC; "
+            f"{account_status.questions_left_this_month} monthly credits remain."
+        )
+    return tuple(messages)
 
 
 def _make_button(text: str, object_name: str | None = None) -> QPushButton:
@@ -229,6 +252,8 @@ class CompanionPanelWindow(QWidget):
             self._add_email_and_start_section()
         self._add_permissions_section()
         self._add_settings_section()
+        if self.companion_manager.app_configuration.support_email:
+            self._add_support_button()
         if self.companion_manager.app_configuration.feedback_url:
             self._add_feedback_button()
         self._add_footer()
@@ -427,7 +452,23 @@ class CompanionPanelWindow(QWidget):
         if account_status is None:
             self.panel_layout.addWidget(_make_label("Checking your plan…", "mutedText"))
         elif account_status.is_pro:
-            self.panel_layout.addWidget(_make_label("Unlimited questions.", "mutedText"))
+            renewal_text = (
+                f" · renews { _format_reset_date(account_status.renewal_at) }"
+                if account_status.renewal_at and not account_status.cancel_at_period_end
+                else " · ends at the paid period end" if account_status.cancel_at_period_end else ""
+            )
+            self.panel_layout.addWidget(
+                _make_label(
+                    f"{account_status.questions_left_this_month} of {account_status.questions_per_month} question credits this cycle · "
+                    f"{account_status.question_credits_left_today} of {account_status.question_credits_per_day} today (resets 00:00 UTC)\n"
+                    f"{account_status.task_credits_left} of {account_status.task_credits_per_month} task credits · "
+                    f"{account_status.task_credits_left_today} available today · "
+                    f"{ 'payment retrying' if account_status.subscription_status == 'past_due' else 'Pro active' }{renewal_text}",
+                    "mutedText",
+                )
+            )
+            for message in _account_limit_messages(account_status):
+                self.panel_layout.addWidget(_make_label(message, "warningText"))
             manage_plan_button = _make_button("Manage plan")
             manage_plan_button.clicked.connect(
                 lambda: self._open_billing_page(manage_plan_button, spooky_account.create_billing_portal_url, "")
@@ -435,15 +476,14 @@ class CompanionPanelWindow(QWidget):
             self.panel_layout.addWidget(manage_plan_button)
         else:
             reset_date_text = _format_reset_date(account_status.usage_resets_at)
-            if account_status.is_out_of_questions:
-                self.panel_layout.addWidget(
-                    _make_label(f"You've used all {account_status.questions_per_month} free questions. More on {reset_date_text}.", "warningText")
-                )
+            for message in _account_limit_messages(account_status):
+                self.panel_layout.addWidget(_make_label(message, "warningText"))
             else:
                 self.panel_layout.addWidget(
                     _make_label(
-                        f"{account_status.questions_left_this_month} of {account_status.questions_per_month} free "
-                        f"questions left this month. More on {reset_date_text}.",
+                        f"{account_status.questions_left_this_month} of {account_status.questions_per_month} free question credits left this month · "
+                        f"{account_status.question_credits_left_today} of {account_status.question_credits_per_day} today (resets 00:00 UTC).\n"
+                        f"Resets {reset_date_text}; free accounts have no task credits.",
                         "mutedText",
                     )
                 )
@@ -464,6 +504,15 @@ class CompanionPanelWindow(QWidget):
         sign_out_button.clicked.connect(self._sign_out)
         sign_out_row.addWidget(sign_out_button)
         self.panel_layout.addLayout(sign_out_row)
+        device_button = _make_button("Manage signed-in devices", "linkButton")
+        device_button.clicked.connect(lambda: self._load_device_sessions(device_button))
+        self.panel_layout.addWidget(device_button)
+        revoke_devices_button = _make_button("Sign out other devices", "linkButton")
+        revoke_devices_button.clicked.connect(lambda: self._confirm_revoke_other_sessions(revoke_devices_button))
+        self.panel_layout.addWidget(revoke_devices_button)
+        delete_button = _make_button("Delete account…", "linkButton")
+        delete_button.clicked.connect(lambda: self._confirm_account_deletion(delete_button))
+        self.panel_layout.addWidget(delete_button)
 
     def _open_billing_page(self, clicked_button: QPushButton, create_page_url, message_once_open: str) -> None:
         """Stripe Checkout or the Customer Portal, opened in the browser."""
@@ -478,6 +527,76 @@ class CompanionPanelWindow(QWidget):
         self.sign_in_email_draft = ""
         self._set_account_message("", is_error=False)
         self.companion_manager.sign_out()
+
+    def _load_device_sessions(self, button: QPushButton) -> None:
+        account = self.companion_manager.spooky_account
+        if account is None:
+            return
+        self._start_account_request(
+            button,
+            "Loading…",
+            account.list_sessions,
+            lambda sessions: self._show_device_sessions(button, sessions),
+        )
+
+    def _show_device_sessions(self, button: QPushButton, sessions: list[dict]) -> None:
+        if not sessions:
+            message = "There are no active device sessions."
+        else:
+            lines = []
+            for session in sessions:
+                current = " (this device)" if session.get("current") else ""
+                label = session.get("device_label") or "Spooky app"
+                issued = session.get("issued_at")
+                if issued:
+                    label += f" · signed in {datetime.fromtimestamp(issued).strftime('%b %d, %Y')}"
+                lines.append(f"• {label}{current}")
+            message = "\n".join(lines)
+        QMessageBox.information(self, "Signed-in devices", message)
+
+    def _confirm_revoke_other_sessions(self, button: QPushButton) -> None:
+        account = self.companion_manager.spooky_account
+        if account is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Sign out other devices?",
+            "Other signed-in devices will need to sign in again. This device stays signed in.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_account_request(
+            button,
+            "Signing out…",
+            account.revoke_other_sessions,
+            lambda count: self._set_account_message(f"Signed out {count} other device session(s).", is_error=False),
+        )
+
+    def _confirm_account_deletion(self, button: QPushButton) -> None:
+        account = self.companion_manager.spooky_account
+        if account is None:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Delete Spooky account?",
+            "This cancels Pro immediately and permanently deletes your Spooky account, credits, and app data. Billing records Stripe must retain may remain there. This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._start_account_request(
+            button,
+            "Deleting…",
+            account.delete_account,
+            lambda _result: self._finish_account_deletion(),
+        )
+
+    def _finish_account_deletion(self) -> None:
+        self.companion_manager.delete_account_local_data()
+        self._set_account_message("Account and local conversation data deleted.", is_error=False)
 
     def _start_account_request(self, clicked_button: QPushButton, busy_text: str, account_request, on_success) -> None:
         """Runs the account call in the background, with the button showing it's busy meanwhile."""
@@ -602,15 +721,30 @@ class CompanionPanelWindow(QWidget):
 
         self.panel_layout.addWidget(_make_label("Model", word_wrap=False))
         model_row = QHBoxLayout()
-        for model_id, model_display_name in AVAILABLE_CLAUDE_MODELS.items():
+        account = self.companion_manager.spooky_account
+        account_status = account.account_status if account is not None else None
+        is_free_proxy_account = self.companion_manager.app_configuration.is_using_worker_proxy and (
+            account_status is None or not account_status.is_pro
+        )
+        selectable_models = (
+            {"claude-haiku-5-5": AVAILABLE_CLAUDE_MODELS["claude-haiku-5-5"]}
+            if is_free_proxy_account
+            else AVAILABLE_CLAUDE_MODELS
+        )
+        selected_model = self.companion_manager.selected_claude_model
+        if selected_model not in selectable_models:
+            selected_model = "claude-haiku-5-5"
+        for model_id, model_display_name in selectable_models.items():
             short_model_name = model_display_name.split(" (")[0]
-            is_selected_model = model_id == self.companion_manager.selected_claude_model
+            is_selected_model = model_id == selected_model
             model_button = _make_button(short_model_name, "selectedModelButton" if is_selected_model else None)
             model_button.clicked.connect(
                 lambda checked=False, chosen_model_id=model_id: self._select_model(chosen_model_id)
             )
             model_row.addWidget(model_button)
         self.panel_layout.addLayout(model_row)
+        if is_free_proxy_account:
+            self.panel_layout.addWidget(_make_label("Pro unlocks Auto and Sonnet; guided tasks also use Pro credits.", "mutedText"))
         self._add_memory_row()
 
     def _add_choice_row(self, label_text: str, choices: list, current_value, on_chosen) -> None:
@@ -662,6 +796,13 @@ class CompanionPanelWindow(QWidget):
         feedback_button = _make_button("Got feedback? Bugs, ideas, anything")
         feedback_button.clicked.connect(lambda: webbrowser.open(self.companion_manager.app_configuration.feedback_url))
         self.panel_layout.addWidget(feedback_button)
+
+    def _add_support_button(self) -> None:
+        support_button = _make_button("Contact support")
+        support_button.clicked.connect(
+            lambda: webbrowser.open(f"mailto:{self.companion_manager.app_configuration.support_email}")
+        )
+        self.panel_layout.addWidget(support_button)
 
     def _add_footer(self) -> None:
         footer_row = QHBoxLayout()
