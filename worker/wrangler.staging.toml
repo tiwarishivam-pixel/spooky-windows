@@ -7,7 +7,7 @@ compatibility_date = "2024-01-01"
 [vars]
 ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
 # Set this to the Stripe TEST-mode $19/month price before testing Checkout.
-STRIPE_PRO_PRICE_ID = ""
+STRIPE_PRO_PRICE_ID = "price_1UdCumGgoDfKWtPFOw0XxBfq"
 # Set true and choose a temporary test-country allowlist only for staging tests.
 STRIPE_TAX_ENABLED = "false"
 STRIPE_ALLOWED_COUNTRIES = ""
