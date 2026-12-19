@@ -90,7 +90,8 @@ end;
 
 procedure InitializeWizard();
 begin
-  if FileExists(ExpandConstant('{app}\{#AppExeName}')) then begin
+  // The {app} constant is unavailable until the directory selection is finalized.
+  if FileExists(AddBackslash(WizardDirValue) + '{#AppExeName}') then begin
     if RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Spooky') then
       WizardSelectTasks('startatsignin')
     else

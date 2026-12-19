@@ -56,8 +56,9 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $folder = Join-Path $env:RUNNER_TEMP 'SpookySmoke'
-          $setup = Start-Process -FilePath .\dist\SpookySetup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$folder""" -WindowStyle Hidden -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "Setup failed with exit code $($setup.ExitCode)" }
+          $log = Join-Path $env:RUNNER_TEMP 'install.log'
+          $setup = Start-Process -FilePath .\dist\SpookySetup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$folder"" /LOG=""$log""" -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { Get-Content $log -Tail 35; throw "Setup failed with exit code $($setup.ExitCode)" }
           $check = Start-Process -FilePath (Join-Path $folder 'Spooky.exe') -ArgumentList '--check-install' -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Installed runtime failed with exit code $($check.ExitCode)" }
           $exe = Join-Path $folder 'Spooky.exe'
@@ -68,8 +69,19 @@ jobs:
           New-Item -ItemType Directory -Path $settings -Force | Out-Null
           $prefs = Join-Path $settings 'preferences.json'
           Set-Content $prefs '{"answerLength":"brief"}'
-          $upgrade = Start-Process -FilePath .\dist\SpookySetup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
-          if ($upgrade.ExitCode -ne 0 -or -not (Test-Path $exe)) { throw "Upgrade failed" }
+          # Simulate an updater handoff. Wait for setup itself, not the relaunched tray process.
+          $parent = Start-Process python -ArgumentList '-c "import time; time.sleep(5)"' -PassThru -WindowStyle Hidden
+          $upgrade = Start-Process -FilePath .\dist\SpookySetup.exe -ArgumentList "/SILENT /SP- /SUPPRESSMSGBOXES /NORESTART /SPOOKYUPDATE=$($parent.Id) /DIR=""$folder"" /LOG=""$log""" -WindowStyle Hidden -PassThru
+          if (-not $upgrade.WaitForExit(180000) -or $upgrade.ExitCode -ne 0 -or -not (Test-Path $exe)) {
+            Get-Content $log -Tail 35
+            throw "Upgrade failed"
+          }
+          Start-Sleep -Seconds 8
+          if (-not (Get-Process Spooky -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
+            Get-Content $log -Tail 20
+            Get-Content (Join-Path $settings 'spooky.log') -Tail 20 -ErrorAction SilentlyContinue
+            throw "Spooky did not reopen after the update"
+          }
           if ((Get-Content $prefs | ConvertFrom-Json).answerLength -ne 'brief') { throw "Preference lost" }
           Get-FileHash .\dist\SpookySetup.exe -Algorithm SHA256
 
