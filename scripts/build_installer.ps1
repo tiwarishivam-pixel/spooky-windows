@@ -26,6 +26,10 @@
     Sign Spooky.exe, the installer, and the uninstaller using Azure Artifact Signing.
     Requires Azure authentication, SignTool, the Artifact Signing dlib and metadata JSON.
 
+.PARAMETER Publish
+    Run offline tests and the packaged startup check, sign update metadata with the
+    release PC's local key, and publish the two tested assets through GitHub CLI.
+
 .PARAMETER SignToolPath
     Path to the Windows SDK signtool.exe. Auto-detected when -Sign is used.
 
@@ -46,6 +50,7 @@ param(
     [string]$SettingsFile = "",
     [string]$DeveloperEnvFile = "",
     [switch]$FreshVenv,
+    [switch]$Publish,
     [switch]$Sign,
     [string]$SignToolPath = "",
     [string]$ArtifactSigningDlibPath = "",
@@ -208,3 +213,17 @@ if ($Sign) {
 
 $installerFile = Get-Item (Join-Path $RepositoryRoot "dist\SpookySetup.exe")
 Write-Host ("Built {0}: Spooky {1}, {2:N1} MB" -f $installerFile.FullName, $appVersion, ($installerFile.Length / 1MB))
+
+if ($Publish) {
+    Push-Location $RepositoryRoot
+    try {
+        $pytest = Get-Content requirements.txt | Where-Object { $_ -match '^pytest==' }
+        Invoke-BuildCommand $BuildVenvPython @("-m", "pip", "install", $pytest)
+        Invoke-BuildCommand $BuildVenvPython @("-m", "pytest", "-q")
+        $check = Start-Process -FilePath (Join-Path $bundleDirectory "Spooky.exe") -ArgumentList "--check-install" -WindowStyle Hidden -Wait -PassThru
+        if ($check.ExitCode -ne 0) { throw "Packaged startup check failed." }
+        & (Join-Path $PSScriptRoot "sign_update.ps1") -Publish
+    } finally {
+        Pop-Location
+    }
+}

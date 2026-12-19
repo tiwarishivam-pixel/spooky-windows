@@ -2,6 +2,13 @@ name: Windows installer check
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - scripts/spooky_installer.iss
+      - spooky/core/updates.py
+      - spooky/ui/update_controller.py
 
 permissions:
   contents: read
@@ -53,6 +60,17 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "Setup failed with exit code $($setup.ExitCode)" }
           $check = Start-Process -FilePath (Join-Path $folder 'Spooky.exe') -ArgumentList '--check-install' -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Installed runtime failed with exit code $($check.ExitCode)" }
+          $exe = Join-Path $folder 'Spooky.exe'
+          $installed = (Get-Item $exe).VersionInfo.ProductVersion.Trim()
+          $expected = (Get-Item .\dist\SpookySetup.exe).VersionInfo.ProductVersion.Trim()
+          if ($installed -ne $expected) { throw "Unexpected version after installing" }
+          $settings = Join-Path $env:LOCALAPPDATA 'SpookyWindows'
+          New-Item -ItemType Directory -Path $settings -Force | Out-Null
+          $prefs = Join-Path $settings 'preferences.json'
+          Set-Content $prefs '{"answerLength":"brief"}'
+          $upgrade = Start-Process -FilePath .\dist\SpookySetup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0 -or -not (Test-Path $exe)) { throw "Upgrade failed" }
+          if ((Get-Content $prefs | ConvertFrom-Json).answerLength -ne 'brief') { throw "Preference lost" }
           Get-FileHash .\dist\SpookySetup.exe -Algorithm SHA256
 
       - uses: actions/upload-artifact@v4

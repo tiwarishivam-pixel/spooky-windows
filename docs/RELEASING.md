@@ -1,6 +1,6 @@
 # Releasing Spooky for Windows
 
-The [download page](../website/index.html) points to `https://github.com/tiwarishivam-pixel/spooky-windows/releases/latest/download/SpookySetup.exe`. It requires a public release with this exact asset name. Repository visibility and publishing are separate owner actions.
+The [public site](https://tiwarishivam-pixel.github.io/spooky-releases/) downloads `SpookySetup.exe` from the latest release of `tiwarishivam-pixel/spooky-releases`. Keep the source project private.
 
 ## What the installer does
 
@@ -8,7 +8,7 @@ The [download page](../website/index.html) points to `https://github.com/tiwaris
 - Adds a Start menu shortcut, and an optional "Start Spooky when I sign in to Windows" entry (off by default).
 - Registers a normal uninstaller under Settings > Apps. Uninstalling removes the program folder, the
   shortcut and the startup entry. App data persists. Remind users to remove their saved key before uninstalling.
-- Installing a new version over an old one stops a running Spooky first and replaces the whole program.
+- Close Spooky before upgrading a legacy installation. Automatic updates wait for Spooky to exit cleanly, preserve startup settings and reopen it after installation.
 - Puts the licence notices of everything bundled in `%LOCALAPPDATA%\Programs\Spooky\licenses`.
 
 The installer includes only public settings. Each person saves their own key after installing. No domain, login service or hosted backend is needed. Never embed a key in the site, installer or release settings.
@@ -29,7 +29,9 @@ A successful run still needs a separate real microphone, real API and upgrade te
 
 ## Each release
 
-1. Raise `version` in `pyproject.toml`. It becomes the version of `Spooky.exe`, of the installer and
+For routine releases on the configured signing PC, increase both versions and run `.\scripts\build_installer.ps1 -Publish`. This builds, tests, signs update metadata and publishes both files together with GitHub CLI. Add `-Sign` when Azure publisher signing is configured. Use the separate build and publishing steps below when testing manually. The private GitHub workflow also checks release changes on main, without access to the publisher key.
+
+1. Raise `version` in `pyproject.toml` and `__version__` in `spooky/__init__.py` together. This sets the version of `Spooky.exe`, of the installer and
    of the entry in Settings > Apps.
 2. Optional: to ship the offline "hey spooky" model inside the installer instead of downloading it on
    first use, put only its unpacked model folder in `models\` before building.
@@ -51,9 +53,14 @@ A successful run still needs a separate real microphone, real API and upgrade te
    generated uninstaller. It fails if signing inputs or Azure identity access are unavailable.
 4. In an isolated Windows profile, test a fresh install and upgrade. Check that first launch prompts for a key, typed questions work before downloading speech, an invalid replacement leaves the previous key intact, and removal blocks new Claude requests after restart. Verify screenshots on a harmless sample application.
 5. Test the explicit model download, interrupted setup and retry, microphone permissions, a soft question in Hindi, captions without a matching voice and hands-free mode. Check uninstall and retained app data.
-6. After approval, attach `dist\SpookySetup.exe` to a release of `tiwarishivam-pixel/spooky-windows`. Verify the download link anonymously and confirm its SHA-256 against the tested installer before publishing the site.
+6. On the release PC run `.\scripts\sign_update.ps1 -Publish` with the GitHub CLI authenticated as the owner. This signs the final Windows installer fingerprint and publishes both assets together to a new, higher version. Without the CLI, run `.\scripts\sign_update.ps1` and attach exactly `dist\SpookySetup.exe` and `dist\update.json` to one latest public release named `vX.Y.Z`. Leave the existing assets in place. Never replace a version in place.
+7. Download the two latest assets anonymously. Verify the manifest with `read_release` and call `release.matches(path)` on the downloaded EXE. Try an upgrade with an older updater-enabled installation. Check the tray version, preferences, model and startup choice after restart.
 
-People who already have Spooky update by downloading and running the new `SpookySetup.exe`.
+## Update trust and recovery
+
+The release PC stores a Windows DPAPI-protected P-256 key in the ignored `.spooky-signing/update.key`. Keep a secure backup of the release environment, including the Windows profile. The encrypted file alone does not transfer to a new PC. Never expose it in source control, a log, the website or a release. The app includes only the public verification key. Before retiring a key, sign a transition release containing the next public key with the existing key. Losing access to the signing key can require a manual reinstall.
+
+An installed 0.1.3+ copy polls `releases/latest/download/update.json` about 30 seconds after launch and every four hours. It verifies the ECDSA signature over the filename, version, size and SHA-256. Only higher stable versions are eligible. The installer is fetched from the matching version tag, staged under the user profile and verified again before execution. Failed checks leave the app running. The tray menu allows immediate checks, postponement and opt-out. To fix a bad release, publish a higher version with the correction. Source builds and CI smoke checks never update themselves.
 
 ## Code signing and the SmartScreen warning
 
@@ -73,4 +80,4 @@ powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -FreshVenv 
 With `-Sign`, the script signs and verifies `Spooky.exe`, then Inno Setup signs the installer and its
 generated uninstaller. The signing metadata example is in
 `artifact-signing-metadata.example.json`; the local `artifact-signing-metadata.json` is git-ignored.
-The unsigned build remains useful for local testing, but do not publish it as the launch installer.
+The initial preview discloses that Windows publisher signing is unavailable. The update signature is independent of Authenticode. For general availability complete publisher signing before generating the update manifest.

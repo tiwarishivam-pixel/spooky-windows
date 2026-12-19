@@ -9,6 +9,8 @@ from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from spooky.core.app_configuration import APP_DATA_DIRECTORY
+from spooky.core.updates import installed_copy
+from spooky.ui.update_controller import UpdateController
 from spooky.ui.buddy_overlay_window import CompanionVoiceState
 from spooky.core.companion_manager import CompanionManager
 from spooky.ui.companion_panel_window import CompanionPanelWindow
@@ -68,6 +70,10 @@ class SpookyTrayIcon(QSystemTrayIcon):
         open_logs_action = QAction("Open log folder", tray_menu)
         open_logs_action.triggered.connect(lambda: os.startfile(APP_DATA_DIRECTORY))
         tray_menu.addAction(open_logs_action)
+
+        if installed_copy():
+            tray_menu.addSeparator()
+            self.updater = UpdateController(self, tray_menu)
 
         tray_menu.addSeparator()
         quit_action = QAction("Quit Spooky", tray_menu)

@@ -18,8 +18,8 @@ AppName=Spooky
 AppVersion={#AppVersion}
 AppVerName=Spooky {#AppVersion}
 AppPublisher=Spooky
-AppPublisherURL=https://hellospooky.pages.dev
-AppSupportURL=https://hellospooky.pages.dev
+AppPublisherURL=https://tiwarishivam-pixel.github.io/spooky-releases/
+AppSupportURL=https://tiwarishivam-pixel.github.io/spooky-releases/#faq
 VersionInfoVersion={#AppVersion}
 ; "lowest" = install for the current user only, without asking for admin rights.
 ; {autopf} then means %LOCALAPPDATA%\Programs and {autoprograms} the user's Start menu.
@@ -41,8 +41,8 @@ OutputBaseFilename=SpookySetup
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
-; Spooky is stopped by the [Code] below before files are replaced, so Restart Manager has nothing to do.
-CloseApplications=no
+CloseApplications=yes
+RestartApplications=no
 #if defined(SignRelease)
 SignTool=AzureArtifactSigning
 SignedUninstaller=yes
@@ -55,8 +55,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "startatsignin"; Description: "Start Spooky when I sign in to Windows"; Flags: unchecked
 
 [InstallDelete]
-; An upgrade replaces the whole bundle, so DLLs an older version shipped do not linger.
-Type: filesandordirs; Name: "{app}\_internal"
+; Only clear the legacy runtime during a manual migration. During automatic
+; updates let Setup back up replaced files, so it can roll back a failed copy.
+Type: filesandordirs; Name: "{app}\_internal"; Check: not IsSpookyUpdate
 
 [Files]
 Source: "..\build\dist\Spooky\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -66,34 +67,47 @@ Source: "..\build\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Name: "{autoprograms}\Spooky"; Filename: "{app}\{#AppExeName}"; Comment: "Your AI buddy next to the cursor"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Spooky"; ValueData: """{app}\{#AppExeName}"""; Flags: uninsdeletevalue; Tasks: startatsignin
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Spooky"; ValueData: """{app}\{#AppExeName}"""; Flags: uninsdeletevalue; Tasks: startatsignin; Check: not IsSpookyUpdate
 ; Unticked on a reinstall: take away the entry an earlier install made.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Spooky"; Flags: deletevalue; Tasks: not startatsignin
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Spooky"; Flags: deletevalue; Tasks: not startatsignin; Check: not IsSpookyUpdate
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Start Spooky now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Flags: nowait skipifnotsilent; Check: IsSpookyUpdate
 
 [Code]
-// Spooky lives in the tray with hidden windows only, so it cannot be asked to close, and
-// its files stay locked while it runs. It saves preferences as they change, so ending it
-// loses nothing.
-procedure StopRunningSpooky();
-var
-  ResultCode: Integer;
+function OpenProcess(Access: Cardinal; Inherit: Boolean; PID: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsSpookyUpdate(): Boolean;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // taskkill returns before Windows has released the process's files.
-  Sleep(500);
+  Result := StrToIntDef(ExpandConstant('{param:SPOOKYUPDATE|0}'), 0) > 0;
+end;
+
+procedure InitializeWizard();
+begin
+  if FileExists(ExpandConstant('{app}\{#AppExeName}')) then begin
+    if RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Spooky') then
+      WizardSelectTasks('startatsignin')
+    else
+      WizardSelectTasks('!startatsignin');
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Parent: THandle;
 begin
-  StopRunningSpooky();
   Result := '';
-end;
-
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-begin
-  if CurUninstallStep = usUninstall then
-    StopRunningSpooky();
+  if not IsSpookyUpdate() then Exit;
+  Parent := OpenProcess($00100000, False, StrToInt(ExpandConstant('{param:SPOOKYUPDATE|0}')));
+  if Parent <> 0 then begin
+    if WaitForSingleObject(Parent, 30000) <> 0 then
+      Result := 'Spooky is still busy. Please try the update again later.';
+    CloseHandle(Parent);
+  end;
 end;

@@ -183,6 +183,15 @@ class UserPreferences:
         self.preferences_file_path.write_text(json.dumps(self.preference_values, indent=2), "utf-8")
 
     @property
+    def automatic_updates(self) -> bool:
+        return self.preference_values.get("automaticUpdates", True) is True
+
+    @automatic_updates.setter
+    def automatic_updates(self, enabled: bool) -> None:
+        self.preference_values["automaticUpdates"] = enabled
+        self._save()
+
+    @property
     def answer_length(self) -> str:
         saved = self.preference_values.get("answerLength")
         return saved if saved in ("brief", "balanced", "detailed") else "balanced"

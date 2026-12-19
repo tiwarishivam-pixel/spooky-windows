@@ -13,6 +13,7 @@ build/
 dist/
 release.env
 artifact-signing-metadata.json
+.spooky-signing/
 
 # Offline "hey spooky" model: bundled here by an installer build, never committed
 models/

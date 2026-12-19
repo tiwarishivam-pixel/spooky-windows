@@ -1,0 +1,42 @@
+<svg viewBox="0 0 480 480" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="body" cx=".39" cy=".25" r=".76" gradientTransform="translate(0 .035) scale(1 .99)">
+      <stop stop-color="white"/><stop offset=".3" stop-color="#f7ffff"/>
+      <stop offset=".56" stop-color="#d3f3ff"/><stop offset=".74" stop-color="#97c7ff"/>
+      <stop offset=".9" stop-color="#608afa"/><stop offset="1" stop-color="#334be5"/>
+    </radialGradient>
+    <linearGradient id="edge" x2=".35" y2="1">
+      <stop stop-color="#fff"/><stop offset=".55" stop-color="#c4e7ff"/><stop offset="1" stop-color="#4664f3"/>
+    </linearGradient>
+    <radialGradient id="base" cx=".45" cy="1" r=".52"><stop stop-color="#3243f2"/><stop offset=".55" stop-color="#6a79ff" stop-opacity=".75"/><stop offset="1" stop-color="#7a81fd" stop-opacity="0"/></radialGradient>
+    <linearGradient id="eye" x2=".24" y2="1"><stop stop-color="#17205c"/><stop offset=".7" stop-color="#081433"/><stop offset="1" stop-color="#325dfb"/></linearGradient>
+    <linearGradient id="blush"><stop stop-color="#ffb6d4"/><stop offset="1" stop-color="#e9c6ff"/></linearGradient>
+    <filter id="frost" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="12"/></filter>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>
+    <path id="shape" d="M66 334C77 282 56 197 90 134C120 76 178 47 242 46C342 45 412 118 415 219C417 288 424 320 441 359C457 396 426 428 389 413C367 404 354 376 323 388C299 398 294 433 261 434C223 435 216 394 186 392C159 390 142 421 114 419C66 416 57 379 66 334Z"/>
+    <clipPath id="clip"><use href="#shape"/></clipPath>
+    <g id="dot">
+      <rect x="-18" y="-36" width="36" height="72" fill="#6899fe" opacity=".52" rx="18" filter="url(#soft)"/>
+      <rect x="-17" y="-37" width="34" height="67" fill="url(#eye)" rx="17"/>
+      <ellipse cy="-22" cx="-5" rx="6" ry="8" fill="white" opacity=".83"/>
+      <circle cx="6" cy="-10" r="2.5" fill="white" opacity=".55"/>
+    </g>
+  </defs>
+  <g transform="rotate(8 240 230)">
+    <use href="#shape" fill="url(#body)" stroke="url(#edge)" stroke-width="4"/>
+    <g clip-path="url(#clip)">
+      <use href="#shape" fill="url(#base)"/>
+      <path d="M58 334C80 223 44 146 163 69M249 425Q310 344 364 398Q430 453 448 360" fill="none" stroke="#a9faff" stroke-width="33" filter="url(#frost)"/>
+      <path d="M265 39Q410 68 405 226Q409 317 446 369" stroke="#f4c8ff" stroke-width="39" fill="none" filter="url(#frost)"/>
+      <path d="M92 400Q117 427 160 389T244 407T323 360T409 402" fill="none" stroke="#ecebff" stroke-width="14" filter="url(#frost)"/>
+      <path d="M65 333Q70 435 137 401T219 410T296 408T368 382" stroke="#434feb" opacity=".66" stroke-width="18" fill="none" filter="url(#soft)"/>
+      <path d="M75 335C75 166 68 79 240 50M279 54C446 97 376 271 438 359" stroke="#fff" stroke-width="9" fill="none" filter="url(#soft)"/>
+      <path d="M109 153C118 118 155 80 198 75Q131 116 109 153" fill="#fff" opacity=".95"/>
+      <ellipse cx="153" cy="238" rx="28" ry="12" fill="url(#blush)" filter="url(#frost)"/>
+      <ellipse cx="275" cy="238" rx="27" ry="13" fill="url(#blush)" filter="url(#frost)"/>
+      <use href="#dot" x="161" y="197"/><use href="#dot" x="262" y="197"/>
+      <path d="M205 227q8 10 16 0" fill="none" stroke="#24326a" stroke-linecap="round" stroke-width="5"/>
+      <path d="M398 199Q402 246 418 307" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".85"/>
+    </g>
+  </g>
+</svg>

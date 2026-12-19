@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from spooky import __version__
 from spooky.core.background_agents import recent_results
 from spooky.core.api_key import KeySetupError, verify_and_save_key
 from spooky.voice.transcription.local_whisper_provider import LocalWhisperProvider, LANGUAGE_OPTIONS
@@ -258,7 +259,7 @@ class CompanionPanelWindow(QWidget):
 
     def _add_header(self) -> None:
         header_row = QHBoxLayout()
-        header_row.addWidget(_make_label("Spooky", "panelTitle", word_wrap=False))
+        header_row.addWidget(_make_label(f"Spooky {__version__}", "panelTitle", word_wrap=False))
         header_row.addSpacing(6)
         self._update_status_label(self.companion_manager.voice_state)
         header_row.addWidget(self.status_label)

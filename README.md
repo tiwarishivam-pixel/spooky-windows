@@ -4,12 +4,16 @@ Spooky is an open-source Windows companion that uses your own Anthropic API key.
 
 ## Get started
 
-1. On Windows 10 (2004+) or 11, run `SpookySetup.exe` from a [published release](https://github.com/tiwarishivam-pixel/spooky-windows/releases) that supports personal API keys. Until that release is public, use the source instructions below.
+1. On 64-bit Windows 10 (2004+) or 11, [download SpookySetup.exe](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe) from the [Spooky site](https://tiwarishivam-pixel.github.io/spooky-releases/) and run it. This preview lacks a Windows publisher certificate. Versions before 0.1.3 require this one-time upgrade.
 2. Open the blue triangle by the Windows clock. Paste your [Anthropic API key](https://platform.claude.com/settings/keys) in the masked field and choose **Verify and save**. Anthropic charges your API account for requests. Multi-step tasks, screenshots and web searches can add cost.
 3. Tap **Ctrl twice** to ask a typed question immediately. For voice, choose **Download speech model** in the panel once (about 486 MB). Select automatic language detection or choose a spoken language. Choose **Test microphone** and speak softly for five seconds to see a local transcript without a screenshot or Claude request. Hold **Ctrl + Alt** to ask and release to transcribe.
 4. Optional hands-free mode uses **Ctrl three times** and an additional 41 MB English wake model on first use. Say “Hey Spooky” followed by your question in your language. If the trigger misses your accent, enable **Recheck missed wake phrases locally** for a second pass on short utterances. This uses more CPU. **Ctrl + Alt** bypasses the wake phrase. Hold **Ctrl + Win** for dictation into a text field.
 
 Transcription uses local multilingual Whisper on the CPU. Replies use installed Windows voices when a match is available. Captions stay available if a language voice is missing. Local synthesis estimates word timing. Actual recognition and latency vary with your microphone and CPU.
+
+## Automatic updates
+
+Right-click the blue triangle by the clock to see the installed version, check now or turn automatic updates off. Spooky checks on launch and every four hours while running. It verifies a signed release manifest and the installer digest before restarting between sessions. Updates preserve your API key, settings, saved work and local models. A private source commit alone cannot change a public installation. [Publishing a new version](docs/RELEASING.md) updates both the download button and the app feed.
 
 ## Asking a follow-up
 

@@ -1,5 +1,7 @@
-# Spooky download site
+# Spooky download website
 
-Serve this directory as static HTML. Visitors enter their personal key only in the Windows app. This site has no account form or backend.
+Publish index.html, styles.css, script.js, spooky.svg and favicon.svg to the root of the public spooky-releases main branch. GitHub Pages serves https://tiwarishivam-pixel.github.io/spooky-releases/. Keep private application code, API keys and signing files out of this repository.
 
-All download buttons target the same asset at [the project's latest release](https://github.com/tiwarishivam-pixel/spooky-windows/releases/latest/download/SpookySetup.exe). Before publishing, verify anonymous access to the source and the release with the new key screen. Confirm the installer hash and open the downloaded build on a clean Windows test machine. Until the release exists, the link cannot deliver a working installer.
+The download buttons are normal links to the latest public SpookySetup.exe attachment. No login, release page or JavaScript is required to download. The demonstration runs locally with fixed examples. The website never collects a key or captures a screen.
+
+After each release, confirm that clicking Download for Windows starts the EXE and leaves this page open. Check the latest installer against the signed update.json as described in the release guide.

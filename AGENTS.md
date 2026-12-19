@@ -77,6 +77,7 @@ spooky-windows/
 │   ├── core/                       App brain and plumbing
 │   │   ├── companion_manager.py    Central state machine: push-to-talk, response pipeline, onboarding
 │   │   ├── app_configuration.py    .env settings + persisted user preferences
+│   │   ├── updates.py              Verify signed release metadata and stage the installer
 │   │   ├── main_thread_invoker.py  Run code on the Qt main thread from any thread
 │   │   ├── start_with_windows.py   The per-user Run value behind the panel's start with Windows option
 │   │   ├── action_center.py        Whether what Claude asked for happens: cards, permission, starting jobs
@@ -147,6 +148,7 @@ spooky-windows/
 │   │   ├── action_card.py          Cards near the tray: permission, background jobs
 │   │   ├── tour_card.py            The first-run tour's card: step, Next, Skip
 │   │   ├── tray_icon.py            System tray icon and menu
+│   │   ├── update_controller.py    Check in the background and restart only while idle
 │   │   └── design_system.py        Colors and sizes
 │   └── actions/
 │       ├── text_insertion.py       Puts text into the app in front: types into confirmed fields, pastes otherwise
@@ -156,6 +158,7 @@ spooky-windows/
 ├── website/                        Spooky landing page with the Download for Windows button (static, see its README)
 ├── scripts/                        The installer build
 │   ├── build_installer.ps1         One script: build venv, PyInstaller, key check, licences, Inno Setup
+│   ├── sign_update.ps1             Sign the installer digest locally and optionally publish
 │   ├── spooky.spec                 PyInstaller one-folder build (build\dist\Spooky\Spooky.exe)
 │   ├── spooky_installer.iss        Inno Setup: per-user SpookySetup.exe, Start menu, start at sign-in
 │   ├── build_steps.py              Bake settings, comtypes wrappers, icon, key check, licence notices
@@ -179,6 +182,8 @@ py -3.12 -m venv .venv
 ```
 
 Logs, preferences, memory, task checkpoints, the encrypted key and optional speech models live under `%LOCALAPPDATA%\SpookyWindows`. The tray menu opens the log folder.
+
+The installed copy checks signed releases on startup and every four hours. Keep the source repository private. Publish only the website assets, installer and signed update manifest to `tiwarishivam-pixel/spooky-releases`. Never commit or distribute the local update signing key. Increase both version strings together. See the release guide for the one-time migration and publishing steps.
 
 Build `dist\SpookySetup.exe` with Inno Setup 6 and Python 3.12. See [the release guide](docs/RELEASING.md).
 
