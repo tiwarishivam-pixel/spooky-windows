@@ -2,9 +2,8 @@
 Turns Claude's drawing commands into drawings on the real screen, each with
 its place and its moment to appear.
 
-Everything is drawn straight onto the user's own content, the way HeyClicky
-does it: no window or board of Spooky's own. A diagram that isn't on screen
-is drawn in empty space inside the user's app, next to what it explains.
+Draw on the screen beside the content being discussed. Place diagrams in
+free space to avoid covering the material they explain.
 
 Planning runs on the speech thread. It only uses plain data and QRect, no
 widgets, so it is safe there. The result is a list of PlannedDrawing that the

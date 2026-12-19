@@ -1,5 +1,5 @@
 """
-Text-to-speech through ElevenLabs. Port of ElevenLabsTTSClient.swift.
+Stream a reply in pieces using the configured speech output.
 
 We ask ElevenLabs for raw 16-bit PCM instead of MP3 so we can play it with
 sounddevice directly, with no MP3 decoder (ffmpeg) to install on Windows.
@@ -25,12 +25,6 @@ import httpx
 import numpy
 
 from spooky.core.app_configuration import AppConfiguration
-from spooky.core.spooky_account import (
-    SpookyAccount,
-    account_error_from_worker_response,
-    build_worker_request_headers,
-    read_response_body,
-)
 from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.speaker_output import SpeakerOutput
 
@@ -57,6 +51,7 @@ class SpeechTiming:
     # Seconds from the start of the audio at which each character of the text
     # begins. Empty if ElevenLabs sent no timings; positions are then estimated.
     character_start_seconds: tuple[float, ...]
+    caption_only: bool = False
 
     @property
     def playback_end_time(self) -> float:
@@ -89,25 +84,15 @@ class ElevenLabsTTSClient:
         self,
         app_configuration: AppConfiguration,
         playback_reference: PlaybackReference | None = None,
-        spooky_account: SpookyAccount | None = None,
     ) -> None:
         self.app_configuration = app_configuration
-        self.spooky_account = spooky_account
-        self.is_using_worker_proxy = app_configuration.is_using_worker_proxy
         self.default_voice_id = app_configuration.elevenlabs_voice_id
         # Chosen in the panel; empty means the default voice.
         self.selected_voice_id = ""
         self.voice_speed = 1.0
-        if app_configuration.is_using_worker_proxy:
-            self.worker_tts_url = f"{app_configuration.worker_base_url}/tts-with-timestamps"
-            # Any request to the worker opens the connection; it has no cheap route of its own.
-            self.warm_up_url = f"{app_configuration.worker_base_url}/"
-            # Built per request (request_headers below): the session token arrives when the user signs in.
-            self.direct_request_headers = {}
-        else:
-            self.worker_tts_url = None
-            self.warm_up_url = "https://api.elevenlabs.io/v1/models"
-            self.direct_request_headers = {"xi-api-key": app_configuration.elevenlabs_api_key}
+        self.warm_up_url = "https://api.elevenlabs.io/v1/models"
+        self.direct_request_headers = {"xi-api-key": app_configuration.elevenlabs_api_key}
+        self.language = None
 
         self.http_client = httpx.Client(
             timeout=httpx.Timeout(30.0, read=60.0), limits=httpx.Limits(keepalive_expiry=CONNECTION_KEEPALIVE_SECONDS)
@@ -120,8 +105,6 @@ class ElevenLabsTTSClient:
 
     @property
     def tts_url(self) -> str:
-        if self.worker_tts_url is not None:
-            return self.worker_tts_url
         voice_id = self.selected_voice_id or self.default_voice_id
         return f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps"
 
@@ -132,15 +115,14 @@ class ElevenLabsTTSClient:
 
     @property
     def request_headers(self) -> dict:
-        if self.app_configuration.is_using_worker_proxy:
-            return build_worker_request_headers(self.app_configuration, self.spooky_account)
         return self.direct_request_headers
 
     def warm_up_connection_in_background(self) -> None:
         """
-        Opens the HTTPS connection while the user is still talking (HeyClicky warms
-        its paths before you speak), so the first piece of the answer skips the handshake.
+        Open HTTPS during recording so the first voice request can reuse the connection.
         """
+        if not self.app_configuration.elevenlabs_api_key:
+            return
 
         def send_warmup_request() -> None:
             try:
@@ -153,10 +135,11 @@ class ElevenLabsTTSClient:
     def speak_text(self, text: str) -> SpeechTiming:
         """Fetches the audio and starts playing it. Returns as soon as playback begins."""
         synthesized_speech = self.synthesize(text)
-        playback_start_time = self.speaker_output.play(synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
+        playback_start_time = (self.speaker_output.play(synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
+                               if synthesized_speech.pcm_samples.size else time.monotonic())
         self.playback_expected_end_time = playback_start_time + synthesized_speech.duration_seconds
         logger.info(
-            "ElevenLabs TTS: playing %.1f s of audio (%d character timings)",
+            "Speech: playing %.1f s of audio (%d character timings)",
             synthesized_speech.duration_seconds,
             len(synthesized_speech.character_start_seconds),
         )
@@ -170,10 +153,11 @@ class ElevenLabsTTSClient:
 
     def synthesize(self, text: str) -> "SynthesizedSpeech":
         """Fetches the audio and per-character timings for the text, without playing it."""
+        if not self.app_configuration.elevenlabs_api_key:
+            from spooky.voice.local_speech import synthesize_locally
+
+            return synthesize_locally(text, self.language, self.voice_speed)
         request_headers = dict(self.request_headers)
-        if self.is_using_worker_proxy and self.selected_voice_id:
-            # The worker holds the voice setting, so it is asked for this one by name.
-            request_headers["x-spooky-voice-id"] = self.selected_voice_id
         response = self.http_client.post(
             self.tts_url,
             params={"output_format": PCM_OUTPUT_FORMAT},
@@ -185,12 +169,6 @@ class ElevenLabsTTSClient:
             },
         )
         if response.status_code >= 300:
-            if self.app_configuration.is_using_worker_proxy:
-                account_error = account_error_from_worker_response(response.status_code, read_response_body(response))
-                if account_error is not None:
-                    if self.spooky_account is not None:
-                        self.spooky_account.handle_worker_error(account_error)
-                    raise account_error
             raise ElevenLabsTTSError(f"TTS API error ({response.status_code}): {response.text[:500]}")
 
         response_body = response.json()
@@ -222,10 +200,11 @@ class SynthesizedSpeech:
     pcm_samples: numpy.ndarray
     text_length: int
     character_start_seconds: tuple[float, ...]
+    caption_seconds: float = 0.0
 
     @property
     def duration_seconds(self) -> float:
-        return len(self.pcm_samples) / PCM_SAMPLE_RATE
+        return self.caption_seconds or len(self.pcm_samples) / PCM_SAMPLE_RATE
 
     def timing_from(self, playback_start_time: float) -> SpeechTiming:
         return SpeechTiming(
@@ -233,6 +212,7 @@ class SynthesizedSpeech:
             duration_seconds=self.duration_seconds,
             text_length=self.text_length,
             character_start_seconds=self.character_start_seconds,
+            caption_only=self.caption_seconds > 0,
         )
 
 
@@ -311,7 +291,7 @@ class StreamingSpeech:
             try:
                 self._queue_for_playback((self.tts_client.synthesize(text), on_piece_started))
             except Exception as error:
-                logger.error("ElevenLabs TTS failed (%s)", type(error).__name__)
+                logger.error("Speech synthesis failed (%s)", type(error).__name__)
                 if not self.has_reported_error:
                     self.has_reported_error = True
                     self.on_speech_error(error)
@@ -324,7 +304,7 @@ class StreamingSpeech:
                     return
                 synthesized_speech, on_piece_started = queued_item
                 is_silent_piece = synthesized_speech.duration_seconds == 0
-                if is_silent_piece:
+                if not synthesized_speech.pcm_samples.size:
                     playback_start_time = time.monotonic()
                 else:
                     playback_start_time = self.tts_client.speaker_output.play(synthesized_speech.pcm_samples, PCM_SAMPLE_RATE)
@@ -332,7 +312,8 @@ class StreamingSpeech:
                 if not is_silent_piece:
                     self.tts_client.playback_expected_end_time = piece_end_time
                     logger.info(
-                        "ElevenLabs TTS: playing a %.1f s piece (%d character timings)",
+                        "%s: %.1f s piece (%d character timings)",
+                        "Captions" if synthesized_speech.caption_seconds else "Speech",
                         synthesized_speech.duration_seconds,
                         len(synthesized_speech.character_start_seconds),
                     )

@@ -1,6 +1,6 @@
 """
 Spooky's ink: paints Claude's explanation straight onto the user's screen,
-each mark appearing as its words are spoken, the way HeyClicky does it.
+each mark appearing alongside the words it illustrates.
 
 One ink, the buddy's own blue, for everything: thin hand-drawn lines, arrows,
 rings, boxes, dashed regions with a soft tint, highlights, and small filled

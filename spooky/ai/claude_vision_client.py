@@ -1,11 +1,5 @@
 """
-Claude vision client with streaming. Port of ClaudeAPI.swift, using the
-official Anthropic Python SDK instead of hand-written HTTP + SSE parsing.
-
-In proxy mode the SDK's base_url points at the Cloudflare Worker, which
-swaps in the real API key before forwarding to api.anthropic.com. Each
-request then also carries the user's session token and says what kind of
-request it is, because only voice questions use up the user's credits.
+Streaming vision requests through the Anthropic Python SDK.
 """
 
 import base64
@@ -14,7 +8,6 @@ import datetime
 import logging
 import threading
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Callable
 
@@ -23,7 +16,7 @@ import anthropic
 from spooky.ai.dictation_cleanup import DICTATION_CLEANUP_SYSTEM_PROMPT
 from spooky.ai.model_router import FAST_MODEL
 from spooky.core.app_configuration import AppConfiguration
-from spooky.core.spooky_account import SpookyAccount, account_error_from_worker_response, build_worker_request_headers
+from spooky.core.api_key import ANTHROPIC_URL
 
 logger = logging.getLogger(__name__)
 
@@ -45,16 +38,6 @@ EARLIER_SCREEN_MAX_AGE_SECONDS = 600.0
 # Models that support the server-side refusal fallback ("default" mode).
 MODELS_WITH_SERVER_SIDE_FALLBACK = {"claude-sonnet-5-5"}
 SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01"
-
-# What the worker is told each request is (x-spooky-request-kind). Only a question uses a credit.
-REQUEST_KIND_QUESTION = "question"
-REQUEST_KIND_POINTING_CHECK = "pointing-check"
-REQUEST_KIND_ONBOARDING_DEMO = "onboarding-demo"
-REQUEST_KIND_WALKTHROUGH_STEP = "walkthrough-step"
-REQUEST_KIND_WALKTHROUGH_TASK = "walkthrough-task"
-REQUEST_KIND_DICTATION_CLEANUP = "dictation-cleanup"
-REQUEST_KIND_AGENT_TASK = "agent-task"
-REQUEST_KIND_AGENT_STEP = "agent-step"
 
 
 @dataclass(frozen=True)
@@ -157,111 +140,34 @@ def build_request_messages(
     return messages
 
 
-class TaskClaudeClient:
-    """
-    What a computer-use session or background job calls instead of the SDK: the same
-    messages.create, with the task's labels on it and the worker's refusals as account errors.
-    """
-
-    def __init__(self, vision_client: "ClaudeVisionClient", task_kind: str = "background_agent") -> None:
-        self.vision_client = vision_client
-        self.task_kind = task_kind
-        self.has_started = False
-        self.task_id = str(uuid.uuid4())
-        self.messages = self
-
-    def create(self, **request_arguments):
-        request_kind = REQUEST_KIND_AGENT_STEP if self.has_started else REQUEST_KIND_AGENT_TASK
-        try:
-            response = self.vision_client.anthropic_client.messages.create(
-                **request_arguments,
-                extra_headers=self.vision_client._worker_request_headers(request_kind, self.task_id, self.task_kind),
-            )
-            self.has_started = True
-            return response
-        except anthropic.APIStatusError as error:
-            self.vision_client._raise_account_error_if_any(error)
-            raise
-
-    def report_status(self, status: str) -> None:
-        """Update content-free server task history after the local task ends."""
-        if not self.has_started or not self.vision_client.app_configuration.is_using_worker_proxy:
-            return
-        account = self.vision_client.spooky_account
-        if account is None:
-            return
-        try:
-            account.report_task_status(self.task_id, status)
-        except Exception as error:
-            logger.info("Could not update task status (%s)", type(error).__name__)
-
-
 class ClaudeVisionClient:
-    def __init__(
-        self, app_configuration: AppConfiguration, model: str, spooky_account: SpookyAccount | None = None
-    ) -> None:
+    def __init__(self, app_configuration: AppConfiguration, model: str) -> None:
         self.model = model
         self.claude_effort = app_configuration.claude_effort
-        self.app_configuration = app_configuration
-        self.spooky_account = spooky_account
+        self.set_api_key(app_configuration.anthropic_api_key)
 
-        if app_configuration.is_using_worker_proxy:
-            # The worker overwrites x-api-key with the real secret, so this value is a placeholder.
-            # The worker's own headers (session token) are added per request: the user may sign in later.
-            self.anthropic_client = anthropic.Anthropic(
-                api_key="key-lives-on-the-worker",
-                base_url=app_configuration.worker_base_url,
-                timeout=120.0,
-            )
-        else:
-            self.anthropic_client = anthropic.Anthropic(
-                api_key=app_configuration.anthropic_api_key,
-                timeout=120.0,
-            )
+    def set_api_key(self, key: str | None) -> None:
+        self.anthropic_client = (
+            anthropic.Anthropic(api_key=key, base_url=ANTHROPIC_URL, timeout=120.0)
+            if key else None
+        )
 
-    def _worker_request_headers(
-        self, request_kind: str, task_id: str | None = None, task_kind: str | None = None, model_choice: str | None = None
-    ) -> dict:
-        """Empty in direct mode, so requests to api.anthropic.com are exactly as before."""
-        if not self.app_configuration.is_using_worker_proxy:
-            return {}
-        request_headers = build_worker_request_headers(self.app_configuration, self.spooky_account)
-        request_headers["x-spooky-request-kind"] = request_kind
-        request_headers["x-spooky-request-id"] = str(uuid.uuid4())
-        if task_id:
-            request_headers["x-spooky-task-id"] = task_id
-        if task_kind:
-            request_headers["x-spooky-task-kind"] = task_kind
-        if model_choice:
-            request_headers["x-spooky-model-choice"] = model_choice
-        return request_headers
-
-    def new_task_client(self, task_kind: str = "background_agent") -> "TaskClaudeClient":
-        """For one task: its first request reserves a task credit, and later requests use its step budget."""
-        return TaskClaudeClient(self, task_kind)
-
-    def _raise_account_error_if_any(self, error: anthropic.APIStatusError) -> None:
-        """Out of questions, signed out, too fast: the worker's own refusals, raised as account errors."""
-        if not self.app_configuration.is_using_worker_proxy:
-            return
-        account_error = account_error_from_worker_response(error.status_code, error.body)
-        if account_error is None:
-            return
-        if self.spooky_account is not None:
-            self.spooky_account.handle_worker_error(account_error)
-        raise account_error from error
+    def new_task_client(self, task_kind: str):
+        if self.anthropic_client is None:
+            raise RuntimeError("Set your Anthropic key in the Spooky panel.")
+        return self.anthropic_client
 
     def warm_up_connection_in_background(self) -> None:
         """
-        Opens the HTTPS connection early (the original's TLS warmup), so the first
-        real request, which carries megabytes of screenshots, skips the cold handshake.
+        Open HTTPS early so a screenshot request can reuse an existing connection.
         """
+        if self.anthropic_client is None:
+            return
 
         def send_warmup_request() -> None:
             try:
                 self.anthropic_client.models.list(limit=1)
             except Exception as error:
-                # Expected through the worker (it has no /v1/models route); the handshake is what matters.
                 logger.debug("Claude connection warmup failed (%s)", type(error).__name__)
 
         threading.Thread(target=send_warmup_request, name="claude-warmup", daemon=True).start()
@@ -278,16 +184,12 @@ class ClaudeVisionClient:
         effort: str | None = None,
         context_notes: tuple[str, ...] = (),
         allow_web_search: bool = False,
-        request_kind: str = REQUEST_KIND_QUESTION,
-        task_id: str | None = None,
-        model_choice: str | None = None,
     ) -> str:
         """
         Sends the screenshots + transcript to Claude and streams the reply.
         Calls on_text_chunk with the accumulated text so far after every chunk.
         Returns the full reply text. model and effort default to the client's own
-        (the router in ai/model_router.py picks them per question). Raises an account
-        error (core/spooky_account.py) when the worker refuses the request.
+        (the router in ai/model_router.py picks them per question).
         """
         request_start_time = time.monotonic()
         model = model or self.model
@@ -321,7 +223,6 @@ class ClaudeVisionClient:
             "messages": messages,
             # Low effort keeps voice replies fast; raise it in .env if pointing feels inaccurate.
             "output_config": {"effort": effort},
-            "extra_headers": self._worker_request_headers(request_kind, task_id, model_choice=model_choice),
         }
         if allow_web_search:
             stream_arguments["tools"] = [WEB_SEARCH_TOOL]
@@ -331,17 +232,13 @@ class ClaudeVisionClient:
             stream_arguments["fallbacks"] = "default"
 
         accumulated_response_text = ""
-        try:
-            with self.anthropic_client.beta.messages.stream(**stream_arguments) as response_stream:
-                for text_chunk in response_stream.text_stream:
-                    if cancellation_event.is_set():
-                        raise ClaudeResponseCancelled()
-                    accumulated_response_text += text_chunk
-                    on_text_chunk(accumulated_response_text)
-                final_message = response_stream.get_final_message()
-        except anthropic.APIStatusError as error:
-            self._raise_account_error_if_any(error)
-            raise
+        with self.anthropic_client.beta.messages.stream(**stream_arguments) as response_stream:
+            for text_chunk in response_stream.text_stream:
+                if cancellation_event.is_set():
+                    raise ClaudeResponseCancelled()
+                accumulated_response_text += text_chunk
+                on_text_chunk(accumulated_response_text)
+            final_message = response_stream.get_final_message()
 
         if final_message.stop_reason == "refusal":
             raise ClaudeRefusedError(f"Claude declined the request: {final_message.stop_details}")
@@ -363,7 +260,6 @@ class ClaudeVisionClient:
             system=DICTATION_CLEANUP_SYSTEM_PROMPT,
             messages=[{"role": "user", "content": f"<dictation>{dictated_text}</dictation>"}],
             output_config={"effort": "low"},
-            extra_headers=self._worker_request_headers(REQUEST_KIND_DICTATION_CLEANUP),
         )
         return "".join(block.text for block in response_message.content if block.type == "text").strip()
 
@@ -373,11 +269,7 @@ class ClaudeVisionClient:
         zoomed-in pointing check. Returns the reply text (a [POINT] tag).
         """
         request_start_time = time.monotonic()
-        try:
-            response_message = self._create_pointing_check_message(image_bytes, system_prompt, user_prompt)
-        except anthropic.APIStatusError as error:
-            self._raise_account_error_if_any(error)
-            raise
+        response_message = self._create_pointing_check_message(image_bytes, system_prompt, user_prompt)
         reply_text = "".join(block.text for block in response_message.content if block.type == "text")
         logger.info(
             "Zoomed pointing check in %.1fs (%d input / %d output tokens): %s",
@@ -411,6 +303,4 @@ class ClaudeVisionClient:
             ],
             # Finding one element in a close-up is a quick look, not a reasoning task.
             output_config={"effort": "low"},
-            # Uses no question credit (the worker caps how many a question may have).
-            extra_headers=self._worker_request_headers(REQUEST_KIND_POINTING_CHECK),
         )

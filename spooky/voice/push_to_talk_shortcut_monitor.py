@@ -1,9 +1,6 @@
 """
-System-wide push-to-talk shortcut. Port of GlobalPushToTalkShortcutMonitor.swift.
-
-macOS used a listen-only CGEvent tap for ctrl + option. On Windows, pynput
-installs a low-level keyboard hook that sees key presses in every app
-without blocking them. Default shortcut: ctrl + alt.
+System-wide push-to-talk shortcut. A pynput keyboard hook observes the
+configured keys across applications. The default is Ctrl + Alt.
 
 Transitions:
   PRESSED   - every key in the shortcut is now held
@@ -12,10 +9,8 @@ Transitions:
               ctrl + alt + T): that is someone else's shortcut, so stop
               listening and send nothing
 
-The same hook also spots ctrl tapped on its own: three times in a row turns
-hands-free mode on or off (HeyClicky: "press Control three times"), twice opens
-the box for typing a question (HeyClicky's double tap). Two taps could still
-become three, so a double tap only counts once a moment has passed with no third.
+Three Ctrl taps toggle hands-free mode. Two open the question composer.
+Wait briefly after the second tap so a third tap can take precedence.
 """
 
 import enum
@@ -56,7 +51,7 @@ class TripleTapDetector:
     """
     Counts quick taps of one key with nothing else pressed in between, so
     ctrl + C, ctrl + scroll-style holds and the push-to-talk combo never count
-    (HeyClicky had to fix exactly that). Pure logic: times are passed in.
+    as taps. Tests supply the key event timestamps directly.
     """
 
     def __init__(self) -> None:

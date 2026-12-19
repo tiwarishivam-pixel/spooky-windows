@@ -1,7 +1,6 @@
 """
-Captions at the bottom of the screen while Spooky talks (HeyClicky's "Captions
-while it talks"). They follow the voice word by word, using the same ElevenLabs
-timings the drawings are synced to.
+Show captions at the bottom of the screen. Captions and drawings share the
+same speech timing, estimated for local voices or supplied by the speech service.
 
 Click-through, never takes focus, kept out of screenshots and above the taskbar
 like the other overlays. It only repaints while it is showing.

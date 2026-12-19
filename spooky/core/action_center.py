@@ -16,10 +16,9 @@ from PySide6.QtCore import QObject, QTimer
 
 from spooky.actions.computer_driver import DesktopDriver
 from spooky.actions.quick_actions import QuickAction, parse_quick_action, run_quick_action
-from spooky.ai.reply_actions import AgentRequest, ReplyActions, read_yes_or_no
+from spooky.ai.reply_actions import AgentRequest, ReplyActions, read_yes_or_no, starts_like_approval
 from spooky.core.background_agents import BackgroundAgentJob, run_background_agent
 from spooky.core.computer_use_session import TakeoverWatcher, run_computer_use_task
-from spooky.core.spooky_account import SpookyAccountError
 from spooky.core.task_recovery import TaskCheckpoint, TaskRecoveryStore
 from spooky.ui.action_card import ActionCard, ActionCardStack
 
@@ -47,20 +46,19 @@ class ActionCenter(QObject):
         capture_screen: Callable,
         say_line: Callable[[str], None],
         results_folder: Path,
-        refresh_account: Callable[[], None] | None = None,
         task_recovery_store: TaskRecoveryStore | None = None,
+        ensure_api_key: Callable[[], bool] = lambda: True,
     ) -> None:
         super().__init__()
-        # One per task: the worker charges the first request of a task and not the rest.
         self.create_task_client = create_task_client
         self.main_thread_invoker = main_thread_invoker
         self.user_preferences = user_preferences
         self.card_stack = card_stack
         self.capture_screen = capture_screen
         self.say_line = say_line
-        self.refresh_account = refresh_account
         self.results_folder = results_folder
         self.task_recovery_store = task_recovery_store
+        self.ensure_api_key = ensure_api_key
         self.permission_card: ActionCard | None = None
         self.answer_permission: Callable[[bool], None] | None = None
         self.permission_timer = QTimer(self)
@@ -92,6 +90,10 @@ class ActionCenter(QObject):
             return False
         answer = read_yes_or_no(spoken_text)
         if answer is None:
+            # Keep a card during a side question. A qualified "yes, but..."
+            # instead withdraws the pending action, even if the user continues.
+            if starts_like_approval(spoken_text):
+                self._answer_pending_permission(False)
             return False
         self._answer_pending_permission(answer)
         return True
@@ -207,10 +209,6 @@ class ActionCenter(QObject):
             if result.was_stopped_by_user and result.checkpoint_id and self.task_recovery_store is not None:
                 self.task_recovery_store.delete(result.checkpoint_id)
             self.say_line(result.spoken_summary)
-        except SpookyAccountError as error:
-            # Out of questions, for example: the worker's own words say what to do.
-            logger.info("Computer use refused (%s)", type(error).__name__)
-            self.say_line(str(error))
         except Exception as error:
             logger.error("Computer use failed (%s)", type(error).__name__)
             self.say_line("something went wrong, so i've stopped.")
@@ -224,8 +222,6 @@ class ActionCenter(QObject):
         if self.drive_card is not None:
             self.drive_card.dismiss()
             self.drive_card = None
-        if self.refresh_account is not None:
-            self.refresh_account()
         if result is not None and result.was_paused and result.checkpoint_id and self.task_recovery_store is not None:
             checkpoint = self.task_recovery_store.load(result.checkpoint_id)
             if checkpoint is not None:
@@ -238,6 +234,8 @@ class ActionCenter(QObject):
     # MARK: Background jobs
 
     def _start_agent(self, agent_request: AgentRequest, recovery_checkpoint: TaskCheckpoint | None = None) -> None:
+        if not self.ensure_api_key():
+            return
         if len(self.running_jobs) >= MAXIMUM_RUNNING_AGENTS:
             self.say_line("i've got a few things running already, so let's wait for one of those to finish.")
             return
@@ -281,8 +279,6 @@ class ActionCenter(QObject):
 
     def _finish_agent(self, job: BackgroundAgentJob, card: ActionCard) -> None:
         self.running_jobs.remove(job)
-        if self.refresh_account is not None:
-            self.refresh_account()
         if job.was_stopped:
             card.dismiss()
         elif job.result_file_path is not None:
@@ -297,7 +293,7 @@ class ActionCenter(QObject):
         elif job.was_paused and job.recovery_checkpoint_id and self.task_recovery_store is not None:
             checkpoint = self.task_recovery_store.load(job.recovery_checkpoint_id)
             if checkpoint is not None:
-                card.set_contents(job.title, "This task reached its step limit. Resume later; it uses a new task credit.", [
+                card.set_contents(job.title, "This task reached its step limit. Continue from the saved step.", [
                     ("Resume", lambda: self._resume_checkpoint(checkpoint, card)),
                     ("Discard", lambda: self._discard_checkpoint(checkpoint, card)),
                 ])
@@ -307,7 +303,8 @@ class ActionCenter(QObject):
             logger.warning("Background agent didn't finish")
             checkpoint = self.task_recovery_store.load(job.recovery_checkpoint_id) if self.task_recovery_store and job.recovery_checkpoint_id else None
             if checkpoint is not None:
-                card.set_contents(job.title, "Saved progress is available. Resuming uses a new task credit.", [
+                status = job.error_message or "That didn't finish."
+                card.set_contents(job.title, f"{status} Saved progress is available.", [
                     ("Resume", lambda: self._resume_checkpoint(checkpoint, card)),
                     ("Discard", lambda: self._discard_checkpoint(checkpoint, card)),
                 ])
@@ -316,12 +313,14 @@ class ActionCenter(QObject):
                     card.dismiss()
                     self._start_agent(AgentRequest(job.title, job.task))
 
-                card.set_contents(job.title, "That didn't finish.", [("Try again", retry), ("Dismiss", card.dismiss)])
+                card.set_contents(job.title, job.error_message or "That didn't finish.", [
+                    ("Try again", retry), ("Dismiss", card.dismiss),
+                ])
             self.say_line(f"i couldn't finish that one: {job.title}.")
 
     def _offer_recovery(self, checkpoint: TaskCheckpoint) -> None:
         card = ActionCard(self.card_stack)
-        card.set_contents(checkpoint.title, "Saved task progress found on this PC. Resuming uses a new task credit.", [
+        card.set_contents(checkpoint.title, "Saved task progress found on this PC.", [
             ("Resume", lambda: self._resume_checkpoint(checkpoint, card)),
             ("Discard", lambda: self._discard_checkpoint(checkpoint, card)),
         ])
@@ -333,6 +332,8 @@ class ActionCenter(QObject):
             self._offer_recovery(checkpoint)
 
     def _resume_checkpoint(self, checkpoint: TaskCheckpoint, card: ActionCard) -> None:
+        if not self.ensure_api_key():
+            return
         card.dismiss()
         if checkpoint.task_kind == "computer_use":
             self._request_driving(checkpoint.task, checkpoint)

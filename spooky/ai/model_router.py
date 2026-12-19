@@ -1,6 +1,6 @@
 """
-Picks the Claude model for each normal question. Free accounts are limited to
-Haiku; Pro can choose Haiku, Sonnet or Auto. Tasks and pointing checks always
+Picks the Claude model for each normal question. Users can choose Haiku,
+Sonnet or Auto. Tasks and pointing checks always
 use Sonnet, regardless of the normal-question picker.
 
 The rule leans towards the smarter model: a quick question sent there is only
@@ -46,6 +46,9 @@ WORDS_THAT_NEED_THE_DEEP_MODEL = {
     # depth
     "explain", "why", "draw", "compare", "difference", "detail", "detailed", "deeper", "deep",
     "step", "steps", "understand", "solve", "debug", "review", "summarize", "summarise", "read",
+    # Romanized Hindi screen references and requests for guidance.
+    "yeh", "ye", "isko", "isme", "ismein", "yaha", "yahan", "kidhar", "kaha", "kahan", "kaise",
+    "samjha", "samjhao", "samjhaao", "dikhao", "batao", "agla", "agli", "dabau",
 }
 
 # "how many grams in an ounce" is quick; "how do i ..." is a task on screen.
@@ -53,7 +56,7 @@ HOW_TO_PATTERN = re.compile(r"\bhow (do|does|did|can|could|would|should|to|is|ar
 # Asking for more thought: the deeper model at a higher effort.
 DEEP_DIVE_PATTERN = re.compile(
     r"\b(go deeper|in (more )?detail|in depth|detailed|thoroughly|think (hard|carefully|it through)|"
-    r"step by step|break it down|deep dive)\b"
+    r"step by step|break it down|deep dive|detail (?:me|mein)|vistaar se)\b|विस्तार से|डिटेल में"
 )
 _WORD_PATTERN = re.compile(r"[a-z']+")
 
@@ -92,6 +95,10 @@ def route_question(
         return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="drew on the screen while asking")
     if DEEP_DIVE_PATTERN.search(lowercase_question):
         return ModelRoute(model=DEEP_MODEL, effort=DEEP_DIVE_EFFORT, reason="asked for detail")
+    # Transcripts like "ये क्या है" often include just two English words,
+    # the wake phrase. They mustn't look like quick English questions.
+    if re.search(r"[\u0900-\u097f]", lowercase_question):
+        return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="Devanagari or mixed-language question")
     if HOW_TO_PATTERN.search(lowercase_question) or any(word in WORDS_THAT_NEED_THE_DEEP_MODEL for word in words):
         return ModelRoute(model=DEEP_MODEL, effort=default_effort, reason="about the screen or how to do something")
     if len(words) > MOST_WORDS_FOR_A_QUICK_QUESTION:

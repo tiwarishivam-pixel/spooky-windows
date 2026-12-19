@@ -1,27 +1,11 @@
 """
-The floating control panel that opens from the tray icon. Port of
-CompanionPanelView.swift + MenuBarPanelManager.swift.
-
-Sections (same order as the macOS panel):
-  header        "Spooky", live status, close button
-  copy          first-launch intro / "hold ctrl + alt to talk" / permissions warning
-  account       proxy mode only: sign in with an emailed code, questions left this
-                month, Upgrade to Pro (Stripe Checkout) or Manage plan, Sign out
-  email + start first launch only (email step only when SPOOKY_EMAIL_SIGNUP_URL is set,
-                and never in proxy mode, where signing in already asks for the email)
-  permissions   microphone (the only permission Windows needs)
-  settings      Show Spooky toggle, speech-to-text provider, model picker
-  support       optional email button (SPOOKY_SUPPORT_EMAIL)
-  feedback      optional link button (SPOOKY_FEEDBACK_URL)
-  footer        Quit Spooky, Watch Onboarding Again
-
-It is a Qt "popup" window, so clicking anywhere outside closes it, like the
-click-outside-to-dismiss monitor in the original.
+Spooky's tray popup includes personal API key setup, speech model installation,
+a local microphone test, settings, recent results and the guided tour.
+Qt closes the popup when the user clicks elsewhere.
 """
 
 import os
 import webbrowser
-from datetime import datetime
 
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPainterPath
@@ -32,12 +16,15 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
+    QScrollArea,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from spooky.core.background_agents import recent_results
+from spooky.core.api_key import KeySetupError, verify_and_save_key
+from spooky.voice.transcription.local_whisper_provider import LocalWhisperProvider, LANGUAGE_OPTIONS
 from spooky.core.app_configuration import (
     AVAILABLE_CLAUDE_MODELS,
     AVAILABLE_PUSH_TO_TALK_SHORTCUTS,
@@ -49,19 +36,17 @@ from spooky.voice.microphone_capture import list_microphone_names
 from spooky.core.windows_permissions import has_microphone_permission, open_microphone_privacy_settings
 from spooky.ui.buddy_overlay_window import CompanionVoiceState
 
-PANEL_WIDTH = 320
+PANEL_WIDTH = 376
 CHOICE_BOX_WIDTH = 170
 PANEL_CORNER_RADIUS = 14
 PANEL_BACKGROUND_COLOR = QColor(24, 24, 27)
 PERMISSION_POLL_INTERVAL_MILLISECONDS = 1500
-# Matches the Pro plan on the website and the Stripe price.
-PRO_PLAN_PRICE_TEXT = "$19 a month"
 
 PANEL_STYLE_SHEET = """
 QLabel { color: #E4E4E7; font-family: 'Segoe UI'; font-size: 12px; }
 QLabel#panelTitle { font-size: 15px; font-weight: 600; color: #FFFFFF; }
 QLabel#statusText { color: #A1A1AA; font-size: 11px; }
-QLabel#sectionHeading { color: #71717A; font-size: 10px; font-weight: 600; letter-spacing: 1px; }
+QLabel#sectionHeading { color: #A1A1AA; font-size: 10px; font-weight: 600; letter-spacing: 1px; }
 QLabel#mutedText { color: #A1A1AA; font-size: 11px; }
 QLabel#warningText { color: #FBBF24; font-weight: 600; }
 QLabel#grantedText { color: #4ADE80; font-size: 11px; }
@@ -102,41 +87,11 @@ def _make_label(text: str, object_name: str | None = None, word_wrap: bool = Tru
     return label
 
 
-def _format_reset_date(usage_resets_at: str) -> str:
-    """Turns the worker's "2026-11-01T00:00:00.000Z" into "November 1"."""
-    try:
-        reset_moment = datetime.fromisoformat(usage_resets_at.replace("Z", "+00:00"))
-    except ValueError:
-        return "the 1st"
-    return f"{reset_moment:%B} {reset_moment.day}"
-
-
-def _account_limit_messages(account_status) -> tuple[str, ...]:
-    """Explicitly say why a request is paused and when that allowance returns."""
-    messages = []
-    if account_status.is_pro:
-        if account_status.questions_left_this_month == 0:
-            reset_date = _format_reset_date(account_status.renewal_at or account_status.usage_resets_at)
-            messages.append(f"You've used this cycle's question credits. They reset {reset_date}.")
-        elif account_status.question_credits_left_today == 0:
-            messages.append("You've reached today's Pro question-credit limit. It resets at 00:00 UTC.")
-        if account_status.task_credits_left_today == 0 and account_status.task_credits_left > 0:
-            messages.append("Today's task credit is used. Another is available at 00:00 UTC.")
-    elif account_status.is_out_of_questions:
-        messages.append(f"You've used this month's free question credits. They reset {_format_reset_date(account_status.usage_resets_at)}.")
-    elif account_status.question_credits_left_today == 0:
-        messages.append(
-            f"You've reached today's free question-credit limit. It resets at 00:00 UTC; "
-            f"{account_status.questions_left_this_month} monthly credits remain."
-        )
-    return tuple(messages)
-
-
 def _make_button(text: str, object_name: str | None = None) -> QPushButton:
     button = QPushButton(text)
     if object_name:
         button.setObjectName(object_name)
-    # All buttons show a pointer cursor on hover, as in the original's conventions.
+    # Give every button a consistent hover cursor.
     button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
     return button
 
@@ -157,16 +112,27 @@ class CompanionPanelWindow(QWidget):
         self.companion_manager = companion_manager
         self.has_microphone_permission = has_microphone_permission()
 
-        # Sign-in steps (proxy mode). The panel is rebuilt often, so what was typed is kept here.
-        self.sign_in_email_draft = ""
-        self.sign_in_email_waiting_for_code: str | None = None
-        self.sign_in_code_draft = ""
-        self.account_message_text = ""
-        self.is_account_message_an_error = False
-        self.is_account_request_running = False
+        self.mic_result = ""
+        self.setup_message = ""
+        self.busy_message = ""
+        self.editing_key = False
+        self.settings_open = False
+        self.key_input = None
 
-        self.panel_layout = QVBoxLayout(self)
-        self.panel_layout.setContentsMargins(18, 16, 18, 16)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(3, 8, 3, 8)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent }")
+        self.scroll.viewport().setAutoFillBackground(False)
+        content = QWidget()
+        self.scroll.setWidget(content)
+        content.setAutoFillBackground(False)
+        outer.addWidget(self.scroll)
+        self.panel_layout = QVBoxLayout(content)
+        self.panel_layout.setContentsMargins(15, 8, 15, 8)
         self.panel_layout.setSpacing(10)
 
         self.status_label = _make_label("", "statusText", word_wrap=False)
@@ -174,7 +140,7 @@ class CompanionPanelWindow(QWidget):
 
         companion_manager.voice_state_changed.connect(self._update_status_label)
         companion_manager.panel_dismiss_requested.connect(self.hide)
-        companion_manager.account_changed.connect(self._handle_account_changed)
+        companion_manager.microphone_check_changed.connect(self._show_microphone_result)
 
         # Poll the microphone switch while open, so the panel updates live after
         # the user flips it in Windows Settings.
@@ -191,9 +157,6 @@ class CompanionPanelWindow(QWidget):
         self.show_near(anchor_rectangle)
 
     def show_near(self, anchor_rectangle: QRect | None) -> None:
-        if self.companion_manager.spooky_account.is_signed_in:
-            # Questions left, or Pro after paying in the browser; the panel updates when it arrives.
-            self.companion_manager.refresh_account_in_background()
         self._refresh_microphone_permission(force_rebuild=True)
         self.adjustSize()
 
@@ -202,13 +165,17 @@ class CompanionPanelWindow(QWidget):
         target_screen = QGuiApplication.screenAt(anchor_point) or QGuiApplication.primaryScreen()
         available_area = target_screen.availableGeometry()
         panel_left = min(max(anchor_point.x() - self.width() // 2, available_area.left() + 8), available_area.right() - self.width() - 8)
-        panel_top = available_area.bottom() - self.height() - 8
+        panel_top = max(available_area.top(), available_area.bottom() - self.height() - 8)
         self.move(panel_left, panel_top)
 
         self.show()
         self.permission_poll_timer.start()
 
     def hideEvent(self, hide_event) -> None:
+        self.companion_manager.cancel_microphone_check()
+        self.mic_result = ""
+        if self.key_input is not None:
+            self.key_input.clear()
         self.permission_poll_timer.stop()
         super().hideEvent(hide_event)
 
@@ -244,20 +211,50 @@ class CompanionPanelWindow(QWidget):
 
     def _rebuild_contents(self) -> None:
         self._clear_layout()
+        self.key_input = None
         self._add_header()
-        self._add_copy_section()
-        if self.companion_manager.spooky_account.is_required:
-            self._add_account_section()
-        if not self.companion_manager.has_completed_onboarding:
-            self._add_email_and_start_section()
-        self._add_permissions_section()
-        self._add_settings_section()
+        manager = self.companion_manager
+        if manager.microphone_check is not None and self.mic_result:
+            self.panel_layout.addWidget(_make_label(self.mic_result, "mutedText"))
+            stop_test = _make_button("Cancel microphone test")
+            stop_test.clicked.connect(manager.cancel_microphone_check)
+            self.panel_layout.addWidget(stop_test)
+        elif self.settings_open and not manager.needs_api_key:
+            self._add_settings_section()
+        else:
+            self._add_copy_section()
+            self._add_key_section()
+            if not manager.needs_api_key and not self.editing_key:
+                self._add_local_speech_section()
+                self._add_permissions_section()
+                if not manager.has_completed_onboarding:
+                    start = _make_button("Start the tour", "primaryButton")
+                    start.clicked.connect(manager.trigger_onboarding)
+                    start.setEnabled(self.has_microphone_permission and getattr(manager.transcription_provider, "is_installed", True))
+                    self.panel_layout.addWidget(start)
+                settings = _make_button("Answers, voice and shortcuts")
+                settings.clicked.connect(lambda: self._show_settings(True))
+                self.panel_layout.addWidget(settings)
+                self._add_recent_results()
+        if self.busy_message or self.setup_message:
+            self.panel_layout.addWidget(_make_label(self.busy_message or self.setup_message, "warningText"))
         if self.companion_manager.app_configuration.support_email:
             self._add_support_button()
         if self.companion_manager.app_configuration.feedback_url:
             self._add_feedback_button()
         self._add_footer()
-        self.adjustSize()
+        self.panel_layout.activate()
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        bottom = self.geometry().bottom()
+        height = min(screen.availableGeometry().height() - 32, self.panel_layout.sizeHint().height() + 24)
+        self.setFixedHeight(height)
+        if self.isVisible():
+            self.move(self.x(), max(screen.availableGeometry().top(), bottom - height + 1))
+
+    def _show_settings(self, opened: bool) -> None:
+        self.settings_open = opened
+        self._rebuild_contents()
+        self.scroll.verticalScrollBar().setValue(0)
 
     def _add_header(self) -> None:
         header_row = QHBoxLayout()
@@ -272,360 +269,158 @@ class CompanionPanelWindow(QWidget):
         self.panel_layout.addLayout(header_row)
 
     def _add_copy_section(self) -> None:
-        if not self.companion_manager.has_completed_onboarding:
-            self.panel_layout.addWidget(_make_label("Hi, this is Spooky."))
-            self.panel_layout.addWidget(
-                _make_label(
-                    "An AI buddy that lives next to your cursor. It can see your screen, talk to you, "
-                    "and point at stuff while you learn.",
-                    "mutedText",
-                )
-            )
-            self.panel_layout.addWidget(
-                _make_label(
-                    "Nothing runs in the background. Spooky only takes a screenshot while you hold "
-                    f"{self.companion_manager.push_to_talk_shortcut_text}.",
-                    "mutedText",
-                )
-            )
+        if self.companion_manager.needs_api_key:
+            self.panel_layout.addWidget(_make_label("Connect Claude to get started."))
+            self.panel_layout.addWidget(_make_label(
+                "Your questions and screenshots of all displays go to Anthropic. "
+                "Anthropic charges your API account for usage. Windows encrypts your key on this PC.",
+                "mutedText",
+            ))
         elif not self.has_microphone_permission:
             self.panel_layout.addWidget(_make_label("Permissions needed", "warningText"))
             self.panel_layout.addWidget(
                 _make_label("Microphone access was turned off. Grant it below to keep using Spooky.", "mutedText")
             )
         else:
-            self.panel_layout.addWidget(_make_label(f"Hold {self.companion_manager.push_to_talk_shortcut_text} to talk."))
+            if getattr(self.companion_manager.transcription_provider, "is_installed", True):
+                self.panel_layout.addWidget(_make_label(f"Hold {self.companion_manager.push_to_talk_shortcut_text} to talk."))
 
-    def _add_email_and_start_section(self) -> None:
-        if self.companion_manager.needs_sign_in:
-            self.panel_layout.addWidget(_make_label("Sign in above, then hit Start to meet Spooky.", "mutedText"))
-            start_button = _make_button("Start", "primaryButton")
-            start_button.setEnabled(False)
-            self.panel_layout.addWidget(start_button)
-            return
-        needs_email_step = (
-            bool(self.companion_manager.app_configuration.email_signup_url)
-            and not self.companion_manager.user_preferences.submitted_email
-            and not self.companion_manager.spooky_account.is_required
-        )
-        if needs_email_step:
-            self.panel_layout.addWidget(_make_label("Drop your email to get started."))
-            self.panel_layout.addWidget(_make_label("If this keeps getting built, you'll stay in the loop.", "mutedText"))
-            email_row = QHBoxLayout()
-            email_input = QLineEdit()
-            email_input.setPlaceholderText("you@example.com")
-            submit_button = _make_button("Submit", "primaryButton")
-
-            def submit_email() -> None:
-                if email_input.text().strip():
-                    self.companion_manager.submit_email(email_input.text())
-                    self._rebuild_contents()
-
-            submit_button.clicked.connect(submit_email)
-            email_input.returnPressed.connect(submit_email)
-            email_row.addWidget(email_input, 1)
-            email_row.addWidget(submit_button)
-            self.panel_layout.addLayout(email_row)
+    def _add_key_section(self) -> None:
+        manager = self.companion_manager
+        row = QHBoxLayout()
+        if not manager.needs_api_key and not self.editing_key:
+            saved = manager.key_path.is_file()
+            row.addWidget(_make_label("Anthropic key saved" if saved else "Using environment key", "grantedText"))
+            row.addStretch()
+            change = _make_button("Change", "linkButton")
+            change.clicked.connect(lambda: self._edit_key(True))
+            change.setEnabled(not self.busy_message)
+            row.addWidget(change)
+            if saved:
+                remove = _make_button("Remove", "linkButton")
+                remove.clicked.connect(self._remove_key)
+                remove.setEnabled(not self.busy_message)
+                row.addWidget(remove)
+            self.panel_layout.addLayout(row)
             return
 
-        self.panel_layout.addWidget(_make_label("You're all set. Hit Start to meet Spooky."))
-        start_button = _make_button("Start", "primaryButton")
-        start_button.clicked.connect(self.companion_manager.trigger_onboarding)
-        start_button.setEnabled(self.has_microphone_permission)
-        self.panel_layout.addWidget(start_button)
+        self.panel_layout.addWidget(_make_label("Anthropic API key"))
+        self.key_input = QLineEdit()
+        self.key_input.setAccessibleName("Anthropic API key")
+        self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_input.setPlaceholderText("sk-ant-…")
+        self.key_input.setEnabled(not self.busy_message)
+        self.key_input.returnPressed.connect(self._save_key)
+        self.panel_layout.addWidget(self.key_input)
+        save = _make_button("Verify and save", "primaryButton")
+        save.setEnabled(not self.busy_message)
+        save.clicked.connect(self._save_key)
+        row.addWidget(save)
+        if self.editing_key:
+            cancel = _make_button("Cancel", "linkButton")
+            cancel.setEnabled(not self.busy_message)
+            cancel.clicked.connect(lambda: self._edit_key(False))
+            row.addWidget(cancel)
+        get_key = _make_button("Get an API key ↗", "linkButton")
+        get_key.clicked.connect(lambda: webbrowser.open("https://platform.claude.com/settings/keys"))
+        row.addWidget(get_key)
+        self.panel_layout.addLayout(row)
 
-    def _add_account_section(self) -> None:
-        self.panel_layout.addSpacing(4)
-        self.panel_layout.addWidget(_make_label("ACCOUNT", "sectionHeading"))
-        if self.companion_manager.spooky_account.is_signed_in:
-            self._add_signed_in_account()
-        elif self.sign_in_email_waiting_for_code is None:
-            self._add_sign_in_email_step()
-        else:
-            self._add_sign_in_code_step()
-        if self.account_message_text:
-            self.panel_layout.addWidget(
-                _make_label(self.account_message_text, "warningText" if self.is_account_message_an_error else "mutedText")
-            )
-
-    def _add_sign_in_email_step(self) -> None:
-        self.panel_layout.addWidget(
-            _make_label("Sign in with your email to start asking. We'll email you a 6-digit code, no password.", "mutedText")
-        )
-        email_row = QHBoxLayout()
-        email_input = QLineEdit(self.sign_in_email_draft)
-        email_input.setPlaceholderText("you@example.com")
-        send_code_button = _make_button("Send code", "primaryButton")
-
-        def send_code() -> None:
-            email = email_input.text().strip()
-            if not email:
-                return
-            self.sign_in_email_draft = email
-            self._start_account_request(
-                send_code_button,
-                "Sending…",
-                lambda: self.companion_manager.spooky_account.request_sign_in_code(email),
-                on_success=lambda request_result: self._show_sign_in_code_step(email),
-            )
-
-        send_code_button.clicked.connect(send_code)
-        email_input.returnPressed.connect(send_code)
-        email_row.addWidget(email_input, 1)
-        email_row.addWidget(send_code_button)
-        self.panel_layout.addLayout(email_row)
-        # The input as context: if the panel is rebuilt first, Qt drops the call with the old input.
-        QTimer.singleShot(0, email_input, email_input.setFocus)
-
-    def _show_sign_in_code_step(self, email: str) -> None:
-        self.sign_in_email_waiting_for_code = email
-        self.sign_in_code_draft = ""
-        self._set_account_message(f"We sent a code to {email}. It works for 10 minutes.", is_error=False)
-
-    def _add_sign_in_code_step(self) -> None:
-        email = self.sign_in_email_waiting_for_code
-        self.panel_layout.addWidget(_make_label(f"Type the 6-digit code we emailed to {email}."))
-        code_row = QHBoxLayout()
-        code_input = QLineEdit(self.sign_in_code_draft)
-        code_input.setPlaceholderText("123456")
-        sign_in_button = _make_button("Sign in", "primaryButton")
-
-        def sign_in() -> None:
-            code = code_input.text().strip()
-            if not code:
-                return
-            self.sign_in_code_draft = code
-            self._start_account_request(
-                sign_in_button,
-                "Signing in…",
-                lambda: self.companion_manager.spooky_account.verify_sign_in_code(email, code),
-                on_success=self._finish_sign_in,
-            )
-
-        sign_in_button.clicked.connect(sign_in)
-        code_input.returnPressed.connect(sign_in)
-        code_row.addWidget(code_input, 1)
-        code_row.addWidget(sign_in_button)
-        self.panel_layout.addLayout(code_row)
-
-        links_row = QHBoxLayout()
-        other_email_button = _make_button("Use another email", "linkButton")
-        other_email_button.clicked.connect(self._go_back_to_sign_in_email_step)
-        links_row.addWidget(other_email_button)
-        links_row.addStretch(1)
-        new_code_button = _make_button("Send a new code", "linkButton")
-        new_code_button.clicked.connect(
-            lambda: self._start_account_request(
-                new_code_button,
-                "Sending…",
-                lambda: self.companion_manager.spooky_account.request_sign_in_code(email),
-                on_success=lambda request_result: self._show_sign_in_code_step(email),
-            )
-        )
-        links_row.addWidget(new_code_button)
-        self.panel_layout.addLayout(links_row)
-        QTimer.singleShot(0, code_input, code_input.setFocus)
-
-    def _go_back_to_sign_in_email_step(self) -> None:
-        self.sign_in_email_waiting_for_code = None
-        self._set_account_message("", is_error=False)
+    def _edit_key(self, editing: bool) -> None:
+        self.editing_key = editing
+        self.setup_message = ""
         self._rebuild_contents()
 
-    def _finish_sign_in(self, account_status) -> None:
-        self.sign_in_email_waiting_for_code = None
-        self.sign_in_code_draft = ""
-        self._set_account_message("", is_error=False)
-
-    def _add_signed_in_account(self) -> None:
-        spooky_account = self.companion_manager.spooky_account
-        account_status = spooky_account.account_status
-
-        email_row = QHBoxLayout()
-        email_row.addWidget(_make_label(spooky_account.signed_in_email or "Signed in", word_wrap=False))
-        email_row.addStretch(1)
-        if account_status is not None:
-            email_row.addWidget(
-                _make_label("Pro" if account_status.is_pro else "Free", "grantedText" if account_status.is_pro else "mutedText", word_wrap=False)
-            )
-        self.panel_layout.addLayout(email_row)
-
-        if account_status is None:
-            self.panel_layout.addWidget(_make_label("Checking your plan…", "mutedText"))
-        elif account_status.is_pro:
-            renewal_text = (
-                f" · renews { _format_reset_date(account_status.renewal_at) }"
-                if account_status.renewal_at and not account_status.cancel_at_period_end
-                else " · ends at the paid period end" if account_status.cancel_at_period_end else ""
-            )
-            self.panel_layout.addWidget(
-                _make_label(
-                    f"{account_status.questions_left_this_month} of {account_status.questions_per_month} question credits this cycle · "
-                    f"{account_status.question_credits_left_today} of {account_status.question_credits_per_day} today (resets 00:00 UTC)\n"
-                    f"{account_status.task_credits_left} of {account_status.task_credits_per_month} task credits · "
-                    f"{account_status.task_credits_left_today} available today · "
-                    f"{ 'payment retrying' if account_status.subscription_status == 'past_due' else 'Pro active' }{renewal_text}",
-                    "mutedText",
-                )
-            )
-            for message in _account_limit_messages(account_status):
-                self.panel_layout.addWidget(_make_label(message, "warningText"))
-            manage_plan_button = _make_button("Manage plan")
-            manage_plan_button.clicked.connect(
-                lambda: self._open_billing_page(manage_plan_button, spooky_account.create_billing_portal_url, "")
-            )
-            self.panel_layout.addWidget(manage_plan_button)
-        else:
-            reset_date_text = _format_reset_date(account_status.usage_resets_at)
-            for message in _account_limit_messages(account_status):
-                self.panel_layout.addWidget(_make_label(message, "warningText"))
-            else:
-                self.panel_layout.addWidget(
-                    _make_label(
-                        f"{account_status.questions_left_this_month} of {account_status.questions_per_month} free question credits left this month · "
-                        f"{account_status.question_credits_left_today} of {account_status.question_credits_per_day} today (resets 00:00 UTC).\n"
-                        f"Resets {reset_date_text}; free accounts have no task credits.",
-                        "mutedText",
-                    )
-                )
-            if account_status.can_upgrade:
-                upgrade_button = _make_button(f"Upgrade to Pro · {PRO_PLAN_PRICE_TEXT}", "primaryButton")
-                upgrade_button.clicked.connect(
-                    lambda: self._open_billing_page(
-                        upgrade_button,
-                        spooky_account.create_checkout_url,
-                        "Finish upgrading in your browser. Spooky switches to Pro as soon as the payment goes through.",
-                    )
-                )
-                self.panel_layout.addWidget(upgrade_button)
-
-        sign_out_row = QHBoxLayout()
-        sign_out_row.addStretch(1)
-        sign_out_button = _make_button("Sign out", "linkButton")
-        sign_out_button.clicked.connect(self._sign_out)
-        sign_out_row.addWidget(sign_out_button)
-        self.panel_layout.addLayout(sign_out_row)
-        device_button = _make_button("Manage signed-in devices", "linkButton")
-        device_button.clicked.connect(lambda: self._load_device_sessions(device_button))
-        self.panel_layout.addWidget(device_button)
-        revoke_devices_button = _make_button("Sign out other devices", "linkButton")
-        revoke_devices_button.clicked.connect(lambda: self._confirm_revoke_other_sessions(revoke_devices_button))
-        self.panel_layout.addWidget(revoke_devices_button)
-        delete_button = _make_button("Delete account…", "linkButton")
-        delete_button.clicked.connect(lambda: self._confirm_account_deletion(delete_button))
-        self.panel_layout.addWidget(delete_button)
-
-    def _open_billing_page(self, clicked_button: QPushButton, create_page_url, message_once_open: str) -> None:
-        """Stripe Checkout or the Customer Portal, opened in the browser."""
-
-        def open_page(page_url: str) -> None:
-            webbrowser.open(page_url)
-            self._set_account_message(message_once_open, is_error=False)
-
-        self._start_account_request(clicked_button, "Opening…", create_page_url, on_success=open_page)
-
-    def _sign_out(self) -> None:
-        self.sign_in_email_draft = ""
-        self._set_account_message("", is_error=False)
-        self.companion_manager.sign_out()
-
-    def _load_device_sessions(self, button: QPushButton) -> None:
-        account = self.companion_manager.spooky_account
-        if account is None:
+    def _save_key(self) -> None:
+        if self.busy_message or self.key_input is None:
             return
-        self._start_account_request(
-            button,
-            "Loading…",
-            account.list_sessions,
-            lambda sessions: self._show_device_sessions(button, sessions),
-        )
+        key = self.key_input.text().strip()
+        self.key_input.clear()
+        self._start_setup("Checking your key with Anthropic…",
+                          lambda: verify_and_save_key(self.companion_manager.key_path, key), self._key_changed)
 
-    def _show_device_sessions(self, button: QPushButton, sessions: list[dict]) -> None:
-        if not sessions:
-            message = "There are no active device sessions."
-        else:
-            lines = []
-            for session in sessions:
-                current = " (this device)" if session.get("current") else ""
-                label = session.get("device_label") or "Spooky app"
-                issued = session.get("issued_at")
-                if issued:
-                    label += f" · signed in {datetime.fromtimestamp(issued).strftime('%b %d, %Y')}"
-                lines.append(f"• {label}{current}")
-            message = "\n".join(lines)
-        QMessageBox.information(self, "Signed-in devices", message)
-
-    def _confirm_revoke_other_sessions(self, button: QPushButton) -> None:
-        account = self.companion_manager.spooky_account
-        if account is None:
+    def _remove_key(self) -> None:
+        try:
+            self.companion_manager.key_path.unlink(missing_ok=True)
+        except OSError:
+            self.setup_message = "Windows couldn’t remove the saved key."
+            self._rebuild_contents()
             return
-        answer = QMessageBox.question(
-            self,
-            "Sign out other devices?",
-            "Other signed-in devices will need to sign in again. This device stays signed in.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self._start_account_request(
-            button,
-            "Signing out…",
-            account.revoke_other_sessions,
-            lambda count: self._set_account_message(f"Signed out {count} other device session(s).", is_error=False),
-        )
+        self._key_changed()
 
-    def _confirm_account_deletion(self, button: QPushButton) -> None:
-        account = self.companion_manager.spooky_account
-        if account is None:
-            return
-        answer = QMessageBox.warning(
-            self,
-            "Delete Spooky account?",
-            "This cancels Pro immediately and permanently deletes your Spooky account, credits, and app data. Billing records Stripe must retain may remain there. This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self._start_account_request(
-            button,
-            "Deleting…",
-            account.delete_account,
-            lambda _result: self._finish_account_deletion(),
-        )
+    def _key_changed(self) -> None:
+        self.companion_manager.reload_api_key()
+        self._edit_key(False)
 
-    def _finish_account_deletion(self) -> None:
-        self.companion_manager.delete_account_local_data()
-        self._set_account_message("Account and local conversation data deleted.", is_error=False)
-
-    def _start_account_request(self, clicked_button: QPushButton, busy_text: str, account_request, on_success) -> None:
-        """Runs the account call in the background, with the button showing it's busy meanwhile."""
-        if self.is_account_request_running:
+    def _start_setup(self, message, operation, done) -> None:
+        if self.busy_message:
             return
-        self.is_account_request_running = True
-        clicked_button.setEnabled(False)
-        clicked_button.setText(busy_text)
+        self.busy_message = message
+        self.setup_message = ""
+        self._rebuild_contents()
 
-        def handle_success(request_result) -> None:
-            self.is_account_request_running = False
-            on_success(request_result)
+        def success():
+            self.busy_message = ""
+            done()
+
+        def failure(error):
+            self.busy_message = ""
+            self.setup_message = str(error) if isinstance(error, KeySetupError) else "Setup failed. Check your connection and disk space, then retry."
             self._rebuild_contents()
 
-        def handle_failure(error: Exception) -> None:
-            self.is_account_request_running = False
-            self._set_account_message(str(error) or "Something went wrong. Try again.", is_error=True)
-            self._rebuild_contents()
+        self.companion_manager.run_setup(operation, success, failure)
 
-        self.companion_manager.run_account_request_in_background(account_request, handle_success, handle_failure)
+    def _add_recent_results(self) -> None:
+        results = recent_results(self.companion_manager.action_center.results_folder)
+        if not results:
+            return
+        self.panel_layout.addWidget(_make_label("Recent research", "sectionHeading"))
+        for path in results:
+            title = path.name if len(path.name) <= 39 else path.stem[:32] + "…" + path.suffix
+            button = _make_button(title.replace("&", "&&"), "linkButton")
+            button.setToolTip(str(path))
+            button.clicked.connect(lambda checked=False, result=path: self._open_result(result))
+            self.panel_layout.addWidget(button)
 
-    def _set_account_message(self, message_text: str, is_error: bool) -> None:
-        self.account_message_text = message_text
-        self.is_account_message_an_error = is_error
+    def _open_result(self, path) -> None:
+        try:
+            if path.is_file() and not path.is_symlink() and path.suffix.lower() in {".md", ".csv"}:
+                os.startfile(path)
+                return
+        except OSError:
+            pass
+        self.setup_message = "Couldn’t open the file. Check your Spooky folder in Documents."
+        self._rebuild_contents()
 
-    def _handle_account_changed(self) -> None:
-        # A request in progress rebuilds the panel itself when it finishes.
-        if self.isVisible() and not self.is_account_request_running:
-            self._rebuild_contents()
+    def _show_microphone_result(self, message: str) -> None:
+        self.mic_result = message
+        self._rebuild_contents()
+
+    def _add_local_speech_section(self) -> None:
+        provider = self.companion_manager.transcription_provider
+        if not isinstance(provider, LocalWhisperProvider):
+            return
+        if provider.is_installed:
+            self.panel_layout.addWidget(_make_label("Local speech ready · Tap Ctrl twice to type.", "mutedText"))
+            self._add_choice_row("Spoken language", LANGUAGE_OPTIONS, provider.language, provider.set_language)
+            test_mic = _make_button("Test microphone · 5 seconds")
+            test_mic.setEnabled(self.has_microphone_permission)
+            test_mic.clicked.connect(self.companion_manager.test_microphone)
+            self.panel_layout.addWidget(test_mic)
+            if self.mic_result:
+                heard = _make_label("", "mutedText")
+                heard.setTextFormat(Qt.TextFormat.PlainText)
+                heard.setText(self.mic_result)
+                self.panel_layout.addWidget(heard)
+            return
+        self.panel_layout.addWidget(_make_label(
+            "Tap Ctrl twice to type now. For voice, download multilingual Whisper once. "
+            "Audio stays on this PC. Replies use a matching Windows voice or captions.", "mutedText"))
+        download = _make_button("Download speech model · 486 MB", "primaryButton")
+        download.setEnabled(not self.busy_message)
+        download.clicked.connect(lambda: self._start_setup(
+            "Downloading and preparing Whisper…", provider.install, self._rebuild_contents))
+        self.panel_layout.addWidget(download)
 
     def _add_permissions_section(self) -> None:
         if self.has_microphone_permission:
@@ -651,8 +446,9 @@ class CompanionPanelWindow(QWidget):
         self.panel_layout.addLayout(screen_row)
 
     def _add_settings_section(self) -> None:
-        self.panel_layout.addSpacing(4)
-        self.panel_layout.addWidget(_make_label("SETTINGS", "sectionHeading"))
+        back = _make_button("‹ Back to Spooky", "linkButton")
+        back.clicked.connect(lambda: self._show_settings(False))
+        self.panel_layout.addWidget(back)
 
         show_spooky_checkbox = QCheckBox("Show Spooky")
         show_spooky_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -660,19 +456,45 @@ class CompanionPanelWindow(QWidget):
         show_spooky_checkbox.toggled.connect(self.companion_manager.set_spooky_cursor_enabled)
         self.panel_layout.addWidget(show_spooky_checkbox)
 
+        preferences = self.companion_manager.user_preferences
+        self._add_choice_row(
+            "Answer length",
+            [("brief", "Brief"), ("balanced", "Balanced"), ("detailed", "Detailed")],
+            preferences.answer_length,
+            lambda answer_length: setattr(preferences, "answer_length", answer_length),
+        )
+        suggestions = QCheckBox("Suggest follow-up questions")
+        suggestions.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        suggestions.setChecked(bool(preferences.suggest_follow_ups))
+        suggestions.toggled.connect(self.companion_manager.set_suggest_follow_ups)
+        self.panel_layout.addWidget(suggestions)
+        self.panel_layout.addWidget(_make_label(
+            "Pick a suggestion to edit it. Press Enter to ask with a fresh screenshot.", "mutedText"))
+
         hands_free_checkbox = QCheckBox("Hands-free: answers \"hey spooky\"")
         hands_free_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         hands_free_checkbox.setChecked(self.companion_manager.is_hands_free_enabled)
+        hands_free_checkbox.setEnabled(getattr(self.companion_manager.transcription_provider, "is_installed", True))
         hands_free_checkbox.toggled.connect(self.companion_manager.set_hands_free_enabled)
         self.panel_layout.addWidget(hands_free_checkbox)
+        if isinstance(self.companion_manager.transcription_provider, LocalWhisperProvider):
+            retry = QCheckBox("Recheck missed wake phrases locally")
+            retry.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            retry.setChecked(bool(self.companion_manager.user_preferences.retry_missed_wake))
+            retry.toggled.connect(lambda enabled: setattr(self.companion_manager.user_preferences, "retry_missed_wake", enabled))
+            self.panel_layout.addWidget(retry)
+            self.panel_layout.addWidget(_make_label(
+                "For accents the wake model misses. Whisper checks short speech on this PC. "
+                "Only a confirmed “Hey Spooky” question can trigger a screen request. Uses more CPU.", "mutedText"))
 
-        captions_checkbox = QCheckBox("Captions while Spooky talks")
-        captions_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        captions_checkbox.setChecked(self.companion_manager.are_captions_enabled)
-        captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
-        self.panel_layout.addWidget(captions_checkbox)
+        if self.companion_manager.app_configuration.elevenlabs_api_key:
+            captions_checkbox = QCheckBox("Captions while Spooky talks")
+            captions_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            captions_checkbox.setChecked(self.companion_manager.are_captions_enabled)
+            captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
+            self.panel_layout.addWidget(captions_checkbox)
 
-        self.panel_layout.addWidget(_make_label("Tap ctrl 3 times for hands-free, twice to type a question. Hold ctrl + win to dictate into any app.", "mutedText"))
+        self.panel_layout.addWidget(_make_label("Triple Ctrl toggles hands-free (41 MB on first use). Double Ctrl to type. Hold Ctrl + Win to dictate.", "mutedText"))
 
         if can_start_with_windows():
             start_with_windows_checkbox = QCheckBox("Start with Windows")
@@ -681,12 +503,13 @@ class CompanionPanelWindow(QWidget):
             start_with_windows_checkbox.toggled.connect(set_start_with_windows)
             self.panel_layout.addWidget(start_with_windows_checkbox)
 
-        self._add_choice_row(
-            "Voice",
-            [(voice_id, voice_name) for voice_id, voice_name in AVAILABLE_VOICES.items()],
-            self.companion_manager.user_preferences.selected_voice_id,
-            self.companion_manager.set_selected_voice,
-        )
+        if self.companion_manager.app_configuration.elevenlabs_api_key:
+            self._add_choice_row(
+                "Voice",
+                [(voice_id, voice_name) for voice_id, voice_name in AVAILABLE_VOICES.items()],
+                self.companion_manager.user_preferences.selected_voice_id,
+                self.companion_manager.set_selected_voice,
+            )
         self._add_choice_row(
             "Speed",
             [(speed, speed_name) for speed, speed_name in AVAILABLE_VOICE_SPEEDS.items()],
@@ -721,16 +544,7 @@ class CompanionPanelWindow(QWidget):
 
         self.panel_layout.addWidget(_make_label("Model", word_wrap=False))
         model_row = QHBoxLayout()
-        account = self.companion_manager.spooky_account
-        account_status = account.account_status if account is not None else None
-        is_free_proxy_account = self.companion_manager.app_configuration.is_using_worker_proxy and (
-            account_status is None or not account_status.is_pro
-        )
-        selectable_models = (
-            {"claude-haiku-5-5": AVAILABLE_CLAUDE_MODELS["claude-haiku-5-5"]}
-            if is_free_proxy_account
-            else AVAILABLE_CLAUDE_MODELS
-        )
+        selectable_models = AVAILABLE_CLAUDE_MODELS
         selected_model = self.companion_manager.selected_claude_model
         if selected_model not in selectable_models:
             selected_model = "claude-haiku-5-5"
@@ -743,8 +557,6 @@ class CompanionPanelWindow(QWidget):
             )
             model_row.addWidget(model_button)
         self.panel_layout.addLayout(model_row)
-        if is_free_proxy_account:
-            self.panel_layout.addWidget(_make_label("Pro unlocks Auto and Sonnet; guided tasks also use Pro credits.", "mutedText"))
         self._add_memory_row()
 
     def _add_choice_row(self, label_text: str, choices: list, current_value, on_chosen) -> None:
@@ -810,7 +622,7 @@ class CompanionPanelWindow(QWidget):
         quit_button.clicked.connect(QApplication.quit)
         footer_row.addWidget(quit_button)
         footer_row.addStretch(1)
-        if self.companion_manager.has_completed_onboarding:
+        if self.companion_manager.has_completed_onboarding and not self.companion_manager.needs_api_key:
             replay_button = _make_button("Take the tour again", "linkButton")
             replay_button.clicked.connect(self.companion_manager.replay_onboarding)
             footer_row.addWidget(replay_button)
@@ -819,7 +631,9 @@ class CompanionPanelWindow(QWidget):
     # MARK: - Live updates
 
     def _update_status_label(self, voice_state: CompanionVoiceState) -> None:
-        if voice_state == CompanionVoiceState.IDLE and self.companion_manager.is_overlay_visible:
+        if self.companion_manager.needs_api_key:
+            status_text = "Setup"
+        elif voice_state == CompanionVoiceState.IDLE and self.companion_manager.is_overlay_visible:
             status_text = "Active"
         else:
             status_text = STATUS_TEXT_BY_VOICE_STATE[voice_state]

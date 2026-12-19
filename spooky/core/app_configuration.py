@@ -1,12 +1,5 @@
 """
 Runtime configuration (from .env) and persisted user preferences.
-
-Two ways to reach the AI services:
-  1. Proxy mode: set SPOOKY_WORKER_URL. Every request goes through the
-     Cloudflare Worker in worker/, which holds the real API keys. This is what
-     you ship to other people, because no key lives on their machine.
-  2. Direct mode: leave SPOOKY_WORKER_URL empty and put your own keys in .env.
-     Easiest for local development on your own PC.
 """
 
 import json
@@ -14,7 +7,7 @@ import logging
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -60,22 +53,17 @@ class ConfigurationError(Exception):
 
 @dataclass(frozen=True)
 class AppConfiguration:
-    worker_base_url: str | None
-    anthropic_api_key: str | None
-    assemblyai_api_key: str | None
-    elevenlabs_api_key: str | None
+    anthropic_api_key: str | None = field(repr=False)
+    assemblyai_api_key: str | None = field(repr=False)
+    elevenlabs_api_key: str | None = field(repr=False)
     elevenlabs_voice_id: str
-    worker_app_secret: str | None
     claude_effort: str
     push_to_talk_modifier_keys: tuple[str, ...]
-    # "assemblyai" (default), "openai", or "windows". Falls back down that list when a key is missing.
     preferred_transcription_provider: str
-    openai_api_key: str | None
+    openai_api_key: str | None = field(repr=False)
     openai_transcription_model: str
-    # Onboarding. The defaults reproduce the original app; replace the video before you ship your own product.
+    # Optional music for the first-run tour.
     onboarding_music_file_path: str | None
-    # Optional: where the onboarding email form posts to. Unset = the email is only kept on this PC.
-    email_signup_url: str | None
     # Optional: link opened by the panel's feedback button. Unset = button hidden.
     feedback_url: str | None
     # Optional: PostHog product analytics. Unset = events only go to the local log.
@@ -85,19 +73,13 @@ class AppConfiguration:
     support_email: str | None = None
     # "okay, one sec" while Claude looks, when the answer takes a moment to start.
     speak_acknowledgements: bool = True
-    # Where the offline "hey spooky" model is downloaded from on first launch. None = the
+    # Where the offline "hey spooky" model is downloaded from on first use. None = the
     # model's official address. Point it at your own copy (same file) to host it yourself.
     wake_word_model_url: str | None = None
     # Removes Spooky's own voice from the microphone so you can talk over it. Off by default for now.
     echo_cancellation: bool = False
     # Reads the microphone without Windows' audio processing, which can silence it. See microphone_capture.py.
     raw_microphone: bool = True
-
-    @property
-    def is_using_worker_proxy(self) -> bool:
-        return bool(self.worker_base_url)
-
-
 
 
 def _read_environment_value(variable_name: str) -> str | None:
@@ -110,13 +92,7 @@ BAKED_BUILD_SETTINGS_FILE_NAME = "build_settings.json"
 
 
 def load_settings_into_environment() -> None:
-    """Puts Spooky's settings into os.environ. Real environment variables always win.
-
-    From source that is the developer's .env. An installed build never reads a
-    .env: it only has the public settings baked in at build time (the worker URL
-    and the like), so it reaches the AI services through the worker, with no key
-    on the user's PC.
-    """
+    """Only source builds load .env. Release settings contain public preferences."""
     if not getattr(sys, "frozen", False):
         load_dotenv(PROJECT_ROOT_DIRECTORY / ".env")
         return
@@ -133,57 +109,40 @@ def load_settings_into_environment() -> None:
 def load_app_configuration() -> AppConfiguration:
     load_settings_into_environment()
 
-    worker_base_url = (_read_environment_value("SPOOKY_WORKER_URL") or "").rstrip("/") or None
-
-    # An explicitly empty SPOOKY_ONBOARDING_VIDEO_URL= turns the video off.
+    def developer_key(name: str) -> str | None:
+        return None if getattr(sys, "frozen", False) else _read_environment_value(name)
 
     configuration = AppConfiguration(
-        worker_base_url=worker_base_url,
-        anthropic_api_key=_read_environment_value("ANTHROPIC_API_KEY"),
-        assemblyai_api_key=_read_environment_value("ASSEMBLYAI_API_KEY"),
-        elevenlabs_api_key=_read_environment_value("ELEVENLABS_API_KEY"),
+        anthropic_api_key=developer_key("ANTHROPIC_API_KEY"),
+        assemblyai_api_key=developer_key("ASSEMBLYAI_API_KEY"),
+        elevenlabs_api_key=developer_key("ELEVENLABS_API_KEY"),
         elevenlabs_voice_id=_read_environment_value("ELEVENLABS_VOICE_ID") or "kPzsL2i3teMYv0FxEYQ6",
-        worker_app_secret=_read_environment_value("SPOOKY_WORKER_APP_SECRET"),
         claude_effort=_read_environment_value("SPOOKY_CLAUDE_EFFORT") or "low",
         push_to_talk_modifier_keys=parse_push_to_talk_modifier_keys(
             os.environ.get("SPOOKY_PUSH_TO_TALK", "ctrl+alt")
         ),
-        preferred_transcription_provider=(_read_environment_value("SPOOKY_TRANSCRIPTION_PROVIDER") or "assemblyai").lower(),
-        openai_api_key=_read_environment_value("OPENAI_API_KEY"),
+        preferred_transcription_provider=(
+            "local" if getattr(sys, "frozen", False)
+            else (_read_environment_value("SPOOKY_TRANSCRIPTION_PROVIDER") or "local").lower()
+        ),
+        openai_api_key=developer_key("OPENAI_API_KEY"),
         openai_transcription_model=_read_environment_value("OPENAI_TRANSCRIPTION_MODEL") or "gpt-4o-transcribe",
         onboarding_music_file_path=_read_environment_value("SPOOKY_ONBOARDING_MUSIC_PATH"),
-        email_signup_url=_read_environment_value("SPOOKY_EMAIL_SIGNUP_URL"),
         feedback_url=_read_environment_value("SPOOKY_FEEDBACK_URL"),
-        posthog_api_key=_read_environment_value("POSTHOG_API_KEY"),
+        posthog_api_key=developer_key("POSTHOG_API_KEY"),
         posthog_host=(_read_environment_value("POSTHOG_HOST") or "https://us.i.posthog.com").rstrip("/"),
         support_email=_read_environment_value("SPOOKY_SUPPORT_EMAIL"),
-        speak_acknowledgements=(_read_environment_value("SPOOKY_ACKNOWLEDGEMENTS") or "on").lower()
+        speak_acknowledgements=(_read_environment_value("SPOOKY_ACKNOWLEDGEMENTS") or "off").lower()
         not in ("off", "false", "0", "no"),
         wake_word_model_url=_read_environment_value("SPOOKY_WAKE_WORD_MODEL_URL"),
         echo_cancellation=(_read_environment_value("SPOOKY_ECHO_CANCELLATION") or "off").lower() in ("on", "true", "1", "yes"),
         raw_microphone=(_read_environment_value("SPOOKY_RAW_MICROPHONE") or "on").lower() not in ("off", "false", "0", "no"),
     )
 
-    if configuration.preferred_transcription_provider not in ("assemblyai", "openai", "windows"):
-        raise ConfigurationError("SPOOKY_TRANSCRIPTION_PROVIDER must be assemblyai, openai or windows")
+    if configuration.preferred_transcription_provider not in ("local", "assemblyai", "openai", "windows"):
+        raise ConfigurationError("SPOOKY_TRANSCRIPTION_PROVIDER must be local, assemblyai, openai or windows")
     if configuration.support_email and not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", configuration.support_email):
         raise ConfigurationError("SPOOKY_SUPPORT_EMAIL must be a valid email address")
-
-    if not configuration.is_using_worker_proxy:
-        # Speech-to-text keys are not required: the provider factory falls back
-        # to OpenAI or the built-in Windows recogniser when one is missing.
-        missing_key_names = [
-            key_name
-            for key_name, key_value in [
-                ("ANTHROPIC_API_KEY", configuration.anthropic_api_key),
-                ("ELEVENLABS_API_KEY", configuration.elevenlabs_api_key),
-            ]
-            if not key_value
-        ]
-        if missing_key_names:
-            raise ConfigurationError(
-                "Set SPOOKY_WORKER_URL, or put these keys in .env: " + ", ".join(missing_key_names)
-            )
 
     return configuration
 
@@ -224,6 +183,25 @@ class UserPreferences:
         self.preferences_file_path.write_text(json.dumps(self.preference_values, indent=2), "utf-8")
 
     @property
+    def answer_length(self) -> str:
+        saved = self.preference_values.get("answerLength")
+        return saved if saved in ("brief", "balanced", "detailed") else "balanced"
+
+    @answer_length.setter
+    def answer_length(self, answer_length: str) -> None:
+        self.preference_values["answerLength"] = answer_length
+        self._save()
+
+    @property
+    def suggest_follow_ups(self) -> bool:
+        return self.preference_values.get("suggestFollowUps", True) is True
+
+    @suggest_follow_ups.setter
+    def suggest_follow_ups(self, enabled: bool) -> None:
+        self.preference_values["suggestFollowUps"] = enabled
+        self._save()
+
+    @property
     def selected_claude_model(self) -> str:
         selected_model = self.preference_values.get("selectedClaudeModel", DEFAULT_CLAUDE_MODEL)
         return selected_model if selected_model in AVAILABLE_CLAUDE_MODELS else DEFAULT_CLAUDE_MODEL
@@ -249,6 +227,15 @@ class UserPreferences:
     @is_hands_free_mode_enabled.setter
     def is_hands_free_mode_enabled(self, enabled: bool) -> None:
         self.preference_values["isHandsFreeModeEnabled"] = enabled
+        self._save()
+
+    @property
+    def retry_missed_wake(self) -> bool:
+        return bool(self.preference_values.get("retryMissedWake", False))
+
+    @retry_missed_wake.setter
+    def retry_missed_wake(self, enabled: bool) -> None:
+        self.preference_values["retryMissedWake"] = enabled
         self._save()
 
     @property
@@ -318,15 +305,6 @@ class UserPreferences:
     @has_completed_onboarding.setter
     def has_completed_onboarding(self, completed: bool) -> None:
         self.preference_values["hasCompletedOnboarding"] = completed
-        self._save()
-
-    @property
-    def submitted_email(self) -> str | None:
-        return self.preference_values.get("submittedEmail")
-
-    @submitted_email.setter
-    def submitted_email(self, email: str) -> None:
-        self.preference_values["submittedEmail"] = email
         self._save()
 
     @property

@@ -1,5 +1,5 @@
 """
-Entry point: `python -m spooky`. Port of leanring_buddyApp.swift.
+Entry point for `python -m spooky` and the installed Windows app.
 
 A tray-only app: no main window, no taskbar button. Closing the last window
 must not quit, because the overlay is the only window and it hides often.
@@ -60,7 +60,35 @@ def use_windows_proxy_settings() -> None:
             os.environ.setdefault(f"{scheme.upper()}_PROXY", proxy_url)
 
 
+def check_install() -> int:
+    """Load the packaged dependencies without starting hooks, recording or requesting a key."""
+    try:
+        from faster_whisper import WhisperModel
+        from faster_whisper.vad import get_vad_model
+        from spooky.core.companion_manager import CompanionManager
+        from spooky.ui.tray_icon import SpookyTrayIcon
+        from spooky.voice.transcription.local_whisper_provider import LocalWhisperProvider
+        from spooky.voice.transcription.transcription_provider import create_transcription_provider
+
+        config = load_app_configuration()
+        if any((config.anthropic_api_key, config.elevenlabs_api_key, config.assemblyai_api_key,
+                config.openai_api_key, config.posthog_api_key)):
+            return 2
+        if not isinstance(create_transcription_provider(config), LocalWhisperProvider):
+            return 3
+        if not all((WhisperModel, CompanionManager, SpookyTrayIcon, get_vad_model())):
+            return 4
+    except Exception:
+        logging.exception("Installed runtime check failed")
+        return 1
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--check-install"] and getattr(sys, "frozen", False):
+        application = QApplication(sys.argv)
+        return check_install()
+
     configure_logging()
     log_uncaught_exceptions()
     use_windows_proxy_settings()
@@ -98,14 +126,12 @@ def main() -> int:
     tray_icon.show()
 
     companion_manager.start()
-    # First launch: open the panel so the user sees the intro and the Start button.
-    # Through the worker, also whenever nobody is signed in, since nothing works until they are.
-    if not companion_manager.has_completed_onboarding or companion_manager.needs_sign_in:
+    # First launch: open the panel so the user can connect a key or start the tour.
+    if not companion_manager.has_completed_onboarding or companion_manager.needs_api_key:
         tray_icon.show_panel()
     application.aboutToQuit.connect(companion_manager.stop)
     logging.getLogger(__name__).info(
-        "Spooky running (%s mode). Hold %s and talk.",
-        "worker proxy" if app_configuration.is_using_worker_proxy else "direct API key",
+        "Spooky running. Hold %s and talk.",
         companion_manager.push_to_talk_shortcut_text,
     )
     return application.exec()

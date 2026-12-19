@@ -1,10 +1,5 @@
 """
-Permission checks. Windows stand-in for the permission helpers in
-WindowPositionManager.swift.
-
-macOS needed four grants (accessibility, screen recording, screen content,
-microphone). Windows needs no permission for screenshots or a keyboard hook,
-so only the microphone privacy switch matters.
+Read the Windows desktop microphone privacy switch and open its Settings page.
 """
 
 import logging

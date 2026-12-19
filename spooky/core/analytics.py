@@ -1,9 +1,8 @@
 """
-Product analytics. Port of ClickyAnalytics.swift, with the same event names.
+Optional product analytics for Spooky.
 
-The original sends to the author's PostHog project. Here events go to your
-own PostHog project when POSTHOG_API_KEY is set in .env, and only to the
-local log otherwise. Sending never blocks the UI.
+Source builds can send events to a developer-configured PostHog project.
+Without a project key the events stay in the local log.
 """
 
 import logging

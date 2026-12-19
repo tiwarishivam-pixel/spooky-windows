@@ -10,7 +10,7 @@ import importlib.util
 import tomllib
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules, collect_data_files, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo,
     StringFileInfo,
@@ -40,16 +40,20 @@ hidden_imports = [
 ]
 binaries = [*collect_dynamic_libs("livekit")]
 datas = [
-    # The public settings the installed app runs with (worker URL, ...). Never a .env.
+    # The public settings the installed app runs with. Never a .env.
     (str(build_directory / "build_settings.json"), "."),
 ]
 
-# Offline "hey spooky" spotting, once vosk is in requirements.txt.
+# Whisper needs the bundled Silero detector and the native inference and media libraries.
+datas += collect_data_files("faster_whisper") + copy_metadata("faster-whisper")
+for package in ("ctranslate2", "onnxruntime", "av"):
+    binaries += collect_dynamic_libs(package)
+
 if importlib.util.find_spec("vosk"):
     hidden_imports.append("vosk")
     binaries += collect_dynamic_libs("vosk")
 # The vosk model, when it has been put in models\ before the build; otherwise the app
-# downloads it once on first launch. The app looks for it at PROJECT_ROOT_DIRECTORY\models,
+# downloads it once when hands-free is enabled. The app looks for it at PROJECT_ROOT_DIRECTORY\models,
 # which in the installed app is Spooky\_internal\models.
 models_directory = repository_root_directory / "models"
 if models_directory.is_dir():

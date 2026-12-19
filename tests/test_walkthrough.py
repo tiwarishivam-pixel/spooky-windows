@@ -31,7 +31,7 @@ def step_record(**fields) -> str:
     return f"<step>{json.dumps(fields)}</step>"
 
 
-def test_only_explicit_guided_requests_start_task_billing():
+def test_only_explicit_guided_requests_start_guidance():
     assert is_explicit_walkthrough_request("Walk me through changing this setting")
     assert is_explicit_walkthrough_request("Show me step-by-step how to do this")
     assert is_explicit_walkthrough_request("Let's do this one step at a time")
@@ -153,7 +153,7 @@ class ImmediateInvoker:
 
 class Recorder:
     def __init__(self):
-        self.step_requests, self.markers, self.nudges, self.spoken_lines, self.task_statuses = [], [], [], [], []
+        self.step_requests, self.markers, self.nudges, self.spoken_lines = [], [], [], []
         self.stop_count = 0
 
 
@@ -181,10 +181,9 @@ def walkthrough(monkeypatch, tmp_path, fake_screen_capture):
         nudge_towards=lambda position, text: recorder.nudges.append(text),
         stop_speaking=lambda: setattr(recorder, "stop_count", recorder.stop_count + 1),
         say_short_line=recorder.spoken_lines.append,
-        report_task_status=lambda task_id, status: recorder.task_statuses.append((task_id, status)),
     )
     first_step = WalkthroughStep(instruction="open settings", target_label="settings", kind="click", expect="settings page")
-    controller.start(StepReport(goal="turn on dark mode", plan=("settings", "appearance", "dark mode"), step=first_step, is_done=False), "how do i turn on dark mode", "paid-task")
+    controller.start(StepReport(goal="turn on dark mode", plan=("settings", "appearance", "dark mode"), step=first_step, is_done=False), "how do i turn on dark mode", "saved-task")
     settings_button = ControlUnderPoint(name="Settings", control_type="button", left=60, top=30, right=180, bottom=75)
     controller.set_target(WalkthroughTarget("settings", QPointF(80, 35), settings_button, fake_screen_capture))
     return controller, recorder
@@ -206,7 +205,6 @@ def test_clicking_the_target_moves_to_the_next_step(walkthrough, monkeypatch):
     controller.handle_step_reply(StepReport(goal="", plan=(), step=None, is_done=True))
     assert not controller.is_active and controller.ledger.is_finished
     assert controller.ledger.completed_steps == ["open settings", "open appearance"]
-    assert recorder.task_statuses == [("paid-task", "completed")]
 
 
 def test_a_click_elsewhere_gets_a_nudge_not_a_new_step(walkthrough, monkeypatch):
@@ -239,17 +237,10 @@ def test_stop_ends_it_and_continue_resumes_it(walkthrough):
     controller.handle_user_words("stop")
     assert not controller.is_active and recorder.spoken_lines
     assert controller.has_resumable_walkthrough()
-    assert recorder.task_statuses == [("paid-task", "cancelled")]
-    controller.resume_saved()
-    controller.pause_for_new_credit()
-    assert not controller.is_active and controller.has_resumable_walkthrough()
-    assert recorder.task_statuses[-1][1] == "paused"
     old_task_id = controller.ledger.task_id
     assert controller.resume_saved()
     assert controller.phase == WalkthroughPhase.EXPLAINING_STEP and "continue" in recorder.step_requests[-1]
-    assert controller.ledger.task_id != old_task_id
-    assert controller.consume_resume_task_credit()
-    assert not controller.consume_resume_task_credit()
+    assert controller.ledger.task_id == old_task_id
 
 
 def test_enter_finishes_a_typing_step(walkthrough):

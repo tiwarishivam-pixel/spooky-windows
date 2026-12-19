@@ -1,0 +1,64 @@
+name: Windows installer check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Prepare isolated test environment
+        shell: pwsh
+        run: |
+          python -m venv build\venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --yes --no-progress
+          }
+
+      - name: Build with public defaults
+        shell: powershell
+        run: .\scripts\build_installer.ps1
+
+      - name: Run offline tests against the build dependencies
+        shell: pwsh
+        run: |
+          $testPackages = Get-Content requirements.txt | Where-Object { $_ -match '^pytest==' }
+          .\build\venv\Scripts\python.exe -m pip install $testPackages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:HF_HUB_OFFLINE = '1'
+          .\build\venv\Scripts\python.exe -m pytest -q
+
+      - name: Test a silent install and the bundled local speech runtime
+        shell: pwsh
+        env:
+          HF_HUB_OFFLINE: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'SpookySmoke'
+          $setup = Start-Process -FilePath .\dist\SpookySetup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$folder""" -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup failed with exit code $($setup.ExitCode)" }
+          $check = Start-Process -FilePath (Join-Path $folder 'Spooky.exe') -ArgumentList '--check-install' -WindowStyle Hidden -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "Installed runtime failed with exit code $($check.ExitCode)" }
+          Get-FileHash .\dist\SpookySetup.exe -Algorithm SHA256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpookySetup
+          path: dist/SpookySetup.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

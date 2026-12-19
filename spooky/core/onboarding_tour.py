@@ -1,8 +1,7 @@
 """
-The hands-on first-run tour, replacing the Mac video the original played
-(HeyClicky's is about two minutes of doing). Each step asks the user to try
-something real, and moves on once Spooky has finished answering. Nobody gets stuck:
-the card always has Next and Skip, and any question counts for any step.
+Spooky's hands-on first-run tour.
+Each card invites a real interaction and advances when the answer ends.
+The user can choose Next or Skip at any point.
 
 Plain logic with its outputs passed in, so it can be tested without windows or voices.
 """

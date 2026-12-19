@@ -1,7 +1,7 @@
 """Encrypted, local-only checkpoints for work that can be resumed after a restart.
 
 Task prompts and computer screenshots can be sensitive. Checkpoints are DPAPI protected
-for the current Windows user and are never sent to the Worker or included in its logs.
+for the current Windows user. Resuming can send saved conversation context to Claude.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class TaskRecoveryStore:
         self._enabled = True
 
     def begin_task(self) -> int:
-        """Capture a write generation; account deletion invalidates active workers."""
+        """Capture a write generation; clearing the store invalidates active writes."""
         with self._lock:
             self._enabled = True
             return self._generation

@@ -1,7 +1,7 @@
 [project]
 name = "spooky-windows"
-version = "0.1.1"
-description = "Spooky, a Windows port of Clicky: an AI buddy next to your cursor that sees your screen, talks, and points"
+version = "0.1.2"
+description = "Spooky helps you learn Windows apps with screen-aware answers, speech, pointing and guided steps."
 requires-python = ">=3.12"
 license = { text = "MIT" }
 

@@ -1,7 +1,6 @@
 """
 Short teaching notes for the apps and sites people most often ask about on
-Windows, picked by what is in front when a question is asked (HeyClicky's
-per-app skill files). They add where things live and how the app is best taught,
+Windows, selected using the foreground window. They describe where things live and which controls to use,
 so a step points at the tab to open first rather than a control that isn't showing.
 
 Only the app's notes go to Claude, and only for apps listed here; the window

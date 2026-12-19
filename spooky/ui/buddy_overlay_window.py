@@ -1,11 +1,9 @@
 """
 The blue buddy that follows the mouse, shows a waveform while you talk, a
 spinner while Claude thinks, and flies over to point at things.
-Port of OverlayWindow.swift (BlueCursorView + OverlayWindowManager).
 
-Design difference from macOS: instead of one full-screen transparent window
-per monitor, this is one small click-through window that moves with the
-buddy. Repainting a small window 60 times a second is far cheaper than
+The buddy uses one small click-through window that moves across monitors.
+Keeping the window small limits the area repainted on each frame.
 repainting whole screens, and it crosses monitors on its own.
 """
 
@@ -486,7 +484,7 @@ class BuddyOverlayWindow(QWidget):
         total_width = len(LISTENING_BAR_PROFILE) * bar_width + (len(LISTENING_BAR_PROFILE) - 1) * bar_spacing
         first_bar_left = BUDDY_ANCHOR_IN_WINDOW.x() - total_width / 2
 
-        # Same easing as the Swift version so quiet speech still moves the bars.
+        # Ease the meter to keep small volume changes visible.
         normalized_power = max(self.audio_power_level - 0.008, 0.0)
         eased_power = math.pow(min(normalized_power * 2.85, 1.0), 0.76)
         animation_time = time.monotonic()
@@ -521,7 +519,7 @@ class BuddyOverlayWindow(QWidget):
         painter.drawArc(spinner_rectangle, int(start_angle_degrees * 16), int(252 * 16))
 
     def _paint_speech_bubble(self, painter: QPainter) -> None:
-        # Matches the original bubble: 11 pt medium text, 8/4 padding, 6 px corners.
+        # Bubble layout uses 11 pt medium text, 8/4 padding and 6 px corners.
         bubble_font = QFont("Segoe UI")
         bubble_font.setPixelSize(12)
         bubble_font.setWeight(QFont.Weight.Medium)

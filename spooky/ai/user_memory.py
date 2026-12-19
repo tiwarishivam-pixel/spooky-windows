@@ -1,7 +1,6 @@
 """
-What Spooky remembers about the user between days (HeyClicky keeps a profile file
-and remembers conversations from day to day). Everything stays on the PC, as plain
-files the user can read, edit or delete.
+Spooky keeps facts and recent exchanges in editable files on the PC.
+Relevant context accompanies the next question sent to Claude.
 
 Claude asks to remember something with a hidden <remember> tag at the end of its
 answer, so memory costs no extra request and adds no wait. Facts are one per line

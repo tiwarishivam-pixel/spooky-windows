@@ -1,6 +1,6 @@
 """
 Whether the default speakers are muted or at zero, so an answer isn't spoken into
-silence (HeyClicky handles a muted Mac too). Reads Windows' Core Audio; it never
+silence. This reads Windows Core Audio settings and never
 changes anything. If it can't tell, it says not muted.
 """
 

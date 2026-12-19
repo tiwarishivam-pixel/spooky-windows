@@ -3,12 +3,9 @@ The task ledger behind step-by-step walkthroughs.
 
 A walkthrough guides the user through a whole task one click at a time:
 Spooky points at the next control, waits for the click, then works out the
-next step from a fresh screenshot. HeyClicky caps this at 15 steps because
-every step drags the whole conversation along. Spooky doesn't: each step sends
-Claude only this ledger (the goal, the plan, what's done, what failed and the
-step the user is on) plus the new screenshot, so step 50 costs about what
-step 5 does and the goal is never lost. It is saved to disk after every
-change, so "continue" picks it back up after a pause or a restart.
+next step from a fresh screenshot. Each request includes the goal, plan,
+progress, failed attempts and current step alongside the new screenshot.
+Saving each change lets "continue" resume after a pause or restart.
 
 Claude keeps the ledger current through a <step>{...}</step> record at the
 very end of each walkthrough reply. The record is never spoken.
@@ -22,12 +19,15 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from spooky.ai.spoken_commands import command_words
+
 logger = logging.getLogger(__name__)
 
 # Also matches an unclosed tag at the very end, so a cut-off reply never gets it read out.
 STEP_TAG_PATTERN = re.compile(r"<step>(.*?)(?:</step>|\Z)", re.DOTALL)
 EXPLICIT_WALKTHROUGH_PATTERN = re.compile(
-    r"\b(walk me through|guide me through|step[ -]by[ -]step|one step at a time|take me through)\b",
+    r"\b(walk me through|guide me through|step[ -]by[ -]step|one step at a time|take me through)\b"
+    r"|(?:^|\s)(?:स्टेप[ -]बाय[ -]स्टेप|एक[ -]एक (?:कदम|स्टेप)|ek[ -]ek (?:kadam|step))(?=\s|[।.!?,]|$)",
     re.IGNORECASE,
 )
 STEP_KINDS = ("click", "type", "look")
@@ -39,7 +39,7 @@ MAXIMUM_FIELD_LENGTH = 160
 
 
 def is_explicit_walkthrough_request(text: str) -> bool:
-    """Only requests that explicitly ask for guided steps use a task credit."""
+    """Match explicit requests for step-by-step guidance."""
     return EXPLICIT_WALKTHROUGH_PATTERN.search(text) is not None
 
 
@@ -195,17 +195,17 @@ def _short_text(raw_value) -> str:
 STOP_WALKTHROUGH_PHRASES = (
     "stop", "cancel", "quit", "exit", "never mind", "nevermind", "stop the walkthrough", "end the walkthrough",
     "that's enough", "stop guiding me",
+    "रुको", "रुक जाओ", "बंद करो", "बस करो", "रोक दो", "ruko", "ruk jao", "band karo", "bas karo", "rok do",
 )
-RESUME_WALKTHROUGH_PHRASES = ("continue", "keep going", "resume", "carry on", "go on", "let's continue", "continue the walkthrough")
-
-
-def _normalized_words(transcript: str) -> str:
-    return " ".join(re.findall(r"[a-z']+", transcript.lower().replace("hey spooky", "")))
+RESUME_WALKTHROUGH_PHRASES = (
+    "continue", "keep going", "resume", "carry on", "go on", "let's continue", "continue the walkthrough",
+    "जारी रखो", "आगे बढ़ो", "आगे चलो", "जारी रखें", "jaari rakho", "jari rakho", "aage badho", "aage chalo",
+)
 
 
 def is_stop_request(transcript: str) -> bool:
-    return _normalized_words(transcript) in STOP_WALKTHROUGH_PHRASES
+    return command_words(transcript) in STOP_WALKTHROUGH_PHRASES
 
 
 def is_resume_request(transcript: str) -> bool:
-    return _normalized_words(transcript) in RESUME_WALKTHROUGH_PHRASES
+    return command_words(transcript) in RESUME_WALKTHROUGH_PHRASES

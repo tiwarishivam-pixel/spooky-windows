@@ -1,5 +1,5 @@
 """
-Multi-monitor screenshots for the companion. Port of CompanionScreenCaptureUtility.swift.
+Multi-monitor screenshots for Spooky.
 
 Uses Qt's QScreen.grabWindow, so it must run on the main thread (call it
 through MainThreadInvoker.run_and_wait from background threads). Spooky's own
@@ -16,7 +16,7 @@ from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from spooky.ui.design_system import OVERLAY_CURSOR_BLUE
 from spooky.ui.pointer_trail import bounding_box, paint_trail_on_screenshot, trail_points_in_screenshot_pixels
 
-# Longest edge of the screenshot we send to Claude. Same as the macOS version.
+# Bound the long edge of each image sent with the question.
 SCREENSHOT_MAX_DIMENSION_IN_PIXELS = 1280
 SCREENSHOT_JPEG_QUALITY = 80
 

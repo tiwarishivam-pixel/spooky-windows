@@ -1,6 +1,6 @@
 """
 One "do this for me on my screen" task: the loop of Claude asking for actions and the
-driver carrying them out (HeyClicky's Drive). It runs on the user's real desktop, so:
+driver carrying them out. It runs on the user's real desktop, so:
 
 - it only starts after the user agreed to this task on a card that states the risks,
 - moving the mouse, pressing Esc or talking stops it, checked before every action,
@@ -216,9 +216,9 @@ def run_computer_use_task(
             messages.append({"role": "assistant", "content": response.content})
             tool_uses = [block for block in response.content if block.type == "tool_use"]
             if not tool_uses:
+                final_status = "completed"
                 spoken_summary = "".join(block.text for block in response.content if block.type == "text").strip()
                 logger.info("Computer use finished in %d step(s), %.0f s", step_number, time.monotonic() - start_time)
-                final_status = "completed"
                 if recovery_store is not None and checkpoint_id:
                     recovery_store.delete(checkpoint_id)
                 return ComputerUseResult(spoken_summary or "okay, that's done.")
@@ -234,16 +234,16 @@ def run_computer_use_task(
                 )
             if on_step_completed is not None:
                 on_step_completed(step_number, MAXIMUM_STEPS)
-        logger.info("Computer use reached its limit")
         final_status = "paused"
+        logger.info("Computer use reached its limit")
         return ComputerUseResult(
             "this is taking longer than i should go on for by myself, so i've stopped here. have a look at where it got to.",
             was_paused=True,
             checkpoint_id=checkpoint_id,
         )
     except ComputerUseStopped:
-        logger.info("Computer use stopped by the user")
         final_status = "cancelled"
+        logger.info("Computer use stopped by the user")
         return ComputerUseResult("okay, it's all yours.", was_stopped_by_user=True, checkpoint_id=checkpoint_id)
     finally:
         report_status = getattr(anthropic_client, "report_status", None)

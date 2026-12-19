@@ -37,15 +37,15 @@ from collections import deque
 import numpy
 
 SAMPLE_RATE = 16_000
-INITIAL_NOISE_FLOOR_LEVEL = 0.002
-SMALLEST_NOISE_FLOOR_LEVEL = 0.0002
+INITIAL_NOISE_FLOOR_LEVEL = 0.0005  # Calibrate down during quiet frames before accepting faint speech.
+SMALLEST_NOISE_FLOOR_LEVEL = 0.0001
 # RMS levels on a -1..1 scale. Speech mostly has to stand out from the room's
 # background (SPEECH_ABOVE_NOISE_RATIO); this floor only rules out near-silence.
 # It is low on purpose: some laptop microphone arrays (Intel Smart Sound, at a
 # low input volume) deliver speech at only about 0.001, with silence gated to 0;
 # at 0.0008 such speech was only noticed 1.3 s in. Hands-free only sends what
 # follows "hey spooky", so noticing other sounds too costs nothing but a check.
-MINIMUM_SPEECH_LEVEL = 0.0005
+MINIMUM_SPEECH_LEVEL = 0.0003
 SPEECH_ABOVE_NOISE_RATIO = 3.0  # about 10 dB over the background
 MINIMUM_SPEECH_LEVEL_WHILE_SPOOKY_TALKS = 0.002  # -54 dBFS
 # Chunks that lost less than this to echo cancelling are the user's voice, not Spooky's echo.

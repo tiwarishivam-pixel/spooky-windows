@@ -375,15 +375,20 @@ def test_stopping_inside_the_cancel_window_spends_nothing(monkeypatch, tmp_path)
     assert client.reported_statuses == []
 
 
-def test_a_failed_job_reports_it(monkeypatch, tmp_path):
+@pytest.mark.parametrize("failure, expected", [
+    (ConnectionError, "Couldn’t connect to Anthropic. Check your connection."),
+    (RuntimeError, "Could not complete the job."),
+])
+def test_a_failed_job_reports_it(monkeypatch, tmp_path, caplog, failure, expected):
     def raise_error(**arguments):
-        raise RuntimeError("network")
+        raise failure("private request data")
 
     monkeypatch.setattr("spooky.core.background_agents.CANCEL_WINDOW_SECONDS", 0.0)
     job = BackgroundAgentJob(title="x", task="y")
     finished = []
     run_background_agent(SimpleNamespace(messages=SimpleNamespace(create=raise_error)), job, tmp_path, finished.append)
-    assert job.error_message == "network" and finished == [job]
+    assert job.error_message == expected and finished == [job]
+    assert "private request data" not in caplog.text
 
 
 # --- The permission logic, with the real cards
@@ -486,3 +491,23 @@ def test_card_text_is_never_read_as_markup(monkeypatch, tmp_path):
     center.handle_user_words("no")
 
 
+
+
+def test_sheet_results_are_local_and_formula_safe(monkeypatch, tmp_path):
+    import csv
+    import json
+
+    from spooky.core.background_agents import recent_results, spreadsheet_csv
+
+    data = {"rows": [["Name", "City"], ["A, B", "दिल्ली"], ["  =1+2", "@test"]]}
+    response = response_with(text_block(json.dumps(data)), stop_reason="end_turn")
+    job, _ = run_job(monkeypatch, tmp_path, [response])
+    assert job.result_file_path.suffix == ".csv"
+    with job.result_file_path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.reader(stream))
+    assert rows == [["Name", "City"], ["A, B", "दिल्ली"], ["'=1+2", "'@test"]]
+    assert spreadsheet_csv('{"rows":[["header"],["x","y"]]}') is None
+    (tmp_path / "ignore.exe").touch()
+    assert recent_results(tmp_path) == [job.result_file_path]
+    another, _ = run_job(monkeypatch, tmp_path, [response])
+    assert another.result_file_path.name == "Laptops (2).csv"

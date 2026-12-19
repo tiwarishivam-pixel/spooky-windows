@@ -3,7 +3,7 @@ Steps of the installer build that are easier in Python than in PowerShell.
 scripts/build_installer.ps1 runs each one with the build venv's Python:
 
   bake-settings <release.env> <build_settings.json>
-      The public settings the installed app runs with (the worker URL and the like).
+      Optional public links for the installed app.
       Refuses anything that is not on the list below, so an API key can never be baked in.
   generate-com-wrappers
       Writes comtypes' Python wrappers for UI Automation and the SAPI voice into the build
@@ -24,14 +24,8 @@ from pathlib import Path
 
 REPOSITORY_ROOT_DIRECTORY = Path(__file__).resolve().parent.parent
 
-# Only public settings: anyone can read them out of the installed files. The API keys
-# live on the worker (worker/), never in the app. SPOOKY_WORKER_APP_SECRET only keeps
-# casual strangers off the worker; it is not a real secret once shipped.
+# Public settings only. People supply their own API keys after installation.
 BAKEABLE_SETTING_NAMES = (
-    "SPOOKY_WORKER_URL",
-    "SPOOKY_WORKER_APP_SECRET",
-    "SPOOKY_ONBOARDING_VIDEO_URL",
-    "SPOOKY_EMAIL_SIGNUP_URL",
     "SPOOKY_FEEDBACK_URL",
     "SPOOKY_SUPPORT_EMAIL",
     "SPOOKY_WAKE_WORD_MODEL_URL",
@@ -57,22 +51,13 @@ class BuildStepError(Exception):
 def bake_settings(release_settings_path: Path, build_settings_path: Path) -> None:
     from dotenv import dotenv_values
 
-    if not release_settings_path.is_file():
-        raise BuildStepError(
-            f"{release_settings_path} not found. Copy release.env.example to release.env and set SPOOKY_WORKER_URL."
-        )
-    release_settings = dotenv_values(release_settings_path)
+    release_settings = dotenv_values(release_settings_path, interpolate=False) if release_settings_path.is_file() else {}
     unknown_setting_names = [name for name in release_settings if name not in BAKEABLE_SETTING_NAMES]
     if unknown_setting_names:
         raise BuildStepError(
             f"{release_settings_path.name} may only hold {', '.join(BAKEABLE_SETTING_NAMES)}. "
-            f"Remove {', '.join(unknown_setting_names)}: API keys belong on the worker, not in the app."
+            f"Remove {', '.join(unknown_setting_names)}. Never bundle credentials."
         )
-    worker_url = (release_settings.get("SPOOKY_WORKER_URL") or "").strip()
-    if not worker_url.startswith(("https://", "http://")):
-        raise BuildStepError(f"Set SPOOKY_WORKER_URL in {release_settings_path.name} to the deployed worker's address.")
-
-    # An empty value is kept on purpose: SPOOKY_ONBOARDING_VIDEO_URL= turns the video off.
     baked_settings = {name: (value or "").strip() for name, value in release_settings.items()}
     build_settings_path.parent.mkdir(parents=True, exist_ok=True)
     build_settings_path.write_text(json.dumps(baked_settings, indent=2), "utf-8")

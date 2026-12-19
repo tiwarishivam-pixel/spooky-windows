@@ -41,11 +41,34 @@ CLIPPED_GREETINGS = WAKE_GREETINGS | {"a", "he"}
 MOST_WORDS_BEFORE_SPOOKY_AT_THE_START = 2
 # Speech is boosted towards this RMS level (-1..1), by at most MAXIMUM_GAIN, and never turned down.
 TARGET_SPEECH_LEVEL = 0.05
-MAXIMUM_GAIN = 40.0
+MAXIMUM_GAIN = 64.0
 # Where the wake phrase starts in a transcript, so words said before it can be dropped.
 # Sounds that don't start a question ("hey spooky... um").
 WORDS_THAT_DONT_START_A_QUESTION = {"um", "umm", "uh", "uhh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm", "the", "huh"}
 WAKE_PHRASE_IN_TRANSCRIPT = re.compile(r"\b(?:hey|hi|hay|okay|ok)\b[\s,.!?-]*spook", re.IGNORECASE)
+
+# A multilingual recognizer may write the English wake phrase in the speaker's script.
+# Keep confirmation strict. Only normalize complete, familiar renderings of the phrase.
+LOCALIZED_WAKE = re.compile(
+    r"(?<!\w)(?:हे|हेय|हाय|हैलो)[\s,।.!?-]+(?:स्पूकी|स्पूकि|स्पुकी|spooky)(?!\w)"
+    r"|(?<!\w)hey[\s,।.!?-]+(?:स्पूकी|स्पूकि|स्पुकी)(?!\w)"
+    r"|(?<!\w)هي[\s،,]+سبوكي(?!\w)|ヘイ[、\s]*スプーキー|嘿[，\s]*斯普基",
+    re.IGNORECASE,
+)
+
+
+def normalize_wake_phrase(text: str) -> str:
+    return LOCALIZED_WAKE.sub("hey spooky ", text).replace("hey spooky  ", "hey spooky ").strip()
+
+
+def confirmed_local_question(text: str) -> str:
+    """The local second pass needs both exact words at the start and an actual question."""
+    normalized = normalize_wake_phrase(text.strip())
+    match = re.match(r"^hey[\s,.!?-]+spooky(?:[\s,.!?।、，-]+)(.+)$", normalized, flags=re.I)
+    if not match or is_only_wake_phrase(normalized):
+        return ""
+    question = match.group(1).strip()
+    return question if any(char.isalpha() for char in question) else ""
 
 
 def contains_wake_phrase(recognized_text: str) -> bool:
@@ -81,14 +104,14 @@ def words_after_wake_phrase(recognized_text: str) -> list[str]:
 
 def transcript_confirms_wake_phrase(transcript: str) -> bool:
     """Step two: the transcriber wrote the phrase. Starting with "Spooky" counts: the start of "hey" gets clipped."""
-    words_without_punctuation = re.sub(r"[^\w\s']", " ", transcript).lower()
+    words_without_punctuation = re.sub(r"[^\w\s']", " ", normalize_wake_phrase(transcript)).lower()
     words = words_without_punctuation.split()
     return contains_wake_phrase(words_without_punctuation) or (len(words) > 0 and words[0].startswith("spook"))
 
 
 def is_only_wake_phrase(transcript: str) -> bool:
     """A transcript like "Hey, Spooky." with no question after it (they called, then said nothing)."""
-    words_without_punctuation = re.sub(r"[^\w\s']", " ", transcript)
+    words_without_punctuation = re.sub(r"[^\w\s']", " ", normalize_wake_phrase(transcript))
     return contains_wake_phrase(words_without_punctuation) and not any(
         word not in WORDS_THAT_DONT_START_A_QUESTION for word in words_after_wake_phrase(words_without_punctuation)
     )
@@ -96,6 +119,7 @@ def is_only_wake_phrase(transcript: str) -> bool:
 
 def text_from_wake_phrase(transcript: str) -> str:
     """The transcript from the last wake phrase on, dropping background words heard before it."""
+    transcript = normalize_wake_phrase(transcript)
     wake_phrase_matches = list(WAKE_PHRASE_IN_TRANSCRIPT.finditer(transcript))
     if not wake_phrase_matches:
         return transcript

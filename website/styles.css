@@ -2,7 +2,6 @@
 
 :root {
   --paper: #F3F6FB;
-  --grid-line: rgba(51, 128, 255, 0.07);
   --text: #0F1B2D;
   --muted: #54647B;
   --ink: #3380FF;
@@ -22,7 +21,6 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #0D1524;
-    --grid-line: rgba(91, 155, 255, 0.08);
     --text: #E7EEF9;
     --muted: #9AA9BF;
     --ink: #5A9BFF;
@@ -49,10 +47,6 @@ html {
 body {
   margin: 0;
   background-color: var(--paper);
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 28px 28px;
   color: var(--text);
   font-family: var(--body-font);
   font-size: 1.0625rem;
@@ -208,7 +202,7 @@ main > .hero {
   font-size: 1.2rem;
   white-space: nowrap;
   text-decoration: none;
-  box-shadow: 0 10px 24px -10px rgba(51, 128, 255, 0.7);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
   transition: background-color 0.15s ease, transform 0.15s ease;
 }
 
@@ -565,82 +559,6 @@ main > .hero {
   color: var(--muted);
 }
 
-/* Pricing */
-
-.plans {
-  margin-top: 40px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 340px));
-  gap: 24px;
-}
-
-.plan {
-  display: flex;
-  flex-direction: column;
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--window);
-}
-
-.plan-featured {
-  border: 2px solid var(--ink);
-}
-
-.plan-price {
-  margin-top: 14px;
-  color: var(--muted);
-}
-
-.plan-price span {
-  font-family: var(--display-font);
-  font-weight: 800;
-  font-size: 2.6rem;
-  color: var(--text);
-  margin-right: 4px;
-}
-
-.plan-summary {
-  margin-top: 4px;
-  color: var(--muted);
-}
-
-.plan ul {
-  margin: 20px 0 28px;
-  padding-left: 1.1em;
-  flex: 1;
-}
-
-.plan li {
-  margin-top: 6px;
-}
-
-.plan li::marker {
-  color: var(--ink);
-}
-
-.plan-button {
-  display: block;
-  text-align: center;
-  padding: 12px 18px;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--ink-text);
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.plan-button:hover {
-  background: var(--ink-pressed);
-}
-
-.plan-button-soon,
-.plan-button-soon:hover {
-  background: transparent;
-  color: var(--muted);
-  border: 1px dashed var(--line);
-}
-
 /* Questions */
 
 .question-list {
@@ -733,10 +651,6 @@ main > .closing {
   .feature-list {
     grid-template-columns: minmax(0, 1fr);
     gap: 36px;
-  }
-
-  .plans {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .caption {

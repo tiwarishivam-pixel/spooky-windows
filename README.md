@@ -1,43 +1,42 @@
 # Spooky for Windows
 
-An AI buddy that lives next to your cursor. Hold **ctrl + alt** and ask a question. Spooky sees your screen, answers out loud, and flies over to point at the thing you need.
+Spooky is an open-source Windows companion that uses your own Anthropic API key. Ask a question about the screen, circle a confusing area, or ask Spooky to guide you through a task. It can point, draw, speak and show captions.
 
-This is a Python port of the open-source macOS app [farzaa/clicky](https://github.com/farzaa/clicky) (MIT), rebuilt for Windows with PySide6. Every feature of the open-source version is carried over. See [docs/PORTING_NOTES.md](docs/PORTING_NOTES.md) for the file-by-file map and the decisions made along the way, and [docs/ROADMAP.md](docs/ROADMAP.md) for the next step: letting Spooky take actions.
+## Get started
 
-## Requirements
+1. On Windows 10 (2004+) or 11, run `SpookySetup.exe` from a [published release](https://github.com/tiwarishivam-pixel/spooky-windows/releases) that supports personal API keys. Until that release is public, use the source instructions below.
+2. Open the blue triangle by the Windows clock. Paste your [Anthropic API key](https://platform.claude.com/settings/keys) in the masked field and choose **Verify and save**. Anthropic charges your API account for requests. Multi-step tasks, screenshots and web searches can add cost.
+3. Tap **Ctrl twice** to ask a typed question immediately. For voice, choose **Download speech model** in the panel once (about 486 MB). Select automatic language detection or choose a spoken language. Choose **Test microphone** and speak softly for five seconds to see a local transcript without a screenshot or Claude request. Hold **Ctrl + Alt** to ask and release to transcribe.
+4. Optional hands-free mode uses **Ctrl three times** and an additional 41 MB English wake model on first use. Say “Hey Spooky” followed by your question in your language. If the trigger misses your accent, enable **Recheck missed wake phrases locally** for a second pass on short utterances. This uses more CPU. **Ctrl + Alt** bypasses the wake phrase. Hold **Ctrl + Win** for dictation into a text field.
 
-- Windows 10 (2004+) or Windows 11
-- Python 3.12
-- API keys for [Anthropic](https://console.anthropic.com) and [ElevenLabs](https://elevenlabs.io). For speech to text, an [AssemblyAI](https://www.assemblyai.com) key is recommended; otherwise it falls back to OpenAI or the built-in Windows recogniser.
+Transcription uses local multilingual Whisper on the CPU. Replies use installed Windows voices when a match is available. Captions stay available if a language voice is missing. Local synthesis estimates word timing. Actual recognition and latency vary with your microphone and CPU.
 
-## Run it
+## Asking a follow-up
 
-```bash
+After an explanation, Spooky can suggest up to two related questions for 15 seconds. Click one to edit it, or tap **Ctrl twice** and press **↑** for the first or **↓** for the last. Press **Enter** to ask with a new screenshot or **Esc** to close the composer. Generating suggestions can add output tokens to the original answer. Displaying or editing them makes no extra request.
+
+Open **Answers, voice and shortcuts** in the tray to turn off suggestions or pick Brief, Balanced or Detailed answers. Walkthroughs still show one step at a time. Try “ek ek step batao”, “रुको” to pause and “जारी रखो” to resume. For a permission card, say a clear “yes” or “हाँ कर दो”, or decline with “no” or “मत करो”.
+
+## Data and control
+
+- Questions, context and screenshots of **all monitors** go directly to Anthropic. Close private content before asking. Guided steps and approved computer actions can capture further screenshots. Stop computer control by moving the mouse or pressing Esc.
+- Windows DPAPI protects the saved key for your user. **Change** replaces it after verification. **Remove** forgets the local copy. Revoke a key at Anthropic to disable it everywhere. Remove it before uninstalling, as uninstall retains local app data.
+- Preferences, memory, recent conversation, walkthrough progress and speech models live in `%LOCALAPPDATA%\SpookyWindows`. Task recovery data can include screenshots and is encrypted with DPAPI. Background research results are saved in `Documents\Spooky`.
+- The default app transcribes microphone audio locally. Source developers can explicitly configure cloud transcription or speech in their private `.env`. These optional providers have their own costs and data policies.
+
+## Run from source
+
+Use Python 3.12 on Windows. The tray panel handles setup. You can leave `.env` absent.
+
+```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-copy .env.example .env
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m spooky
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-Open `.env` and fill in `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY` and `ASSEMBLYAI_API_KEY`. Then:
-
-```bash
-.venv\Scripts\python -m spooky
-```
-
-You can also double-click `run_spooky.bat`. On first launch the Spooky panel opens. Hit **Start** to meet Spooky, then hold **ctrl + alt**, talk, and let go.
-
-Left-click the tray icon (near the clock) any time to open the panel.
-
-## Shipping it to other people
-
-Don't put your keys on other people's PCs. Deploy the Cloudflare Worker in `worker/` (see [AGENTS.md](AGENTS.md#build--run)), set `SPOOKY_WORKER_URL` in `.env`, and remove the keys from `.env`.
-
-## Tests
-
-```bash
-.venv\Scripts\python -m pytest
-```
+See [release instructions](docs/RELEASING.md), [feature status](docs/CAPABILITIES.md), [Windows architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
 
 ## License
 
-MIT, same as the original. See [LICENSE](LICENSE).
+Spooky is distributed under the [MIT License](LICENSE). See the [third-party notices](docs/THIRD_PARTY_NOTICES.md) for adapted components and dependencies.

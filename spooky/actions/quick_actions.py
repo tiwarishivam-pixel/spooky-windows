@@ -1,6 +1,6 @@
 """
 Small things Spooky can do when asked: open a website or an app, a Settings page,
-media keys and volume (HeyClicky's quick actions). Claude asks with a hidden <do> tag.
+media keys and volume. Claude requests an action through a hidden <do> tag.
 
 Deliberately narrow, because a page on screen could try to talk Claude into something:
 web links only (never a file or another program's link), apps only from the Start

@@ -12,19 +12,16 @@ from spooky.voice.transcription.openai_upload_provider import build_wav_file_byt
 from spooky.voice.transcription.transcription_provider import create_transcription_provider
 
 BASE_CONFIGURATION = AppConfiguration(
-    worker_base_url=None,
     anthropic_api_key="test",
     assemblyai_api_key=None,
     elevenlabs_api_key="test",
     elevenlabs_voice_id="voice",
-    worker_app_secret=None,
     claude_effort="low",
     push_to_talk_modifier_keys=("ctrl", "alt"),
     preferred_transcription_provider="assemblyai",
     openai_api_key=None,
     openai_transcription_model="gpt-4o-transcribe",
     onboarding_music_file_path=None,
-    email_signup_url=None,
     feedback_url=None,
     posthog_api_key=None,
     posthog_host="https://us.i.posthog.com",
@@ -102,7 +99,4 @@ def test_provider_factory_falls_back_in_the_original_order():
     assert create_transcription_provider(
         dataclasses.replace(BASE_CONFIGURATION, openai_api_key="key")
     ).display_name == "OpenAI"
-    assert create_transcription_provider(
-        dataclasses.replace(BASE_CONFIGURATION, worker_base_url="https://worker.example")
-    ).display_name == "AssemblyAI"
     assert create_transcription_provider(BASE_CONFIGURATION).display_name == "Windows Speech"

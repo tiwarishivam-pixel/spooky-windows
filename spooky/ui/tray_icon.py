@@ -1,6 +1,5 @@
 """
-System tray icon and menu. Windows stand-in for MenuBarPanelManager.swift and
-CompanionPanelView.swift (the macOS menu bar panel).
+System tray icon and menu for Spooky.
 """
 
 import os
@@ -41,7 +40,7 @@ def build_spooky_tray_icon() -> QIcon:
 
 
 class SpookyTrayIcon(QSystemTrayIcon):
-    """Left click opens the Spooky panel (like clicking the macOS menu bar icon); right click shows a small menu."""
+    """Left click opens the Spooky panel. Right click opens the tray menu."""
 
     def __init__(self, companion_manager: CompanionManager) -> None:
         super().__init__(build_spooky_tray_icon())
@@ -82,8 +81,7 @@ class SpookyTrayIcon(QSystemTrayIcon):
         self.activated.connect(self._handle_tray_activated)
         companion_manager.voice_state_changed.connect(self._handle_voice_state_changed)
         companion_manager.user_facing_error.connect(self._show_error_balloon)
-        # Proxy mode: asking before signing in (or after the session ended) opens the panel to sign in.
-        companion_manager.sign_in_requested.connect(self.show_panel)
+        companion_manager.api_key_requested.connect(self.show_panel)
 
     def show_panel(self) -> None:
         self.companion_panel_window.show_near(self.geometry())

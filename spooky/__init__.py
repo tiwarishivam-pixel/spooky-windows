@@ -1,1 +1,1 @@
-"""Spooky for Windows: a Python port of farzaa/clicky."""
+"""Spooky for Windows, a desktop companion for screen-aware assistance."""

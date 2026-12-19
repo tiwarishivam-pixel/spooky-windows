@@ -1,6 +1,5 @@
 import json
 import threading
-from types import SimpleNamespace
 
 from spooky.voice.transcription.assemblyai_streaming_provider import (
     LATE_CONNECTION_GRACE_PERIOD_SECONDS,
@@ -22,44 +21,9 @@ def make_session():
         on_transcript_update=lambda transcript_text: None,
         on_final_transcript_ready=on_final_transcript_ready,
         on_error=lambda error: None,
-        take_token=lambda: ("unused", None),
+        take_token=lambda: "unused",
     )
     return session, delivered, delivered_event
-
-
-def test_termination_reports_transcription_duration_to_the_worker(monkeypatch):
-    import httpx
-
-    from spooky.voice.transcription import assemblyai_streaming_provider
-
-    calls = []
-
-    def fake_post(url, headers, json, timeout):
-        calls.append((url, headers, json, timeout))
-        return SimpleNamespace(status_code=200)
-
-    monkeypatch.setattr(assemblyai_streaming_provider.httpx, "post", fake_post)
-    session = AssemblyAIStreamingTranscriptionSession(
-        app_configuration=SimpleNamespace(
-            is_using_worker_proxy=True,
-            worker_base_url="https://worker.example",
-            worker_app_secret="app-secret",
-        ),
-        keyterms=[],
-        on_transcript_update=lambda transcript_text: None,
-        on_final_transcript_ready=lambda transcript_text: None,
-        on_error=lambda error: None,
-        take_token=lambda: ("temporary", "usage-session-123"),
-    )
-    session.usage_session_id = "usage-session-123"
-    session._handle_incoming_text_message(json.dumps({"type": "Termination", "session_duration_seconds": 12.5}))
-
-    assert calls == [(
-        "https://worker.example/usage/assemblyai",
-        {"x-spooky-app-secret": "app-secret"},
-        {"usage_session_id": "usage-session-123", "session_duration_seconds": 12.5},
-        5,
-    )]
 
 
 def turn(turn_order: int, transcript: str, end_of_turn: bool, formatted: bool, last_word_end: int) -> str:

@@ -2,8 +2,7 @@
 Parses the [POINT:...] tag Claude appends to its replies, and maps the
 coordinate from screenshot pixel space onto the real screen.
 
-Port of CompanionManager.parsePointingCoordinates (Swift). Kept free of Qt so
-it can be unit-tested without a display.
+The coordinate math can be tested without a Qt display.
 """
 
 import re
@@ -68,8 +67,7 @@ def map_screenshot_point_to_screen_point(
 ) -> tuple[float, float]:
     """
     Scales a point from the downsized screenshot (top-left origin) to Qt's
-    global logical screen coordinates (also top-left origin on Windows, so
-    unlike the macOS version there is no Y flip).
+    global logical screen coordinates. Both use a top-left origin on Windows.
     """
     screenshot_x, screenshot_y = coordinate_in_screenshot_pixels
 

@@ -1,6 +1,5 @@
 """
-"Circle and ask" (HeyClicky's spatial context): while the user talks, moving the
-mouse leaves a trail of paint, so they can circle or underline the thing they
+While the user speaks, mouse movement leaves a trail so they can outline the item they
 mean. The trail is painted on the drawing board for them, and into the
 screenshot for Claude (Spooky's canvases are hidden from screenshots, so it
 wouldn't get there otherwise).

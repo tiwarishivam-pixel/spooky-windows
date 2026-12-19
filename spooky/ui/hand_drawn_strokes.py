@@ -154,8 +154,7 @@ def hand_drawn_loop(box: tuple[float, float, float, float], random_generator: ra
 def rounded_box_outline(box: tuple[float, float, float, float], corner_radius: float) -> Stroke:
     """
     The outline of a rounded rectangle as one stroke, clockwise from the top-left,
-    for boxes and the dashed frames of regions. Kept exact (no wobble), like
-    HeyClicky's boxes; wobble would also make dashes look broken.
+    for boxes and dashed regions. Straight edges keep short dashes intact.
     """
     left, top, right, bottom = box
     corner_radius = max(0.0, min(corner_radius, (right - left) / 2, (bottom - top) / 2))

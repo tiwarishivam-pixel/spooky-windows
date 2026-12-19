@@ -1,5 +1,5 @@
 """
-Onboarding music, played under the welcome. Port of the music part of CompanionManager.swift.
+Optional background music for the welcome sequence.
 """
 
 import logging

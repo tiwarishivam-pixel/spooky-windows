@@ -1,9 +1,7 @@
 """
 A small status pill at the top centre of the screen while hands-free mode is
 on: Say "hey spooky", Listening, Thinking or Speaking (and "Getting ready…"
-while the offline "hey spooky" model downloads or loads). HeyClicky shows its
-states in the Mac's notch; Windows has no notch, so the pill sits where it
-would be.
+while the offline wake model downloads or loads).
 
 Click-through, never takes focus, kept out of screenshots (so Claude never
 sees it) and above the taskbar like the buddy. It only repaints while it is

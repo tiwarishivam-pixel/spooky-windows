@@ -1,4 +1,4 @@
-"""Shared colors and sizes. Small port of the parts of DesignSystem.swift the overlay uses."""
+"""Shared colors and dimensions for the Spooky overlay."""
 
 from PySide6.QtGui import QColor
 

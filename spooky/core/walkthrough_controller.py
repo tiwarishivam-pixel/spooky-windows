@@ -1,6 +1,5 @@
 """
-Step-by-step walkthroughs: HeyClicky's step-by-step teacher, without its
-15-step cap.
+Guide a task one step at a time and keep its progress available for resuming.
 
   start    Claude's answer to "how do I ..." gives the first step plus a
            <step> record, and the walkthrough begins with that ledger.
@@ -28,7 +27,6 @@ import math
 import os
 import threading
 import time
-import uuid
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -143,7 +141,6 @@ class WalkthroughController(QObject):
         nudge_towards: Callable[[QPointF, str], None],
         stop_speaking: Callable[[], None],
         say_short_line: Callable[[str], None],
-        report_task_status: Callable[[str, str], None] | None = None,
     ) -> None:
         super().__init__()
         self.main_thread_invoker = main_thread_invoker
@@ -156,7 +153,6 @@ class WalkthroughController(QObject):
         self.nudge_towards = nudge_towards
         self.stop_speaking = stop_speaking
         self.say_short_line = say_short_line
-        self.report_task_status = report_task_status
 
         self.phase = WalkthroughPhase.INACTIVE
         self.ledger: WalkthroughLedger | None = None
@@ -165,7 +161,6 @@ class WalkthroughController(QObject):
         self.missed_control_names: list[str] = []
         # Whether the step on screen has already gone into the ledger as done (a target click, Enter).
         self.is_current_step_recorded = False
-        self._resume_needs_task_credit = False
         # What was last reported to Claude, kept for the ledger when a step has to be repeated.
         self.last_event_description = ""
         self.last_nudge_time = 0.0
@@ -201,7 +196,6 @@ class WalkthroughController(QObject):
         """A normal answer just began a walkthrough: its first step is being spoken now."""
         self._cancel_settling()
         self.ledger = WalkthroughLedger(goal=step_report.goal or user_request[:160], task_id=task_id)
-        self._resume_needs_task_credit = False
         self.ledger.apply_step_report(step_report)
         self.ledger.save(self.ledger_file_path)
         self.target = None
@@ -218,10 +212,7 @@ class WalkthroughController(QObject):
         if saved_ledger is None or saved_ledger.is_finished:
             return False
         self._cancel_settling()
-        # A resumed chunk gets a new server task row and task credit; the local ledger keeps its progress.
-        saved_ledger.task_id = str(uuid.uuid4())
         self.ledger = saved_ledger
-        self._resume_needs_task_credit = True
         self.ledger.save(self.ledger_file_path)
         self.target = None
         self.missed_control_names = []
@@ -230,25 +221,15 @@ class WalkthroughController(QObject):
         self._ask_for_step("the user came back and said continue. look at the screen and carry on from where they are.")
         return True
 
-    def consume_resume_task_credit(self) -> bool:
-        needs_credit = self._resume_needs_task_credit
-        self._resume_needs_task_credit = False
-        return needs_credit
-
-    def pause_for_new_credit(self) -> None:
-        """Keep the current ledger and let the next Continue start a fresh paid task chunk."""
-        if self.is_active:
-            self._end("paused")
-
     def stop(self, announce: bool) -> None:
         if not self.is_active:
             return
         logger.info("Walkthrough stopped at step %d", self.ledger.completed_step_count + 1 if self.ledger else 0)
-        self._end("cancelled")
+        self._end()
         if announce:
             self.say_short_line(STOPPED_UTTERANCE)
 
-    def _end(self, task_status: str = "paused") -> None:
+    def _end(self) -> None:
         self._cancel_settling()
         self.phase = WalkthroughPhase.INACTIVE
         self.target = None
@@ -257,13 +238,11 @@ class WalkthroughController(QObject):
         self.clear_target_marker()
         if self.ledger is not None:
             self.ledger.save(self.ledger_file_path)
-            if self.ledger.task_id and self.report_task_status is not None:
-                self.report_task_status(self.ledger.task_id, task_status)
 
     def _pause_when_idle(self) -> None:
         if self.is_waiting_for_action:
             logger.info("Walkthrough paused after %d minutes without a click", IDLE_PAUSE_MILLISECONDS // 60000)
-            self._end("paused")
+            self._end()
 
     # MARK: Replies from Claude
 
@@ -292,7 +271,7 @@ class WalkthroughController(QObject):
             self.ledger.save(self.ledger_file_path)
         if self.ledger.is_finished:
             logger.info("Walkthrough finished after %d steps", self.ledger.completed_step_count)
-            self._end("completed")
+            self._end()
             return
         self.missed_control_names = []
         self.phase = WalkthroughPhase.WAITING_FOR_ACTION

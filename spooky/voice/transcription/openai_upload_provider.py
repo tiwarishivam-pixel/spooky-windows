@@ -1,10 +1,9 @@
 """
-Upload-based speech-to-text through OpenAI. Port of OpenAIAudioTranscriptionProvider.swift.
+Optional upload-based speech recognition through OpenAI.
 
 Buffers the push-to-talk audio locally and uploads it as one WAV file when the
 key is released. Slower than AssemblyAI's live stream, but a useful fallback.
-Like the original, this talks to OpenAI directly with OPENAI_API_KEY (the
-Cloudflare worker has no OpenAI route).
+Source builds can explicitly enable this adapter with OPENAI_API_KEY.
 """
 
 import io

@@ -4,9 +4,7 @@
 
 .DESCRIPTION
     1. Makes a build venv (build\venv) with only Spooky's runtime packages and PyInstaller.
-    2. Bakes the public settings from release.env (the worker URL and the like) into the app.
-       The developer's .env and its API keys are never bundled: the installed app reaches
-       the AI services only through the worker in worker\.
+    2. Bakes optional public links. Users enter their own Anthropic key in the app.
     3. Freezes Spooky with PyInstaller (scripts\spooky.spec) into build\dist\Spooky.
     4. Checks the bundle holds no .env file and none of the API keys in .env.
     5. Collects the licence notices and wraps everything with Inno Setup
@@ -16,7 +14,7 @@
     (winget install --id JRSoftware.InnoSetup -e, or https://jrsoftware.org/isdl.php).
 
 .PARAMETER SettingsFile
-    The release settings to bake in. Default: release.env in the repository root.
+    Optional public settings file. Defaults to release.env.example.
 
 .PARAMETER DeveloperEnvFile
     A .env whose API keys must not end up in the bundle. Default: .env in the repository root.
@@ -61,7 +59,7 @@ $BuildVenvDirectory = Join-Path $BuildDirectory "venv"
 $BuildVenvPython = Join-Path $BuildVenvDirectory "Scripts\python.exe"
 $BuildSteps = Join-Path $PSScriptRoot "build_steps.py"
 $PyInstallerVersion = "6.22.3"
-if (-not $SettingsFile) { $SettingsFile = Join-Path $RepositoryRoot "release.env" }
+if (-not $SettingsFile) { $SettingsFile = Join-Path $RepositoryRoot "release.env.example" }
 if (-not $DeveloperEnvFile) { $DeveloperEnvFile = Join-Path $RepositoryRoot ".env" }
 if (-not $ArtifactSigningMetadataPath) { $ArtifactSigningMetadataPath = Join-Path $RepositoryRoot "artifact-signing-metadata.json" }
 

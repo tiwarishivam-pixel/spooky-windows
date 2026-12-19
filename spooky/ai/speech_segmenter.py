@@ -15,7 +15,11 @@ LATER_SEGMENT_MINIMUM_SPOKEN_CHARACTERS = 140
 # The danda (।) ends a sentence in Hindi.
 SENTENCE_ENDINGS = ".!?।"
 # Text between these is never spoken, so a piece never ends inside it.
-UNSPOKEN_TAGS = (("<draw>", "</draw>"), ("<step>", "</step>"), ("<remember>", "</remember>"), ("<forget>", "</forget>"), ("<write>", "</write>"), ("<do>", "</do>"), ("<drive>", "</drive>"), ("<agent>", "</agent>"))
+UNSPOKEN_TAGS = tuple(
+    (f"<{name}>", f"</{name}>")
+    for name in ("draw", "step", "remember", "forget", "write", "do", "drive", "agent", "suggest")
+)
+LOWERCASE_MARKUP = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 def find_segment_end(text: str, start_index: int, minimum_spoken_characters: int) -> int | None:
@@ -25,16 +29,18 @@ def find_segment_end(text: str, start_index: int, minimum_spoken_characters: int
     count). None if no such sentence end has arrived yet.
     """
     spoken_character_count = 0
+    # Translate ASCII only so Unicode case expansion cannot change the offsets.
+    tag_text = text.translate(LOWERCASE_MARKUP)
     open_tag_closing: str | None = None
     index = start_index
     while index < len(text):
         if open_tag_closing is None:
-            opened_tag = next((tag_pair for tag_pair in UNSPOKEN_TAGS if text.startswith(tag_pair[0], index)), None)
+            opened_tag = next((tag_pair for tag_pair in UNSPOKEN_TAGS if tag_text.startswith(tag_pair[0], index)), None)
             if opened_tag is not None:
                 open_tag_closing = opened_tag[1]
                 index += len(opened_tag[0])
                 continue
-        elif text.startswith(open_tag_closing, index):
+        elif tag_text.startswith(open_tag_closing, index):
             index += len(open_tag_closing)
             open_tag_closing = None
             continue

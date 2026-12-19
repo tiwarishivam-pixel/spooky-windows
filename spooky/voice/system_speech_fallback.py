@@ -1,6 +1,6 @@
 """
 Speaks a message with the built-in Windows voice (SAPI) when ElevenLabs or
-Claude fails. Replaces NSSpeechSynthesizer in the macOS version.
+Claude fails.
 """
 
 import logging

@@ -1,6 +1,5 @@
 """
 Local fallback speech-to-text using the speech recogniser built into Windows.
-Windows stand-in for AppleSpeechTranscriptionProvider.swift.
 
 Needs no API key, but Windows only allows dictation when
 Settings > Privacy & security > Speech > "Online speech recognition" is on.

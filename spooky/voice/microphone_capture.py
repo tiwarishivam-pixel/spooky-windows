@@ -1,8 +1,5 @@
 """
-Microphone capture. Replaces the AVAudioEngine part of
-BuddyDictationManager.swift and the PCM16 conversion in
-BuddyAudioConversionSupport.swift: sounddevice hands us 16 kHz mono PCM16
-directly, which is exactly what AssemblyAI expects.
+Capture microphone input as 16 kHz mono PCM16 for the speech pipeline.
 
 Each chunk goes through the echo canceller first, so Spooky's own voice
 coming out of the speakers is removed before anything listens to it.
@@ -132,7 +129,7 @@ class MicrophoneCapture:
             except sounddevice.PortAudioError as error:
                 if device_index is None:
                     raise
-                # The chosen one is listed but won't open (HeyClicky falls back the same way).
+                # A listed device may have become unavailable.
                 logger.warning("Couldn't open the selected microphone (%s); using the Windows default", type(error).__name__)
                 self._open_stream(None)
             self.opened_at = time.monotonic()

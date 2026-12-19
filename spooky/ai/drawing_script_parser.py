@@ -2,7 +2,7 @@
 Parses the <draw>{...}</draw> tags Claude puts in its spoken reply when it
 explains something by drawing right on the user's screen.
 
-The language is deliberately small, like HeyClicky's: lines, curves, arrows,
+The drawing commands cover lines, curves, arrows,
 rings, boxes, dashed regions, highlights and short pill labels, all in one
 ink. Each tag sits right before the words it illustrates, so besides the
 drawing itself we record where in the spoken text it appeared. The speech's
@@ -27,7 +27,7 @@ DRAW_TAG_PATTERN = re.compile(r"<draw>(.*?)(?:</draw>|\Z)", re.DOTALL)
 STROKE_SHAPES = {"line", "curve", "arrow"}
 BOX_SHAPES = {"ellipse", "rect", "region", "highlight"}
 SUPPORTED_SHAPES = STROKE_SHAPES | BOX_SHAPES | {"label", "clear"}
-# Older or looser names Claude might use, read as their HeyClicky-style equivalent.
+# Normalize familiar shape names before validating a drawing.
 SHAPE_ALIASES = {"text": "label", "note": "label", "tag": "label", "ring": "ellipse", "circle": "ellipse", "box": "rect"}
 # Labels are tags of a few words, not sentences.
 MAXIMUM_LABEL_LENGTH = 32

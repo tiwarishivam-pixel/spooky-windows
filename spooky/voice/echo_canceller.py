@@ -1,10 +1,7 @@
 """
 Removes Spooky's own voice from the microphone, so the user can talk over it.
 
-HeyClicky's always-on mode lets you interrupt it mid-sentence, even over
-speakers, thanks to echo cancellation. We use the same echo canceller as
-Chrome and most video calls (WebRTC's AEC3), through LiveKit's Python
-package, which runs it locally: no audio leaves the PC for this.
+LiveKit runs WebRTC AEC3 locally using the speaker output as a reference.
 
 For every 10 ms of microphone audio, the canceller is first shown what the
 speakers were playing at that moment (from PlaybackReference), then cleans

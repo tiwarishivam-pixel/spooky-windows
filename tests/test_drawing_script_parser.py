@@ -29,7 +29,7 @@ def test_label_at_the_very_start_begins_with_the_speech():
     assert label.anchor == (100.0, 40.0) and label.text == "hypotenuse"
 
 
-def test_older_shape_names_read_as_their_clicky_style_equivalent():
+def test_older_shape_names_read_as_their_canonical_equivalent():
     parse_result = parse_drawing_script(
         '<draw>[{"shape":"text","at":[1,2],"text":"note"},{"shape":"circle","box":[0,0,9,9]},'
         '{"shape":"box","box":[0,0,9,9]}]</draw> ok'

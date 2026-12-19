@@ -404,7 +404,7 @@ def make_fake_manager(user_preferences: UserPreferences, is_hands_free_enabled: 
     fake_manager.user_preferences = user_preferences
     fake_manager.is_hands_free_enabled = is_hands_free_enabled
     fake_manager.has_completed_onboarding = True
-    fake_manager.needs_sign_in = False
+    fake_manager.needs_api_key = False
     return fake_manager
 
 
@@ -480,3 +480,25 @@ def test_echo_canceller_removes_spookys_voice_once_it_has_learned_the_room():
     last_seconds = slice(13 * REFERENCE_SAMPLE_RATE, sample_count)
     removed_decibels = 10 * numpy.log10(numpy.mean(microphone[last_seconds] ** 2) / numpy.mean(cleaned[last_seconds] ** 2))
     assert removed_decibels > 20
+
+
+def test_quieter_speech_after_calibration_is_detected():
+    detector = SpeechTurnDetector()
+    quiet = [bytes(CHUNK_SAMPLES * 2)] * 30
+    events = [detector.process_chunk(chunk) for chunk in quiet + voice_like_chunks(1.0, level=0.00048)]
+    assert TurnEvent.SPEECH_STARTED in events
+
+
+def test_unmatched_turn_can_be_rechecked_locally_without_triggering_a_normal_turn():
+    listener, events = make_listener(FakeWakeWordSpotter(hears_at_chunk_number=None))
+    unmatched = []
+    listener.on_unmatched_turn = unmatched.append
+    feed(listener, silent_chunks(1.0) + voice_like_chunks(1.5) + silent_chunks(1))
+    assert len(unmatched) == 1 and unmatched[0]
+    assert events == {"wake_word_heard": 0, "turn_ended": 0}
+    # Force a single long turn. The adaptive noise detector normally splits steady synthetic tones.
+    listener.turn_detector.process_chunk = MagicMock(
+        side_effect=[TurnEvent.SPEECH_STARTED] + [None] * 138 + [TurnEvent.TURN_ENDED]
+    )
+    feed(listener, voice_like_chunks(7.0))
+    assert len(unmatched) == 1

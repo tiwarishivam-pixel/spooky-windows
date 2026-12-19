@@ -1,7 +1,6 @@
 """
-When each stage of one answer happened, so every answer logs how long the user
-waited for its first word and where that time went. HeyClicky's bar is "a
-couple of seconds after you finish speaking"; this is how Spooky measures its own.
+Record the time from the end of a question to its first useful caption and
+spoken word, including the time spent on transcription, screenshots and Claude.
 
 All times are time.monotonic(). Different threads fill in different fields
 (response thread, playback thread), each only once, so no lock is needed.
@@ -19,10 +18,19 @@ class ResponseTiming:
     screenshot_ready_time: float | None = None
     first_text_time: float | None = None
     first_audio_time: float | None = None
+    first_caption_time: float | None = None
 
     def note_first_text(self, now: float) -> None:
         if self.first_text_time is None:
             self.first_text_time = now
+
+    def note_first_caption(self, now: float) -> float | None:
+        """Time to the first visible text, including replies without a matching Windows voice."""
+        if self.first_caption_time is not None:
+            return None
+        self.first_caption_time = now
+        start = self.question_finished_time if self.question_finished_time is not None else self.response_start_time
+        return now - start
 
     def note_first_audio(self, now: float) -> bool:
         """Returns True the first time, so the caller logs once."""

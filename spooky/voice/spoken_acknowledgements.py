@@ -1,11 +1,6 @@
 """
-Short spoken acknowledgements ("okay, one sec") that fill the wait while
-Claude looks at the screen, the way HeyClicky acknowledges you before a
-deeper answer. Spooky's answers take a few seconds to start; hearing
-something within a second makes it feel like it heard you straight away.
-
-They're synthesized once in Spooky's own voice and kept on disk, so after the
-first launch they cost nothing and are ready instantly.
+Optional short acknowledgements for the cloud speech adapter.
+Clips are synthesized once and cached on disk for later use.
 """
 
 import hashlib

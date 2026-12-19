@@ -1,6 +1,5 @@
 """
-Cleans up dictated text without changing what was said (HeyClicky: "cleanup no
-longer adds or rewrites words", no em dashes).
+Remove fillers and handle corrections while preserving the words the user dictated.
 
 Speech-to-text already adds punctuation, so most dictation only loses its "um"s here,
 with no request and no wait. Only when the speaker corrected themselves ("at three, no

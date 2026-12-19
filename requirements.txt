@@ -7,9 +7,10 @@ websockets==17.3
 sounddevice==0.5.6
 numpy==2.5.4
 livekit==1.1.21                # WebRTC echo cancellation, so hands-free mode can be interrupted over speakers
-vosk==0.3.45                   # offline "hey spooky" spotting for hands-free mode (model downloads itself)
+faster-whisper==1.2.1          # local multilingual recognition, including Silero VAD
+vosk==0.3.45                   # offline "hey spooky" spotting for hands-free mode (first use)
 pynput==1.8.2
-comtypes==1.4.17                 # Windows SAPI voice for error messages
+comtypes==1.4.17                 # Windows speech output
 python-dotenv==1.2.4
 winrt-runtime
 winrt-Windows.Media.SpeechRecognition

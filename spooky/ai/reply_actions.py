@@ -8,13 +8,54 @@ import json
 import re
 from dataclasses import dataclass
 
+from spooky.ai.spoken_commands import command_words
+
 DO_TAG_PATTERN = re.compile(r"<do>(.*?)(?:</do>|$)", re.DOTALL)
 DRIVE_TAG_PATTERN = re.compile(r"<drive>(.*?)(?:</drive>|$)", re.DOTALL)
 AGENT_TAG_PATTERN = re.compile(r"<agent>(.*?)(?:</agent>|$)", re.DOTALL)
+SUGGEST_TAG_PATTERN = re.compile(r"<suggest>(.*?)(?:</suggest>|\Z)", re.DOTALL | re.IGNORECASE)
 
-_YES_PATTERN = re.compile(r"^(yes|yeah|yep|yup|sure|ok|okay|allow( it)?|go ahead|do it|please do)\b", re.IGNORECASE)
-_NO_PATTERN = re.compile(r"^(no|nope|not now|don't|do not|cancel|never mind|nevermind|stop)\b", re.IGNORECASE)
-MOST_WORDS_IN_A_YES_OR_NO = 5
+
+def split_follow_ups(reply_text: str) -> tuple[str, tuple[str, ...]]:
+    """Strip suggestions before interpreting any actions, memory, drawings or speech."""
+    match = SUGGEST_TAG_PATTERN.search(reply_text)
+    if match is None:
+        return reply_text, ()
+    cleaned_reply = SUGGEST_TAG_PATTERN.sub("", reply_text)
+    if not match.group().lower().endswith("</suggest>") or len(match.group(1)) > 1024:
+        return cleaned_reply, ()
+    try:
+        candidates = json.loads(match.group(1))
+    except (ValueError, RecursionError):
+        return cleaned_reply, ()
+    if not isinstance(candidates, list):
+        return cleaned_reply, ()
+    questions = []
+    for candidate in candidates:
+        if not isinstance(candidate, str):
+            continue
+        question = " ".join(candidate.split())
+        if not 4 <= len(question) <= 64 or not question.isprintable():
+            continue
+        if re.search(r"[<>\[\]]|https?://|sk-ant-|@|\d{7}", question, re.IGNORECASE):
+            continue
+        if read_yes_or_no(question) is not None or any(question.casefold() == prior.casefold() for prior in questions):
+            continue
+        questions.append(question)
+        if len(questions) == 2:
+            break
+    return cleaned_reply, tuple(questions)
+
+APPROVALS = {
+    "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "allow", "allow it", "go ahead", "do it",
+    "please do", "yes please", "yes go ahead", "yes do it", "please go ahead", "allow once",
+    "हाँ", "हां", "हाँ कर दो", "हां कर दो", "haan", "haan kar do", "han kar do",
+}
+REFUSALS = {
+    "no", "nope", "not now", "don't", "do not", "cancel", "never mind", "nevermind", "stop",
+    "no thanks", "no thank you", "no please", "don't do it", "do not do it", "please stop",
+    "नहीं", "नही", "मत करो", "अभी नहीं", "रुको", "रुक जाओ", "nahi", "nahin", "mat karo", "abhi nahi", "ruko",
+}
 
 
 @dataclass(frozen=True)
@@ -60,11 +101,15 @@ def read_reply_actions(reply_text: str) -> ReplyActions:
 
 def read_yes_or_no(spoken_text: str) -> bool | None:
     """True, False, or None if this isn't an answer to a yes-or-no question."""
-    cleaned_text = spoken_text.strip().rstrip(".!?")
-    if len(cleaned_text.split()) > MOST_WORDS_IN_A_YES_OR_NO:
-        return None
-    if _YES_PATTERN.match(cleaned_text):
+    # A prefix like "yes" in "yes, but don't do it" is never approval.
+    cleaned_text = command_words(spoken_text)
+    if cleaned_text in APPROVALS:
         return True
-    if _NO_PATTERN.match(cleaned_text):
+    if cleaned_text in REFUSALS:
         return False
     return None
+
+
+def starts_like_approval(spoken_text: str) -> bool:
+    words = command_words(spoken_text)
+    return any(words.startswith(approval + " ") for approval in APPROVALS)
