@@ -300,7 +300,7 @@ class UserPreferences:
 
     @property
     def are_captions_enabled(self) -> bool:
-        return bool(self.preference_values.get("areCaptionsEnabled", False))
+        return self.preference_values.get("areCaptionsEnabled") is True
 
     @are_captions_enabled.setter
     def are_captions_enabled(self, enabled: bool) -> None:

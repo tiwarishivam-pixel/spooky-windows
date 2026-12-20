@@ -89,6 +89,7 @@ from spooky.voice.echo_canceller import EchoCanceller
 from spooky.voice.elevenlabs_tts_client import ElevenLabsTTSClient, SpeechTiming, StreamingSpeech
 from spooky.voice.hands_free_listener import HandsFreeListener, ListeningStage
 from spooky.voice.listening_chime import play_listening_chime_in_background
+from spooky.voice.local_speech import local_reply_prompt
 from spooky.voice.microphone_capture import MICROPHONE_SAMPLE_RATE, MicrophoneCapture, MicrophoneUnavailableError
 from spooky.voice.playback_reference import PlaybackReference
 from spooky.voice.push_to_talk_shortcut_monitor import PushToTalkShortcutMonitor, ShortcutTransition
@@ -129,7 +130,8 @@ HANDS_FREE_HEARING_REPORT_MILLISECONDS = 20_000
 # The walkthrough in progress, saved after every step so "continue" survives a restart.
 VOICE_PREVIEW_LINE = "hey, this is how i'd sound helping you out."
 DICTATION_MODIFIER_KEYS = ("ctrl", "win")
-SPEAKERS_MUTED_MESSAGE = "your sound is off, so i'll show it too"
+SPEAKERS_MUTED_MESSAGE = "Sound is off. Unmute or enable captions in Spooky."
+VOICE_MISSING_MESSAGE = "No matching voice. Add a Windows voice or enable captions."
 # Pasting can't report whether it landed, so this covers both.
 TEXT_LEFT_ON_CLIPBOARD_MESSAGE = "if it didn't go in, it's on your clipboard: ctrl + v"
 MEMORY_FILE_PATH = APP_DATA_DIRECTORY / "memory.md"
@@ -354,6 +356,7 @@ class CompanionManager(QObject):
         # Network completion can precede playback and pointing by several seconds.
         # Keep their event cancellable until the next turn, even after streaming finishes.
         self.latest_response_event: threading.Event | None = None
+        self._voice_notice_for: threading.Event | None = None
         # Pointing refinements still running (main thread only), so transient mode
         # doesn't fade the buddy out before it has flown to its target.
         self.pending_pointing_refinement_count = 0
@@ -708,8 +711,10 @@ class CompanionManager(QObject):
             self.microphone_check = None
             if failed:
                 result = "Couldn’t transcribe. Check the local speech model."
-            elif text.strip():
+            elif text.strip() and self.are_captions_enabled:
                 result = f"Heard ({check.language or 'auto'}) · {text.strip()[:240]}"
+            elif text.strip():
+                result = "Speech recognized. Enable transcripts to see the words."
             elif self.check_peak < 0.00025:
                 result = "Almost no microphone signal. Check the input device and Windows microphone level."
             else:
@@ -1083,7 +1088,7 @@ class CompanionManager(QObject):
         self.unanswered_hands_free_transcript = final_transcript if was_hands_free_turn else None
         self._answer_question(final_transcript, question_finished_time=self.question_finished_time)
 
-    def _answer_question(self, question_text: str, question_finished_time: float, is_typed_question: bool = False) -> None:
+    def _answer_question(self, question_text: str, question_finished_time: float) -> None:
         """A question from the user, spoken or typed."""
         if self.action_center.handle_user_words(question_text):
             # "yes" to the card on screen: an answer, not a question, so it costs nothing.
@@ -1105,7 +1110,6 @@ class CompanionManager(QObject):
         self._send_transcript_to_claude_with_screenshot(
             question_text,
             question_finished_time=question_finished_time,
-            is_typed_question=is_typed_question,
             is_walkthrough_start=is_walkthrough_start,
         )
 
@@ -1206,7 +1210,7 @@ class CompanionManager(QObject):
         self.unanswered_hands_free_transcript = None
         self._prepare_for_new_question()
         logger.info("Companion received a typed question (%d characters)", len(question_text))
-        self._answer_question(question_text, question_finished_time=time.monotonic(), is_typed_question=True)
+        self._answer_question(question_text, question_finished_time=time.monotonic())
 
     def _handle_transcription_error(self, transcription_session: StreamingTranscriptionSession, error: Exception) -> None:
         if transcription_session is not self.active_transcription_session:
@@ -1233,7 +1237,6 @@ class CompanionManager(QObject):
         is_walkthrough_step: bool = False,
         is_walkthrough_start: bool = False,
         question_finished_time: float | None = None,
-        is_typed_question: bool = False,
     ) -> None:
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
@@ -1255,8 +1258,6 @@ class CompanionManager(QObject):
             transcript_ready_time=now if question_finished_time is not None else None,
             response_start_time=now,
         )
-        # Someone typing may be somewhere they can't listen, so the words show either way.
-        should_show_captions = is_typed_question or self.user_preferences.are_captions_enabled or not self.app_configuration.elevenlabs_api_key
         if is_walkthrough_step:
             system_prompt = WALKTHROUGH_STEP_SYSTEM_PROMPT
         elif is_walkthrough_start or self.onboarding_tour.is_active:
@@ -1275,19 +1276,17 @@ class CompanionManager(QObject):
                 walkthrough_task_id,
                 model_route,
                 response_timing,
-                should_show_captions,
                 system_prompt,
             ),
             name="claude-response",
             daemon=True,
         ).start()
 
-    def _are_speakers_silent(self) -> bool:
-        if not is_default_speaker_silent():
-            return False
-        logger.info("The speakers are muted: showing the answer as captions")
-        self.main_thread_invoker.run_later(lambda: self.buddy_overlay_window.show_short_message(SPEAKERS_MUTED_MESSAGE))
-        return True
+    def _notify_silent_reply(self, event: threading.Event, message: str) -> None:
+        if event.is_set() or self.are_captions_enabled or self._voice_notice_for is event:
+            return
+        self._voice_notice_for = event
+        self.buddy_overlay_window.show_short_message(message)
 
     def _conversation_history_for_request(self) -> list[ConversationExchange]:
         seconds_since_last_exchange = None if self.last_exchange_time is None else time.monotonic() - self.last_exchange_time
@@ -1408,7 +1407,6 @@ class CompanionManager(QObject):
         walkthrough_task_id: str | None,
         model_route: ModelRoute,
         response_timing: ResponseTiming,
-        should_show_captions: bool,
         system_prompt: str,
     ) -> None:
         """
@@ -1422,9 +1420,13 @@ class CompanionManager(QObject):
         follow_ups: tuple[str, ...] = ()
         # Where "write this" is meant to go, if the answer turns out to write something.
         question_window_handle = foreground_window_handle()
-        # On this thread because it takes a moment, and the first word shouldn't wait for it.
-        should_show_captions = should_show_captions or self._are_speakers_silent()
         try:
+            if not self.app_configuration.elevenlabs_api_key:
+                system_prompt = local_reply_prompt(system_prompt)
+            if is_default_speaker_silent():
+                self.main_thread_invoker.run_later(
+                    lambda: self._notify_silent_reply(cancellation_event, SPEAKERS_MUTED_MESSAGE)
+                )
             screen_captures: list[ScreenCapture] = self.main_thread_invoker.run_and_wait(
                 self._capture_screens_and_start_watching
             )
@@ -1482,7 +1484,7 @@ class CompanionManager(QObject):
                     if (piece_spoken_text.strip() and not speech_timing.caption_only
                             and response_timing.note_first_audio(time.monotonic())):
                         logger.info("%s on %s", response_timing.describe_first_word(), model_route.model)
-                    if should_show_captions and piece_spoken_text.strip():
+                    if piece_spoken_text.strip():
                         self.main_thread_invoker.run_later(
                             lambda: self._show_caption(cancellation_event, piece_spoken_text, speech_timing, response_timing)
                         )
@@ -1780,11 +1782,17 @@ class CompanionManager(QObject):
         self, cancellation_event: threading.Event, piece_text: str,
         speech_timing: SpeechTiming, response_timing: ResponseTiming,
     ) -> None:
-        if not cancellation_event.is_set():
-            self.captions_window.show_piece(piece_text, speech_timing)
-            elapsed = response_timing.note_first_caption(time.monotonic())
-            if elapsed is not None:
-                logger.info("First caption %.2f s after request (caption only=%s)", elapsed, speech_timing.caption_only)
+        # Read the live setting on the UI thread, including for pieces queued before a toggle.
+        if cancellation_event.is_set():
+            return
+        if not self.are_captions_enabled:
+            if speech_timing.caption_only:
+                self._notify_silent_reply(cancellation_event, VOICE_MISSING_MESSAGE)
+            return
+        self.captions_window.show_piece(piece_text, speech_timing)
+        elapsed = response_timing.note_first_caption(time.monotonic())
+        if elapsed is not None:
+            logger.info("First caption %.2f s after request (caption only=%s)", elapsed, speech_timing.caption_only)
 
     def _handle_answer_started_speaking(self, cancellation_event: threading.Event) -> None:
         # Not "is it the current answer": Claude often finishes writing before the voice

@@ -9,7 +9,9 @@ Spooky is an open-source Windows companion that uses your own Anthropic API key.
 3. Tap **Ctrl twice** to ask a typed question immediately. For voice, choose **Download speech model** in the panel once (about 486 MB). Select automatic language detection or choose a spoken language. Choose **Test microphone** and speak softly for five seconds to see a local transcript without a screenshot or Claude request. Hold **Ctrl + Alt** to ask and release to transcribe.
 4. Optional hands-free mode uses **Ctrl three times** and an additional 41 MB English wake model on first use. Say “Hey Spooky” followed by your question in your language. If the trigger misses your accent, enable **Recheck missed wake phrases locally** for a second pass on short utterances. This uses more CPU. **Ctrl + Alt** bypasses the wake phrase. Hold **Ctrl + Win** for dictation into a text field.
 
-Transcription uses local multilingual Whisper on the CPU. Replies use installed Windows voices when a match is available. Captions stay available if a language voice is missing. Local synthesis estimates word timing. Actual recognition and latency vary with your microphone and CPU.
+Transcription uses local multilingual Whisper on the CPU. Install a Hindi voice in Windows for spoken Hindi. If only an English voice is available, you can still ask in Hindi or Hinglish and Spooky requests an English answer. Local synthesis estimates word timing. Recognition and latency vary with your microphone and CPU.
+
+Reply text and microphone test transcripts are off by default. Open **Answers, voice and shortcuts** and turn on **Show transcripts and captions** to see them. This choice also applies to typed questions, muted speakers and missing voices. Turning it off clears displayed captions. Dictation still inserts the text you requested.
 
 ## Automatic updates
 

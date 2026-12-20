@@ -404,6 +404,11 @@ class CompanionPanelWindow(QWidget):
         self.mic_result = message
         self._rebuild_contents()
 
+    def _set_transcripts(self, enabled: bool) -> None:
+        self.companion_manager.set_captions_enabled(enabled)
+        if not enabled:
+            self.mic_result = ""
+
     def _add_local_speech_section(self) -> None:
         provider = self.companion_manager.transcription_provider
         if not isinstance(provider, LocalWhisperProvider):
@@ -471,6 +476,17 @@ class CompanionPanelWindow(QWidget):
         self.panel_layout.addWidget(show_spooky_checkbox)
 
         preferences = self.companion_manager.user_preferences
+        transcripts = QCheckBox("Show transcripts and captions")
+        transcripts.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        transcripts.setChecked(self.companion_manager.are_captions_enabled)
+        transcripts.toggled.connect(self._set_transcripts)
+        self.panel_layout.addWidget(transcripts)
+        self.panel_layout.addWidget(_make_label(
+            "Show reply text on screen and the words heard during a microphone test.", "mutedText"))
+        if not self.companion_manager.app_configuration.elevenlabs_api_key:
+            self.panel_layout.addWidget(_make_label(
+                "Without a Hindi voice in Windows, Spooky answers Hindi and Hinglish questions in English.",
+                "mutedText"))
         self._add_choice_row(
             "Answer length",
             [("brief", "Brief"), ("balanced", "Balanced"), ("detailed", "Detailed")],
@@ -500,13 +516,6 @@ class CompanionPanelWindow(QWidget):
             self.panel_layout.addWidget(_make_label(
                 "For accents the wake model misses. Whisper checks short speech on this PC. "
                 "Only a confirmed “Hey Spooky” question can trigger a screen request. Uses more CPU.", "mutedText"))
-
-        if self.companion_manager.app_configuration.elevenlabs_api_key:
-            captions_checkbox = QCheckBox("Captions while Spooky talks")
-            captions_checkbox.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            captions_checkbox.setChecked(self.companion_manager.are_captions_enabled)
-            captions_checkbox.toggled.connect(self.companion_manager.set_captions_enabled)
-            self.panel_layout.addWidget(captions_checkbox)
 
         self.panel_layout.addWidget(_make_label("Triple Ctrl toggles hands-free (41 MB on first use). Double Ctrl to type. Hold Ctrl + Win to dictate.", "mutedText"))
 

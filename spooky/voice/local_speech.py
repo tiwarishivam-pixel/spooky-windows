@@ -48,6 +48,35 @@ def _select_voice(voice, language: str) -> bool:
     return False
 
 
+def has_windows_voice(language: str) -> bool:
+    """Check the same SAPI catalogs used for playback, without playing any sound."""
+    try:
+        import comtypes
+        from comtypes.client import CreateObject
+
+        comtypes.CoInitialize()
+        try:
+            return _select_voice(CreateObject("SAPI.SpVoice", dynamic=True), language)
+        finally:
+            comtypes.CoUninitialize()
+    except Exception as exc:
+        logger.debug("Cannot check Windows voices (%s)", type(exc).__name__)
+        return False
+
+
+def local_reply_prompt(prompt: str) -> str:
+    # Recheck per request so adding a Windows voice takes effect without restarting.
+    if has_windows_voice("hi") or not has_windows_voice("en"):
+        return prompt
+    return prompt + (
+        "\n\nSpoken reply language exception for this PC. For a Hindi or Hinglish question or "
+        "walkthrough, give the entire spoken explanation in simple English, in Latin script, "
+        "even if earlier replies used Hindi. This overrides language matching for speech only. "
+        "Preserve the requested language of content inside <write>, tasks, labels and other tags. "
+        "Handle all other languages as usual."
+    )
+
+
 def _render(text: str, language: str, speed: float) -> np.ndarray | None:
     import comtypes
     from comtypes.client import CreateObject
@@ -70,11 +99,15 @@ def _render(text: str, language: str, speed: float) -> np.ndarray | None:
 
 def synthesize_locally(text: str, language: str | None, speed: float) -> SynthesizedSpeech:
     try:
-        samples = _render(text, reply_language(text, language), speed)
+        spoken_language = reply_language(text, language)
+        samples = _render(text, spoken_language, speed)
+        # Whisper's language describes the question. The answer can be in English.
+        if samples is None and spoken_language == "hi" and not re.search(r"[\u0900-\u097f]", text):
+            samples = _render(text, "en", speed)
         if samples is not None and samples.size:
             # SAPI provides no character alignment here. SpeechTiming interpolates over actual audio.
             return SynthesizedSpeech(samples, len(text), ())
     except Exception as exc:
         logger.warning("Windows voice unavailable (%s)", type(exc).__name__)
-    # Keep the text and drawings visible at reading speed without playing the wrong voice.
+    # Preserve timing for drawings and any captions the user opted into.
     return SynthesizedSpeech(np.zeros(0, dtype=np.int16), len(text), (), caption_seconds=max(2.0, len(text) / 14))

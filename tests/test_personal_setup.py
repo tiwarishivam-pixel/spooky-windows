@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit
 
 from spooky.ai.claude_vision_client import ClaudeVisionClient
 from spooky.core import api_key, app_configuration
@@ -177,6 +177,29 @@ def test_no_matching_voice_keeps_captions_and_avoids_wrong_language(monkeypatch)
     assert speech.duration_seconds >= 2 and not speech.pcm_samples.size
 
 
+def test_hindi_input_uses_english_speech_when_hindi_voice_is_missing(monkeypatch):
+    audio = np.array([1, -1, 2, -2], dtype=np.int16)
+    render = MagicMock(side_effect=lambda text, language, speed: audio if language == "en" else None)
+    monkeypatch.setattr(local_speech, "_render", render)
+    spoken = local_speech.synthesize_locally("The answer is four.", "hi", 1.0)
+    assert spoken.pcm_samples.size and not spoken.caption_seconds
+    render.assert_called_with("The answer is four.", "en", 1.0)
+    render.reset_mock()
+    assert local_speech.synthesize_locally("चार", "hi", 1.0).caption_seconds
+    render.assert_called_once_with("चार", "hi", 1.0)
+
+
+def test_hindi_fallback_rechecks_installed_voices_and_preserves_requested_content(monkeypatch):
+    voices = {"en"}
+    monkeypatch.setattr(local_speech, "has_windows_voice", lambda language: language in voices)
+    rule = local_speech.local_reply_prompt("original")
+    assert "Hindi or Hinglish" in rule and "English" in rule and "<write>" in rule
+    voices.add("hi")
+    assert local_speech.local_reply_prompt("original") == "original"
+    voices.clear()
+    assert local_speech.local_reply_prompt("original") == "original"
+
+
 def test_accent_retry_requires_exact_start_and_a_real_question():
     from spooky.voice.wake_word_spotter import confirmed_local_question
 
@@ -260,13 +283,66 @@ def test_windowless_download_works_without_a_console(tmp_path, monkeypatch):
     assert provider.is_installed
 
 
-@pytest.mark.parametrize("level, transcript, expected", [
-    (0.002, "यह क्या है", "Heard (hi) · यह क्या है"),
-    (0.0, "", "Almost no microphone signal"),
-    (0.01, "", "Sound detected"),
-])
-def test_mic_preview_stays_local(isolated_manager, monkeypatch, level, transcript, expected):
+def test_reply_text_is_opt_in_even_when_queued_or_no_voice(isolated_manager):
+    from spooky.core.response_timing import ResponseTiming
+    from spooky.voice.elevenlabs_tts_client import SpeechTiming
+
     manager = isolated_manager
+    manager.captions_window.show_piece = MagicMock()
+    manager.captions_window.clear = MagicMock()
+    manager.buddy_overlay_window.show_short_message = MagicMock()
+    response = ResponseTiming(None, None, 1)
+    audible = SpeechTiming(1, 2, 7, ())
+    silent = SpeechTiming(1, 2, 7, (), caption_only=True)
+    event = threading.Event()
+    assert not manager.are_captions_enabled
+    for timing in (audible, silent, silent):
+        manager._show_caption(event, "private", timing, response)
+    manager.captions_window.show_piece.assert_not_called()
+    assert response.first_caption_time is None
+    manager.buddy_overlay_window.show_short_message.assert_called_once()
+    assert "private" not in str(manager.buddy_overlay_window.show_short_message.call_args)
+    manager.set_captions_enabled(True)
+    assert app_configuration.UserPreferences().are_captions_enabled
+    manager._show_caption(event, "allowed", silent, response)
+    manager.captions_window.show_piece.assert_called_once_with("allowed", silent)
+    manager.set_captions_enabled(False)
+    manager.captions_window.clear.assert_called_once()
+    manager._show_caption(event, "queued", audible, response)
+    manager.set_captions_enabled(True)
+    event.set()
+    manager._show_caption(event, "cancelled", audible, response)
+    assert manager.captions_window.show_piece.call_count == 1
+
+
+def test_public_build_exposes_transcript_switch(isolated_manager, monkeypatch):
+    manager = isolated_manager
+    manager.claude_vision_client.anthropic_client = MagicMock()
+    assert not manager.app_configuration.elevenlabs_api_key
+    monkeypatch.setattr(panel, "list_microphone_names", lambda: [])
+    monkeypatch.setattr(panel, "has_microphone_permission", lambda: True)
+    monkeypatch.setattr(panel, "can_start_with_windows", lambda: False)
+    window = panel.CompanionPanelWindow(manager)
+    window._show_settings(True)
+    switches = [box for box in window.findChildren(QCheckBox) if "transcript" in box.text().lower()]
+    assert len(switches) == 1 and not switches[0].isChecked()
+    switches[0].click()
+    assert manager.are_captions_enabled
+    window.mic_result = "Heard (en) private"
+    switches[0].click()
+    assert not manager.are_captions_enabled and not window.mic_result
+    window.close()
+
+
+@pytest.mark.parametrize("level, transcript, enabled, expected", [
+    (0.002, "यह क्या है", True, "Heard (hi) · यह क्या है"),
+    (0.002, "private", False, "Speech recognized"),
+    (0.0, "", False, "Almost no microphone signal"),
+    (0.01, "", False, "Sound detected"),
+])
+def test_mic_preview_stays_local(isolated_manager, monkeypatch, level, transcript, enabled, expected):
+    manager = isolated_manager
+    manager.set_captions_enabled(enabled)
     monkeypatch.setattr(LocalWhisperProvider, "is_installed", property(lambda _: True))
     manager.microphone_capture = MagicMock()
     manager._answer_question = MagicMock()
@@ -286,6 +362,7 @@ def test_mic_preview_stays_local(isolated_manager, monkeypatch, level, transcrip
     check.request_final_transcript.assert_called_once()
     create.call_args.args[2](transcript)
     assert expected in messages[-1]
+    assert "private" not in messages[-1]
     assert manager.microphone_check is None and not manager.microphone_check_timer.isActive()
     manager._answer_question.assert_not_called()
     manager._warm_up_connections.assert_not_called()
