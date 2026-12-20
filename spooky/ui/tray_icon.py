@@ -88,6 +88,10 @@ class SpookyTrayIcon(QSystemTrayIcon):
         companion_manager.voice_state_changed.connect(self._handle_voice_state_changed)
         companion_manager.user_facing_error.connect(self._show_error_balloon)
         companion_manager.api_key_requested.connect(self.show_panel)
+        companion_manager.voice_setup_requested.connect(self._show_voice_setup)
+
+    def _show_voice_setup(self) -> None:
+        self.companion_panel_window.show_voice_setup(self.geometry())
 
     def show_panel(self) -> None:
         self.companion_panel_window.show_near(self.geometry())

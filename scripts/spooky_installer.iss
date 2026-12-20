@@ -18,8 +18,8 @@ AppName=Spooky
 AppVersion={#AppVersion}
 AppVerName=Spooky {#AppVersion}
 AppPublisher=Spooky
-AppPublisherURL=https://tiwarishivam-pixel.github.io/spooky-releases/
-AppSupportURL=https://tiwarishivam-pixel.github.io/spooky-releases/#faq
+AppPublisherURL=https://getspooky.vercel.app/
+AppSupportURL=https://getspooky.vercel.app/#faq
 VersionInfoVersion={#AppVersion}
 ; "lowest" = install for the current user only, without asking for admin rights.
 ; {autopf} then means %LOCALAPPDATA%\Programs and {autoprograms} the user's Start menu.

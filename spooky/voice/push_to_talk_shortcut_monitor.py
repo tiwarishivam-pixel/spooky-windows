@@ -37,8 +37,8 @@ MAXIMUM_SECONDS_BETWEEN_TAPS = 0.5
 TAPS_TO_TOGGLE = 3
 # A double tap has to be quicker than the three-tap rhythm allows, so two stray taps don't open a box.
 MAXIMUM_SECONDS_BETWEEN_DOUBLE_TAP_RELEASES = 0.5
-# How long to wait for a third tap before a double tap counts.
-DOUBLE_TAP_SETTLE_SECONDS = 0.3
+# Keep the full third-tap window open before showing the composer.
+DOUBLE_TAP_SETTLE_SECONDS = MAXIMUM_SECONDS_BETWEEN_TAPS
 
 
 class ShortcutTransition(enum.Enum):
@@ -61,6 +61,8 @@ class TripleTapDetector:
     def handle_tap_key_pressed(self, current_time: float) -> None:
         # Holding a key repeats its press event; only the first one starts a tap.
         if self.tap_key_press_time is None:
+            if self.tap_release_times and current_time - self.tap_release_times[-1] > MAXIMUM_SECONDS_BETWEEN_TAPS:
+                self.tap_release_times = []
             self.tap_key_press_time = current_time
 
     def handle_tap_key_released(self, current_time: float) -> bool:
@@ -72,8 +74,6 @@ class TripleTapDetector:
         if held_seconds > MAXIMUM_TAP_HOLD_SECONDS:
             self.tap_release_times = []
             return False
-        if self.tap_release_times and current_time - self.tap_release_times[-1] > MAXIMUM_SECONDS_BETWEEN_TAPS + MAXIMUM_TAP_HOLD_SECONDS:
-            self.tap_release_times = []
         self.tap_release_times.append(current_time)
         if len(self.tap_release_times) >= TAPS_TO_TOGGLE:
             self.tap_release_times = []

@@ -220,6 +220,46 @@ def test_fresh_manager_gates_questions_without_accessing_hardware(isolated_manag
     assert not manager.key_path.exists()
 
 
+def test_both_voice_shortcuts_request_speech_setup_without_recording(isolated_manager):
+    from spooky.voice.push_to_talk_shortcut_monitor import ShortcutTransition
+
+    manager = isolated_manager
+    manager.claude_vision_client.anthropic_client = MagicMock()
+    manager.microphone_capture = MagicMock()
+    manager.analytics = MagicMock()
+    events = []
+    manager.api_key_requested.connect(lambda: events.append("key"))
+    manager.voice_setup_requested.connect(lambda: events.append("speech"))
+    manager._handle_shortcut_transition(ShortcutTransition.PRESSED)
+    manager._handle_shortcut_transition(ShortcutTransition.RELEASED)
+    manager.toggle_hands_free_mode()
+    assert events == ["speech", "speech"]
+    assert not manager.is_push_to_talk_held and not manager.is_hands_free_enabled
+    manager.microphone_capture.start.assert_not_called()
+    manager.analytics.track_push_to_talk_released.assert_not_called()
+
+
+def test_windowless_download_works_without_a_console(tmp_path, monkeypatch):
+    from spooky.voice.transcription.local_whisper_provider import MODEL_FILES
+
+    provider = LocalWhisperProvider(tmp_path / "model")
+    progress = MagicMock()
+
+    def download(**kwargs):
+        assert progress.disable_progress_bars.called
+        assert kwargs["token"] is False
+        provider.directory.mkdir()
+        for name in MODEL_FILES:
+            (provider.directory / name).write_bytes(b"local fixture")
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download))
+    monkeypatch.setitem(sys.modules, "huggingface_hub.utils", progress)
+    monkeypatch.setattr(provider, "_load", lambda: object())
+    monkeypatch.setattr(sys, "stderr", None)
+    provider.install()
+    assert provider.is_installed
+
+
 @pytest.mark.parametrize("level, transcript, expected", [
     (0.002, "यह क्या है", "Heard (hi) · यह क्या है"),
     (0.0, "", "Almost no microphone signal"),

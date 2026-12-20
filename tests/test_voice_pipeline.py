@@ -37,6 +37,36 @@ def make_shortcut_monitor():
     return monitor, recorded_transitions
 
 
+def test_third_ctrl_press_after_400ms_takes_priority_over_the_text_box(monkeypatch):
+    from spooky.voice import push_to_talk_shortcut_monitor as shortcuts
+    from unittest.mock import Mock
+
+    events = []
+    monitor = PushToTalkShortcutMonitor(
+        ("ctrl", "alt"), events.append, lambda: events.append("voice"), lambda: events.append("text")
+    )
+    clock = Mock()
+    monkeypatch.setattr(shortcuts, "time", clock)
+    timer = Mock()
+    monkeypatch.setattr(shortcuts, "threading", Mock(Timer=timer))
+    for start in (0.0, 0.25):
+        clock.monotonic.return_value = start
+        monitor._handle_key_press(keyboard.Key.ctrl_l)
+        clock.monotonic.return_value = start + 0.05
+        monitor._handle_key_release(keyboard.Key.ctrl_l)
+    delay, callback = timer.call_args.args
+    args = timer.call_args.kwargs["args"]
+    if delay < 0.4:
+        callback(*args)
+    clock.monotonic.return_value = 0.7
+    monitor._handle_key_press(keyboard.Key.ctrl_l)
+    clock.monotonic.return_value = 0.78
+    monitor._handle_key_release(keyboard.Key.ctrl_l)
+    if delay >= 0.4:
+        callback(*args)
+    assert events == ["voice"]
+
+
 def test_holding_both_keys_presses_and_letting_go_releases():
     monitor, recorded_transitions = make_shortcut_monitor()
     monitor._handle_key_press(keyboard.Key.ctrl_l)

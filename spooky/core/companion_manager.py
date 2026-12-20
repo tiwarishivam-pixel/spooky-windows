@@ -167,6 +167,7 @@ class CompanionManager(QObject):
     panel_dismiss_requested = Signal()
     hands_free_mode_changed = Signal(bool)
     api_key_requested = Signal()
+    voice_setup_requested = Signal()
     microphone_check_changed = Signal(str)
 
     def __init__(self, app_configuration: AppConfiguration, user_preferences: UserPreferences) -> None:
@@ -483,6 +484,15 @@ class CompanionManager(QObject):
             return False
         return True
 
+    def _ensure_voice_ready(self) -> bool:
+        if not self._ensure_api_key():
+            return False
+        if not getattr(self.transcription_provider, "is_installed", True):
+            logger.info("Voice shortcut needs the speech model. Opening speech setup.")
+            self.voice_setup_requested.emit()
+            return False
+        return True
+
     def reload_api_key(self) -> None:
         # Cancel pending work before switching identities, including pending action cards.
         self.set_hands_free_enabled(False)
@@ -632,8 +642,7 @@ class CompanionManager(QObject):
 
     def set_hands_free_enabled(self, enabled: bool) -> None:
         self.cancel_microphone_check()
-        if enabled and (self.needs_api_key or not getattr(self.transcription_provider, "is_installed", True)):
-            self.api_key_requested.emit()
+        if enabled and not self._ensure_voice_ready():
             # Puts the tray menu and panel checkboxes back to off.
             self.hands_free_mode_changed.emit(False)
             return
@@ -927,6 +936,9 @@ class CompanionManager(QObject):
             return
         if transition == ShortcutTransition.PRESSED:
             self._start_push_to_talk()
+        elif not self.is_push_to_talk_held:
+            # A blocked shortcut never began recording. Leave existing responses alone.
+            return
         elif transition == ShortcutTransition.RELEASED:
             self.analytics.track_push_to_talk_released()
             self._finish_push_to_talk()
@@ -940,8 +952,7 @@ class CompanionManager(QObject):
         self.cancel_microphone_check()
         if self.is_push_to_talk_held:
             return
-        if self.needs_api_key or not getattr(self.transcription_provider, "is_installed", True):
-            self.api_key_requested.emit()
+        if not self._ensure_voice_ready():
             return
         if self.active_transcription_session is not None:
             if not self.is_active_session_hands_free:

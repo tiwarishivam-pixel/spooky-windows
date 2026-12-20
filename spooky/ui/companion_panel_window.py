@@ -157,6 +157,13 @@ class CompanionPanelWindow(QWidget):
             return
         self.show_near(anchor_rectangle)
 
+    def show_voice_setup(self, anchor_rectangle: QRect | None) -> None:
+        if self.editing_key:
+            return
+        self.settings_open = False
+        self.show_near(anchor_rectangle)
+        self.scroll.verticalScrollBar().setValue(0)
+
     def show_near(self, anchor_rectangle: QRect | None) -> None:
         self._refresh_microphone_permission(force_rebuild=True)
         self.adjustSize()
@@ -415,13 +422,19 @@ class CompanionPanelWindow(QWidget):
                 self.panel_layout.addWidget(heard)
             return
         self.panel_layout.addWidget(_make_label(
-            "Tap Ctrl twice to type now. For voice, download multilingual Whisper once. "
-            "Audio stays on this PC. Replies use a matching Windows voice or captions.", "mutedText"))
+            f"Download the speech model once to use {self.companion_manager.push_to_talk_shortcut_text} "
+            "and triple Ctrl. Tap Ctrl twice to type without it. Audio stays on this PC.", "mutedText"))
         download = _make_button("Download speech model · 486 MB", "primaryButton")
         download.setEnabled(not self.busy_message)
         download.clicked.connect(lambda: self._start_setup(
-            "Downloading and preparing Whisper…", provider.install, self._rebuild_contents))
+            "Downloading and preparing Whisper…", provider.install, self._speech_ready))
         self.panel_layout.addWidget(download)
+
+    def _speech_ready(self) -> None:
+        self.setup_message = (
+            f"Hold {self.companion_manager.push_to_talk_shortcut_text} to talk or tap Ctrl three times for hands-free."
+        )
+        self._rebuild_contents()
 
     def _add_permissions_section(self) -> None:
         if self.has_microphone_permission:

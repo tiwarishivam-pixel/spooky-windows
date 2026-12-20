@@ -67,7 +67,7 @@ def check_install() -> int:
         from faster_whisper.vad import get_vad_model
         from spooky.core.companion_manager import CompanionManager
         from spooky.ui.tray_icon import SpookyTrayIcon
-        from spooky.voice.transcription.local_whisper_provider import LocalWhisperProvider
+        from spooky.voice.transcription.local_whisper_provider import LocalWhisperProvider, prepare_model_download
         from spooky.voice.transcription.transcription_provider import create_transcription_provider
 
         config = load_app_configuration()
@@ -78,6 +78,11 @@ def check_install() -> int:
             return 3
         if not all((WhisperModel, CompanionManager, SpookyTrayIcon, get_vad_model())):
             return 4
+        # Exercise the bundled download setup without fetching any files.
+        from huggingface_hub.utils import are_progress_bars_disabled
+        prepare_model_download()
+        if sys.stderr is None and not are_progress_bars_disabled():
+            return 5
     except Exception:
         logging.exception("Installed runtime check failed")
         return 1

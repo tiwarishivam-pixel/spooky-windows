@@ -1,6 +1,7 @@
 """CPU transcription. Only the explicit install action may fetch model files."""
 
 import logging
+import sys
 import threading
 from pathlib import Path
 
@@ -19,6 +20,15 @@ LANGUAGE_OPTIONS = [
     ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian"),
 ]
 logger = logging.getLogger(__name__)
+
+
+def prepare_model_download() -> None:
+    # Windowed builds have no stderr. The Hub creates multiple progress
+    # bars before the first file, even when the listing is already cached.
+    if sys.stderr is None:
+        from huggingface_hub.utils import disable_progress_bars
+
+        disable_progress_bars()
 
 
 def prepare_audio(pcm: bytes) -> np.ndarray:
@@ -70,12 +80,19 @@ class LocalWhisperProvider:
         from huggingface_hub import snapshot_download
 
         with self._lock:
-            snapshot_download(
-                repo_id="Systran/faster-whisper-small", revision=MODEL_REVISION,
-                local_dir=str(self.directory), allow_patterns=list(MODEL_FILES), token=False,
-            )
-            self._model = self._load()
-            (self.directory / ".ready").write_text(MODEL_REVISION, encoding="ascii")
+            stage = "download"
+            try:
+                prepare_model_download()
+                snapshot_download(
+                    repo_id="Systran/faster-whisper-small", revision=MODEL_REVISION,
+                    local_dir=str(self.directory), allow_patterns=list(MODEL_FILES), token=False,
+                )
+                stage = "load"
+                self._model = self._load()
+                (self.directory / ".ready").write_text(MODEL_REVISION, encoding="ascii")
+            except Exception as error:
+                logger.warning("Speech model %s failed (%s)", stage, type(error).__name__)
+                raise
 
     def _load(self):
         from faster_whisper import WhisperModel
