@@ -18,6 +18,9 @@ function showLinkedQuestion() {
 }
 showLinkedQuestion();
 window.addEventListener("hashchange", showLinkedQuestion);
+document.querySelectorAll('a[href="#key"]').forEach(link => {
+  link.addEventListener("click", () => { document.getElementById("key").open = true; });
+});
 
 const notice = document.querySelector(".notice");
 let timeout;

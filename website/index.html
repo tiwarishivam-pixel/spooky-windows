@@ -6,6 +6,7 @@
   <title>Hey Spooky – Your AI screen guide for Windows</title>
   <meta name="description" content="Ask about anything on your screen. Spooky points to the right button, draws explanations and walks you through Windows apps.">
   <meta name="theme-color" content="#f7faff">
+  <link rel="canonical" href="https://getspooky.vercel.app/">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -38,7 +39,7 @@
             <a class="get primary" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe" download="SpookySetup.exe"><svg aria-hidden="true"><use href="#windows"/></svg>Download for Windows</a>
             <a class="demo-link" href="#features"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4Z" fill="currentColor" stroke="none"/></svg>Try the demo</a>
           </div>
-          <p class="fine">Windows 10 &amp; 11 · x64 · Unsigned preview<br>Requires your own <a href="#key">Anthropic API key</a>. Usage is billed separately.</p>
+          <p class="fine">Windows 10 (2004+) &amp; 11 · x64 · Unsigned preview<br>Requires your own <a href="#key">Anthropic API key</a>. Usage is billed separately.</p>
         </div>
         <div class="visual" aria-hidden="true">
           <div class="ring"><i></i><i></i></div>
@@ -78,19 +79,29 @@
       <div class="wrap">
         <h2>Get started on Windows</h2>
         <ol>
-          <li><h3>Run SpookySetup.exe</h3><p>Install for your Windows account. Open the blue triangle next to the clock.</p></li>
-          <li><h3>Connect Claude</h3><p>Paste your personal API key in the app and choose <b>Verify and save</b>. You can ask by text right away.</p></li>
-          <li><h3>Ask your first question</h3><p>Tap Ctrl twice and type “Where do I click?” For voice, download the speech model in the app first.</p></li>
+          <li><h3>Run SpookySetup.exe</h3><p>Install for your Windows account, then click the blue triangle by the clock. Check hidden icons if you don’t see it.</p></li>
+          <li><h3>Connect Claude</h3><p>Paste your <a href="#key">Anthropic API key</a> into Spooky and click <b>Verify and save</b>. No Spooky account required.</p></li>
+          <li><h3>Ask your first question</h3><p>Open a document, tap <b>Ctrl</b> twice, type “Where do I make the title bold?” and press <b>Enter</b>.</p></li>
         </ol>
+        <p class="privacy-note">Close private windows first. When you ask, Spooky sends your question and screenshots of all connected displays to Anthropic.</p>
         <a class="get primary" href="https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe" download="SpookySetup.exe"><svg aria-hidden="true"><use href="#windows"/></svg>Download for Windows</a>
       </div>
     </section>
     <section class="wrap section questions" id="faq">
       <h2>Questions</h2>
-      <details id="key"><summary>Do I need an API key?</summary><p>Yes. Spooky is free to download. You need an <a href="https://platform.claude.com/settings/keys">Anthropic API key</a> with API credits. Anthropic bills your usage, including screenshots and follow-up requests. Enter your key only in the Windows app.</p></details>
+      <details id="key">
+        <summary>How do I get and add my API key?</summary>
+        <p>Spooky is free to download. Each user needs a personal Anthropic API key and available API credits. Anthropic bills API use separately from Claude chat.</p>
+        <ol class="key-steps">
+          <li><b>Open Claude Console.</b> Click <b>Get an API key</b> in Spooky or go to <a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener noreferrer">API keys in Claude Console</a>. Sign in or create an account. Check your credits under Billing.</li>
+          <li><b>Create a Developer key.</b> Choose <b>Create key</b>, then <b>Somewhere else</b> if prompted. Name it “Spooky”, link your own account and choose one workspace. Copy the key while it’s visible, then close the key page.</li>
+          <li><b>Save it in the Windows app.</b> Click the blue triangle by the clock. Paste the key into <b>Anthropic API key</b> and select <b>Verify and save</b>. Look for <b>Anthropic key saved</b>. Never paste the key into a question or this website.</li>
+        </ol>
+        <p>If verification fails, check your connection and copy the full, active key. If it was lost or exposed, revoke it in Claude Console and use <b>Change</b> in Spooky to save a new one. <b>Remove</b> clears the saved copy on this PC.</p>
+      </details>
       <details><summary>What leaves my computer?</summary><p>When you ask for help, Spooky sends your question and screenshots of all connected displays to Anthropic. Close private windows first. Speech recognition runs locally after you download the model. The saved key is encrypted for your Windows account.</p></details>
-      <details><summary>Can I use Hindi or Hinglish?</summary><p>Yes. You can type in either language or download the speech model (about 486 MB) and speak with Ctrl + Alt. In hands-free mode, say “Hey Spooky” first. Voice quality depends on your microphone and installed Windows voices.</p></details>
-      <details><summary>How do updates work?</summary><p>Install version 0.1.3 or later once. While running, Spooky checks on startup and every four hours, verifies new releases and restarts between tasks. Right-click its blue tray icon to check manually or turn off automatic updates. Versions 0.1.1 and 0.1.2 need this one-time upgrade.</p></details>
+      <details><summary>Can I use Hindi or Hinglish?</summary><p>Yes. Type right away or download the speech model (about 486 MB) in Spooky and allow microphone access. Hold Ctrl + Alt to talk and release to send. For hands-free use, tap Ctrl three times, finish the extra model download and say “Hey Spooky” followed by your question. Voice quality depends on your microphone and installed Windows voices.</p></details>
+      <details><summary>How do updates work?</summary><p>If you have 0.1.1 or 0.1.2, run the current installer once over your existing copy. From 0.1.3, Spooky checks at startup and every four hours while running. It verifies each new release and restarts between tasks. Right-click the blue triangle to select <b>Check for updates</b> or toggle <b>Update automatically when idle</b>.</p></details>
       <details><summary>Why might Windows show a publisher warning?</summary><p>This preview installer does not yet have a Windows publisher certificate. Only install it if you trust the source. The built-in updater separately checks the release signature and installer checksum.</p></details>
     </section>
   </main>

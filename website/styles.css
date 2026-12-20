@@ -31,7 +31,7 @@ h1{font-weight:700;font-size:clamp(58px,6.22vw,85px);letter-spacing:-.075em;line
 .primary:hover{box-shadow:0 10px 24px #3056ff52}
 .demo-link{font-weight:600;gap:9px;letter-spacing:-.025em}
 .fine{font-size:13px;line-height:1.65;margin-top:18px;color:#5c6983}
-.fine a,.questions p a{text-decoration:underline;text-underline-offset:3px}
+.fine a,.setup p a,.questions a{text-decoration:underline;text-underline-offset:3px}
 .visual{position:relative;width:100%;aspect-ratio:1.18;isolation:isolate}
 .buddy{position:absolute;top:1%;left:13%;width:76%;height:auto;filter:drop-shadow(3px 20px 25px #4667d62b);animation:float 6s infinite ease-in-out}
 @keyframes float{50%{transform:translateY(-12px) rotate(-3deg)}}
@@ -88,6 +88,12 @@ ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);ga
 li:before{counter-increment:step;content:counter(step);display:grid;place-items:center;font-size:16px;font-weight:650;color:#fff;background:#335cfc;width:34px;height:34px;border-radius:12px;margin-bottom:20px}
 li h3{font-size:22px;margin-bottom:8px}
 .setup .get{margin:auto}
+.privacy-note{font-size:15px;max-width:650px;margin:0 auto 26px}
+.key-steps{grid-template-columns:1fr;gap:18px;margin:0 0 24px;max-width:none;color:var(--text);line-height:1.65}
+.key-steps li{padding-left:44px;position:relative}
+.key-steps li:before{position:absolute;top:0;left:0;width:28px;height:28px;font-size:14px;border-radius:9px;background:#eef3ff;color:#2246c9}
+.questions b{color:var(--ink)}
+.questions a,.setup p a{color:#244dd9}
 .questions{max-width:830px}
 .questions h2{margin-bottom:37px}
 details{text-align:left;border-bottom:1px solid var(--line);scroll-margin-top:50px}

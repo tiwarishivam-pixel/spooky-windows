@@ -1,7 +1,7 @@
 # Spooky download website
 
-Publish index.html, styles.css, script.js, spooky.svg and favicon.svg to the root of the public spooky-releases main branch. GitHub Pages serves https://tiwarishivam-pixel.github.io/spooky-releases/. Keep private application code, API keys and signing files out of this repository.
+[The production website](https://getspooky.vercel.app/) is deployed by the Vercel project `getspooky` from `main` in `tiwarishivam-pixel/spooky-windows`. Keep the project root set to `website` with the Other preset. The static files need no build step or environment variables. Keep application code, signing files and API keys outside this directory.
 
-The download buttons are normal links to the latest public SpookySetup.exe attachment. No login, release page or JavaScript is required to download. The demonstration runs locally with fixed examples. The website never collects a key or captures a screen.
+The website links to the latest public `SpookySetup.exe` attachment in `tiwarishivam-pixel/spooky-releases`. No login, release page or JavaScript is required to download. The demonstration runs locally with fixed examples. The website never collects a key or captures a screen.
 
-After each release, confirm that clicking Download for Windows starts the EXE and leaves this page open. Check the latest installer against the signed update.json as described in the release guide.
+After a website change, check the [setup guide](https://getspooky.vercel.app/#setup), [key instructions](https://getspooky.vercel.app/#key) and the demo. Publishing desktop updates is a separate step. Publish the matching installer and signed `update.json` together as the latest public release. Verify the download leaves this page open and compare the downloaded installer with the signed manifest as described in the release guide.
