@@ -43,8 +43,11 @@ def test_whiteboard_is_timed_and_click_through(fake_screen_capture, monkeypatch)
     canvas = board._canvas_for(SCREEN_GEOMETRY)
     assert canvas.windowFlags() & Qt.WindowType.WindowTransparentForInput
     rendered = canvas.grab().toImage()
-    assert rendered.pixelColor(40, 76).alpha() > 0
-    assert rendered.pixelColor(1100, 76).alpha() == 0
+    # A native window grab is in physical pixels, while the board uses Qt
+    # logical coordinates. This laptop and the headless runner differ here.
+    pixel_ratio = rendered.devicePixelRatio()
+    assert rendered.pixelColor(round(40 * pixel_ratio), round(76 * pixel_ratio)).alpha() > 0
+    assert rendered.pixelColor(round(1100 * pixel_ratio), round(76 * pixel_ratio)).alpha() == 0
     board._advance_frame()
     clock.current_time += 5
     board._advance_frame()
