@@ -52,7 +52,7 @@ REGION_CORNER_RADIUS_IN_PIXELS = 8.0
 class PlannedDrawing:
     """One drawing, mapped onto the real screen and given its moment to appear."""
 
-    # "strokes", "region", "highlight", "label" or "clear".
+    # "strokes", "region", "highlight", "label", "work" or "clear".
     kind: str
     # Qt logical geometry of the monitor it is drawn on.
     screen_geometry: QRect
@@ -67,6 +67,7 @@ class PlannedDrawing:
     text_anchor: Point | None = None
     # Seconds after it finishes drawing that it fades away by itself (None: stays while Spooky talks).
     lifetime_seconds: float | None = None
+    board_side: str = "right"
 
     @property
     def end_time(self) -> float:
@@ -169,6 +170,12 @@ class DrawingPlanSession:
 
         if shape == "clear":
             return PlannedDrawing(kind="clear", duration=0.0, **common_fields)
+
+        if shape == "work":
+            return PlannedDrawing(
+                kind="work", text=drawing_command.text, board_side=drawing_command.board_side,
+                duration=0.0, **common_fields
+            )
 
         if shape in ("line", "curve", "arrow"):
             screen_points = [self._screen_point(screen_capture, point) for point in drawing_command.points]

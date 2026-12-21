@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
@@ -8,8 +8,55 @@ from spooky.ai.drawing_script_parser import parse_drawing_script
 from spooky.screen.screen_capture import ScreenCapture
 from spooky.ui.drawing_board import FADE_OUT_SECONDS, LINGER_AFTER_SPEECH_SECONDS, DrawingBoard
 from spooky.ui.drawing_planner import HIGHLIGHT_LIFETIME_SECONDS, REGION_PADDING_IN_PIXELS, plan_drawings
+from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, BUDDY_RESTING_ROTATION_DEGREES
 
 SCREEN_GEOMETRY = QRect(0, 0, 1280, 720)
+
+
+def test_stationary_pointer_lands_immediately_and_ignores_old_timer(fake_screen_capture):
+    buddy = BuddyOverlayWindow()
+    buddy.navigate_to_screen_point(QPointF(200, 100), None)
+    first_identifier = buddy.bubble_sequence_identifier
+    buddy.navigate_to_screen_point(QPointF(370, 90), None)
+    buddy._finish_pointing(first_identifier)
+    buddy.move_target(0, 15)
+    assert buddy.is_busy_navigating
+    assert buddy.buddy_position + buddy._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES) == QPointF(370, 105)
+    buddy.cancel_navigation()
+    assert not buddy.is_busy_navigating
+
+
+def test_whiteboard_is_timed_and_click_through(fake_screen_capture, monkeypatch):
+    clock = FakeClock(100.0)
+    monkeypatch.setattr(drawing_board_module, "time", clock)
+    script = parse_drawing_script(
+        '<draw>{"shape":"work","text":"2x = 8","side":"left"}</draw> Divide by two. '
+        '<draw>{"shape":"work","text":"x = 4"}</draw> Check it.'
+    )
+    assert script.spoken_text == "Divide by two. Check it."
+    lines = plan_drawings(script.drawing_commands, lambda screen: fake_screen_capture, 100, lambda offset: offset / 10)
+    assert lines[1].start_time == 101.5
+    board = DrawingBoard()
+    board.planned_drawings = lines
+    assert board.drawings_visible_on(SCREEN_GEOMETRY, 101.0) == lines[:1]
+    clock.current_time = 102
+    canvas = board._canvas_for(SCREEN_GEOMETRY)
+    assert canvas.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    rendered = canvas.grab().toImage()
+    assert rendered.pixelColor(40, 76).alpha() > 0
+    assert rendered.pixelColor(1100, 76).alpha() == 0
+    board._advance_frame()
+    clock.current_time += 5
+    board._advance_frame()
+    assert board.board_opacity == 1.0
+    board.clear_now()
+    assert not board.has_drawings
+
+
+def test_whiteboard_rejects_truncated_or_empty_equations():
+    assert not parse_drawing_script('<draw>{"shape":"work","text":"  "}</draw>').drawing_commands
+    oversized = "1+" * 50 + "2"
+    assert not parse_drawing_script('<draw>{"shape":"work","text":"' + oversized + '"}</draw>').drawing_commands
 
 
 @pytest.fixture(scope="module")

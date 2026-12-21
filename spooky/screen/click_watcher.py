@@ -20,9 +20,13 @@ logger = logging.getLogger(__name__)
 
 
 class ClickWatcher:
-    def __init__(self, on_left_click: Callable[[int, int], None], on_enter_key: Callable[[], None]) -> None:
+    def __init__(
+        self, on_left_click: Callable[[int, int], None], on_enter_key: Callable[[], None],
+        on_escape_key: Callable[[], None],
+    ) -> None:
         self.on_left_click = on_left_click
         self.on_enter_key = on_enter_key
+        self.on_escape_key = on_escape_key
         self.mouse_listener: mouse.Listener | None = None
         self.keyboard_listener: keyboard.Listener | None = None
 
@@ -56,3 +60,5 @@ class ClickWatcher:
     def _handle_key_press(self, pressed_key) -> None:
         if pressed_key == keyboard.Key.enter:
             self.on_enter_key()
+        elif pressed_key == keyboard.Key.esc:
+            self.on_escape_key()

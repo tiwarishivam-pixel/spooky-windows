@@ -1,10 +1,9 @@
 """
 The blue buddy that follows the mouse, shows a waveform while you talk, a
-spinner while Claude thinks, and flies over to point at things.
+spinner while Claude thinks, and points at a control without animating the arrow.
 
 The buddy uses one small click-through window that moves across monitors.
 Keeping the window small limits the area repainted on each frame.
-repainting whole screens, and it crosses monitors on its own.
 """
 
 import ctypes
@@ -36,14 +35,6 @@ OVERLAY_WINDOW_WIDTH = 380
 OVERLAY_WINDOW_HEIGHT = 110
 BUDDY_ANCHOR_IN_WINDOW = QPointF(40, 50)
 
-NAVIGATION_POINTER_PHRASES = [
-    "right here!",
-    "this one!",
-    "over here!",
-    "click this!",
-    "here it is!",
-    "found it!",
-]
 WELCOME_MESSAGE = "hey! i'm spooky"
 WELCOME_MESSAGE_DELAY_MILLISECONDS = 2000
 LISTENING_BAR_PROFILE = [0.4, 0.7, 1.0, 0.7, 0.4]
@@ -62,15 +53,7 @@ class CompanionVoiceState(enum.Enum):
 
 class BuddyNavigationMode(enum.Enum):
     FOLLOWING_CURSOR = "following_cursor"
-    NAVIGATING_TO_TARGET = "navigating_to_target"
     POINTING_AT_TARGET = "pointing_at_target"
-    # Holding the pen: the buddy rides the tip of whatever is being drawn.
-    DRAWING_WITH_PEN = "drawing_with_pen"
-
-
-# How much of the gap to the pen tip the buddy closes each frame: quick enough
-# to keep up with the stroke, smooth enough that jumps between strokes glide.
-PEN_CHASE_FRACTION_PER_FRAME = 0.35
 
 
 class BuddyOverlayWindow(QWidget):
@@ -97,30 +80,14 @@ class BuddyOverlayWindow(QWidget):
         # Buddy center in Qt global logical coordinates.
         self.buddy_position = self._mouse_following_position()
         self.navigation_mode = BuddyNavigationMode.FOLLOWING_CURSOR
-        self.is_returning_to_cursor = False
-        self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
-        self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
-        self.buddy_flight_scale = 1.0
-        # When the buddy landed on its target; drives the ring that pulses at the tip.
-        self.pointing_start_time = 0.0
-
         self.bubble_text = ""
         self.bubble_opacity = 0.0
         self.bubble_scale = 1.0
         # Bumped whenever a bubble sequence starts, so stale timers from an older one do nothing.
         self.bubble_sequence_identifier = 0
 
-        self.flight_start_position = QPointF()
-        self.flight_control_point = QPointF()
-        self.flight_end_position = QPointF()
-        self.flight_start_time = 0.0
-        self.flight_duration_seconds = 0.0
-        self.flight_completion_callback = None
-
         self.target_window_opacity = 0.0
         self.has_applied_capture_exclusion = False
-        # Asked every frame for where the drawing pen is (global logical), or None when nothing is being drawn.
-        self.pen_position_provider = None
 
         self.frame_timer = QTimer(self)
         self.frame_timer.setInterval(FRAME_INTERVAL_MILLISECONDS)
@@ -176,50 +143,35 @@ class BuddyOverlayWindow(QWidget):
         return self.navigation_mode != BuddyNavigationMode.FOLLOWING_CURSOR
 
     def navigate_to_screen_point(self, target_global_position: QPointF, bubble_text: str | None) -> None:
-        """Flies to the given point, says a short phrase, then flies back to the mouse."""
-        # The buddy's position is the triangle's middle, so land it where the
-        # resting triangle's tip touches the target exactly and the body sits
-        # down-right of the element instead of covering it.
-        tip_offset = self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
-        offset_target_position = target_global_position - tip_offset
-
-        self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
-        self.navigation_mode = BuddyNavigationMode.NAVIGATING_TO_TARGET
-        self.is_returning_to_cursor = False
+        """Place the tip immediately. A later target or interruption cancels this one."""
         self._clear_bubble()
+        self.navigation_mode = BuddyNavigationMode.POINTING_AT_TARGET
+        self.buddy_position = target_global_position - self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
+        self._move_window_to_buddy()
+        self.update()
+        if bubble_text:
+            self._show_bubble_sequence(bubble_text, hold_seconds=3.0, on_finished=self.cancel_navigation)
+        else:
+            sequence_identifier = self.bubble_sequence_identifier
+            QTimer.singleShot(3500, lambda: self._finish_pointing(sequence_identifier))
 
-        phrase_to_show = bubble_text or random.choice(NAVIGATION_POINTER_PHRASES)
-        self._start_bezier_flight(
-            offset_target_position, on_complete=lambda: self._start_pointing_at_element(phrase_to_show)
-        )
+    def _finish_pointing(self, sequence_identifier: int) -> None:
+        if sequence_identifier == self.bubble_sequence_identifier:
+            self.cancel_navigation()
+
+    def move_target(self, moved_x: float, moved_y: float) -> None:
+        if self.is_busy_navigating:
+            self.buddy_position += QPointF(moved_x, moved_y)
+            self._move_window_to_buddy()
 
     def cancel_navigation(self) -> None:
-        if self.navigation_mode != BuddyNavigationMode.FOLLOWING_CURSOR:
-            self._finish_navigation_and_resume_following()
-
-    def set_pen_position_provider(self, pen_position_provider) -> None:
-        """While the provider returns a point, the buddy holds the pen and moves with each stroke being drawn."""
-        self.pen_position_provider = pen_position_provider
-
-    def _current_pen_position(self) -> QPointF | None:
-        if self.pen_position_provider is None:
-            return None
-        return self.pen_position_provider(time.monotonic())
-
-    def _advance_pen(self) -> None:
-        pen_position = self._current_pen_position()
-        if pen_position is None:
-            # Done drawing: put the pen down and fly back to the mouse.
-            self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
-            self.navigation_mode = BuddyNavigationMode.NAVIGATING_TO_TARGET
-            self.is_returning_to_cursor = True
-            self._start_bezier_flight(
-                self._mouse_following_position(), on_complete=self._finish_navigation_and_resume_following
-            )
-            return
-        # The triangle's tip is the nib, so the tip sits on the stroke, not the middle.
-        nib_target = pen_position - self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
-        self.buddy_position += (nib_target - self.buddy_position) * PEN_CHASE_FRACTION_PER_FRAME
+        if self.is_busy_navigating:
+            self.navigation_mode = BuddyNavigationMode.FOLLOWING_CURSOR
+            self._clear_bubble()
+            self.buddy_position = self._mouse_following_position()
+            self._move_window_to_buddy()
+            self.update()
+            self.navigation_finished.emit()
 
     # MARK: - Frame loop
 
@@ -227,41 +179,20 @@ class BuddyOverlayWindow(QWidget):
         self._advance_window_fade()
         if not self.isVisible():
             return
+        if self.is_busy_navigating:
+            if self.bubble_text:
+                self.update()
+            return
 
-        if self.navigation_mode == BuddyNavigationMode.NAVIGATING_TO_TARGET:
-            if self.is_returning_to_cursor:
-                # Only the return flight can be interrupted: if the user moves the
-                # mouse away, snap straight back to following it.
-                current_mouse_position = QPointF(QCursor.pos())
-                distance_moved = math.hypot(
-                    current_mouse_position.x() - self.mouse_position_when_navigation_started.x(),
-                    current_mouse_position.y() - self.mouse_position_when_navigation_started.y(),
-                )
-                if distance_moved > 100:
-                    self._finish_navigation_and_resume_following()
-            if self.navigation_mode == BuddyNavigationMode.NAVIGATING_TO_TARGET:
-                self._advance_bezier_flight()
-        elif self.navigation_mode == BuddyNavigationMode.FOLLOWING_CURSOR:
-            if self._current_pen_position() is not None:
-                self.navigation_mode = BuddyNavigationMode.DRAWING_WITH_PEN
-                self._clear_bubble()
-            else:
-                following_position = self._mouse_following_position()
-                # At rest with nothing animating, there's nothing to repaint: this is what
-                # keeps Spooky off the CPU while it waits. The state and bubble are checked
-                # because the waveform, spinner and typing bubble all move on their own.
-                is_still = following_position == self.buddy_position
-                if (
-                    is_still
-                    and self.voice_state in (CompanionVoiceState.IDLE, CompanionVoiceState.RESPONDING)
-                    and not self.bubble_text
-                    and abs(self.windowOpacity() - self.target_window_opacity) < 0.01
-                ):
-                    return
-                self.buddy_position = following_position
-        if self.navigation_mode == BuddyNavigationMode.DRAWING_WITH_PEN:
-            self._advance_pen()
-
+        following_position = self._mouse_following_position()
+        if (
+            following_position == self.buddy_position
+            and self.voice_state in (CompanionVoiceState.IDLE, CompanionVoiceState.RESPONDING)
+            and not self.bubble_text
+            and abs(self.windowOpacity() - self.target_window_opacity) < 0.01
+        ):
+            return
+        self.buddy_position = following_position
         self._move_window_to_buddy()
         self.update()
 
@@ -291,81 +222,6 @@ class BuddyOverlayWindow(QWidget):
         window_top = round(self.buddy_position.y() - BUDDY_ANCHOR_IN_WINDOW.y())
         if self.x() != window_left or self.y() != window_top:
             self.move(window_left, window_top)
-
-    # MARK: - Flight animation
-
-    def _start_bezier_flight(self, destination: QPointF, on_complete) -> None:
-        start_position = QPointF(self.buddy_position)
-        distance = math.hypot(destination.x() - start_position.x(), destination.y() - start_position.y())
-
-        # Short hops are quick, long flights more dramatic: 0.6 s to 1.4 s.
-        self.flight_duration_seconds = min(max(distance / 800.0, 0.6), 1.4)
-        # Lift the curve's middle upward so the buddy flies in an arc.
-        arc_height = min(distance * 0.2, 80.0)
-        self.flight_control_point = QPointF(
-            (start_position.x() + destination.x()) / 2.0,
-            (start_position.y() + destination.y()) / 2.0 - arc_height,
-        )
-        self.flight_start_position = start_position
-        self.flight_end_position = destination
-        self.flight_start_time = time.monotonic()
-        self.flight_completion_callback = on_complete
-
-    def _advance_bezier_flight(self) -> None:
-        linear_progress = (time.monotonic() - self.flight_start_time) / self.flight_duration_seconds
-        if linear_progress >= 1.0:
-            self.buddy_position = QPointF(self.flight_end_position)
-            self.buddy_flight_scale = 1.0
-            completion_callback = self.flight_completion_callback
-            self.flight_completion_callback = None
-            if completion_callback is not None:
-                completion_callback()
-            return
-
-        # Smoothstep ease-in-out: 3t^2 - 2t^3
-        eased_progress = linear_progress * linear_progress * (3.0 - 2.0 * linear_progress)
-        one_minus_t = 1.0 - eased_progress
-        start, control, end = self.flight_start_position, self.flight_control_point, self.flight_end_position
-
-        # Quadratic bezier: B(t) = (1-t)^2 P0 + 2(1-t)t P1 + t^2 P2
-        self.buddy_position = QPointF(
-            one_minus_t * one_minus_t * start.x() + 2 * one_minus_t * eased_progress * control.x() + eased_progress * eased_progress * end.x(),
-            one_minus_t * one_minus_t * start.y() + 2 * one_minus_t * eased_progress * control.y() + eased_progress * eased_progress * end.y(),
-        )
-
-        # Face the direction of travel: tangent B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1).
-        # +90 degrees because the triangle's tip points up at 0 degrees.
-        tangent_x = 2 * one_minus_t * (control.x() - start.x()) + 2 * eased_progress * (end.x() - control.x())
-        tangent_y = 2 * one_minus_t * (control.y() - start.y()) + 2 * eased_progress * (end.y() - control.y())
-        self.triangle_rotation_degrees = math.degrees(math.atan2(tangent_y, tangent_x)) + 90.0
-
-        # Grow to about 1.3x at the top of the arc, back to 1x on landing.
-        self.buddy_flight_scale = 1.0 + math.sin(linear_progress * math.pi) * 0.3
-
-    def _start_pointing_at_element(self, phrase_to_show: str) -> None:
-        self.navigation_mode = BuddyNavigationMode.POINTING_AT_TARGET
-        self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
-        self.pointing_start_time = time.monotonic()
-        self._show_bubble_sequence(phrase_to_show, hold_seconds=3.0, on_finished=self._start_flying_back_to_cursor)
-
-    def _start_flying_back_to_cursor(self) -> None:
-        if self.navigation_mode != BuddyNavigationMode.POINTING_AT_TARGET:
-            return
-        self.mouse_position_when_navigation_started = QPointF(QCursor.pos())
-        self.navigation_mode = BuddyNavigationMode.NAVIGATING_TO_TARGET
-        self.is_returning_to_cursor = True
-        self._start_bezier_flight(
-            self._mouse_following_position(), on_complete=self._finish_navigation_and_resume_following
-        )
-
-    def _finish_navigation_and_resume_following(self) -> None:
-        self.navigation_mode = BuddyNavigationMode.FOLLOWING_CURSOR
-        self.is_returning_to_cursor = False
-        self.flight_completion_callback = None
-        self.triangle_rotation_degrees = BUDDY_RESTING_ROTATION_DEGREES
-        self.buddy_flight_scale = 1.0
-        self._clear_bubble()
-        self.navigation_finished.emit()
 
     # MARK: - Speech bubble
 
@@ -399,7 +255,7 @@ class BuddyOverlayWindow(QWidget):
                 return
             self.bubble_opacity = 0.0
             if on_finished is not None:
-                QTimer.singleShot(500, on_finished)
+                QTimer.singleShot(500, lambda: on_finished() if sequence_identifier == self.bubble_sequence_identifier else None)
 
         type_next_character(0)
 
@@ -415,8 +271,6 @@ class BuddyOverlayWindow(QWidget):
         elif self.voice_state == CompanionVoiceState.PROCESSING and not self.is_busy_navigating:
             self._paint_processing_spinner(painter)
         else:
-            if self.navigation_mode == BuddyNavigationMode.POINTING_AT_TARGET:
-                self._paint_target_ring(painter)
             self._paint_triangle(painter)
 
         if self.bubble_text and self.bubble_opacity > 0:
@@ -436,21 +290,6 @@ class BuddyOverlayWindow(QWidget):
             -tip_distance_from_middle * math.cos(rotation_radians),
         )
 
-    def _paint_target_ring(self, painter: QPainter) -> None:
-        # A ring that keeps growing out of the exact spot the tip is touching and
-        # fading, so it's obvious which element is meant even next to its neighbours.
-        ring_period_seconds = 1.2
-        ring_progress = ((time.monotonic() - self.pointing_start_time) % ring_period_seconds) / ring_period_seconds
-        ring_center = BUDDY_ANCHOR_IN_WINDOW + self._triangle_tip_offset(BUDDY_RESTING_ROTATION_DEGREES)
-        ring_radius = 3.0 + 13.0 * ring_progress
-        ring_color = QColor(OVERLAY_CURSOR_BLUE)
-        ring_color.setAlpha(round(200 * (1.0 - ring_progress)))
-        painter.save()
-        painter.setPen(QPen(ring_color, 2.0))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(ring_center, ring_radius, ring_radius)
-        painter.restore()
-
     def _triangle_path(self) -> QPainterPath:
         half_width = BUDDY_TRIANGLE_SIZE * 0.55
         triangle_path = QPainterPath()
@@ -463,8 +302,7 @@ class BuddyOverlayWindow(QWidget):
     def _paint_triangle(self, painter: QPainter) -> None:
         painter.save()
         painter.translate(BUDDY_ANCHOR_IN_WINDOW)
-        painter.rotate(self.triangle_rotation_degrees)
-        painter.scale(self.buddy_flight_scale, self.buddy_flight_scale)
+        painter.rotate(BUDDY_RESTING_ROTATION_DEGREES)
 
         triangle_path = self._triangle_path()
         # Soft glow: a few wide translucent strokes under the solid triangle.

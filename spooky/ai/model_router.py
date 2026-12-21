@@ -44,7 +44,8 @@ WORDS_THAT_NEED_THE_DEEP_MODEL = {
     # writing for them, from what's on screen
     "write", "reply", "respond", "draft", "compose",
     # depth
-    "explain", "why", "draw", "compare", "difference", "detail", "detailed", "deeper", "deep",
+    "explain", "why", "draw", "learn", "whiteboard", "diagram", "illustrate", "sikhao",
+    "compare", "difference", "detail", "detailed", "deeper", "deep",
     "step", "steps", "understand", "solve", "debug", "review", "summarize", "summarise", "read",
     # Romanized Hindi screen references and requests for guidance.
     "yeh", "ye", "isko", "isme", "ismein", "yaha", "yahan", "kidhar", "kaha", "kahan", "kaise",

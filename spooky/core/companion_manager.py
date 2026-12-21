@@ -54,14 +54,15 @@ from spooky.ai.companion_prompts import (
     answer_prompt,
 )
 from spooky.ai.dictation_cleanup import choose_cleaned_text, needs_ai_cleanup, remove_filler_words
-from spooky.ai.drawing_script_parser import parse_drawing_script
+from spooky.ai.drawing_script_parser import DRAW_TAG_PATTERN, parse_drawing_script
 from spooky.ai.model_router import DEEP_MODEL, ModelRoute, model_for_pointing_checks, route_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.reply_actions import read_reply_actions, remove_action_tags, split_follow_ups
 from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.ai.user_memory import UserMemory, split_memory_updates, split_write_request
-from spooky.ai.walkthrough_ledger import extract_step_report, is_explicit_walkthrough_request, is_resume_request
+from spooky.ai.teaching_intent import TeachingIntent, teaching_intent
+from spooky.ai.walkthrough_ledger import StepReport, extract_step_report, is_resume_request, recover_click_step
 from spooky.core.action_center import ActionCenter
 from spooky.core.analytics import SpookyAnalytics
 from spooky.core.app_configuration import APP_DATA_DIRECTORY, AppConfiguration, UserPreferences, parse_push_to_talk_modifier_keys
@@ -189,6 +190,7 @@ class CompanionManager(QObject):
 
         self.buddy_overlay_window = BuddyOverlayWindow()
         self.buddy_overlay_window.navigation_finished.connect(self._schedule_transient_hide_if_needed)
+        self.buddy_overlay_window.navigation_finished.connect(self._stop_watching_if_answer_finished)
         # The taskbar keeps raising itself; this keeps the buddy and drawings above it.
         self.top_layer_keeper = TopLayerKeeper()
         self.top_layer_keeper.keep_on_top(self.buddy_overlay_window)
@@ -198,12 +200,11 @@ class CompanionManager(QObject):
             self.top_layer_keeper, is_speech_playing=lambda: self.elevenlabs_tts_client.is_playing
         )
         self.pointer_trail_recorder = PointerTrailRecorder(self.drawing_board)
-        # The buddy holds the pen: it moves with each stroke as it is drawn.
-        self.buddy_overlay_window.set_pen_position_provider(self.drawing_board.pen_position)
         # Watches the window an answer is about: drawings follow scrolling, and
         # switching to another page stops an explanation that no longer fits.
         self.screen_change_watcher = ScreenChangeWatcher()
         self.screen_change_watcher.content_moved.connect(self.drawing_board.move_drawings)
+        self.screen_change_watcher.content_moved.connect(self.buddy_overlay_window.move_target)
         self.screen_change_watcher.page_changed.connect(self._handle_page_changed)
         self.drawing_board.became_empty.connect(self._stop_watching_if_answer_finished)
         # True once the current answer turned out to draw or point (main thread only).
@@ -222,6 +223,8 @@ class CompanionManager(QObject):
             stop_speaking=self._stop_answer_for_walkthrough,
             say_short_line=self._say_short_line,
         )
+        self.screen_change_watcher.content_moved.connect(self.walkthrough_controller.move_target)
+        self.walkthrough_controller.active_changed.connect(self._guidance_changed)
 
         # The client's own model is the one for zoomed pointing checks; each question gets its route.
         self.claude_vision_client = ClaudeVisionClient(
@@ -1106,11 +1109,10 @@ class CompanionManager(QObject):
         if is_resume_request(question_text):
             if self.walkthrough_controller.resume_saved():
                 return
-        is_walkthrough_start = is_explicit_walkthrough_request(question_text)
         self._send_transcript_to_claude_with_screenshot(
             question_text,
             question_finished_time=question_finished_time,
-            is_walkthrough_start=is_walkthrough_start,
+            intent=teaching_intent(question_text),
         )
 
     # MARK: - Dictation and writing into other apps
@@ -1235,7 +1237,7 @@ class CompanionManager(QObject):
         self,
         transcript: str,
         is_walkthrough_step: bool = False,
-        is_walkthrough_start: bool = False,
+        intent: TeachingIntent = TeachingIntent.GENERAL,
         question_finished_time: float | None = None,
     ) -> None:
         self._cancel_current_response()
@@ -1246,6 +1248,7 @@ class CompanionManager(QObject):
         self._set_voice_state(CompanionVoiceState.PROCESSING)
         # A walkthrough step carries its own ledger instead of the conversation, so step 50 costs what step 5 does.
         conversation_history_snapshot = [] if is_walkthrough_step else self._conversation_history_for_request()
+        is_walkthrough_start = intent == TeachingIntent.GUIDANCE
         walkthrough_task_id = (
             self.walkthrough_controller.ledger.task_id
             if is_walkthrough_step and self.walkthrough_controller.ledger
@@ -1260,10 +1263,12 @@ class CompanionManager(QObject):
         )
         if is_walkthrough_step:
             system_prompt = WALKTHROUGH_STEP_SYSTEM_PROMPT
-        elif is_walkthrough_start or self.onboarding_tour.is_active:
+        elif self.onboarding_tour.is_active:
             system_prompt = COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT
         else:
-            system_prompt = answer_prompt(self.user_preferences.answer_length, self.user_preferences.suggest_follow_ups)
+            system_prompt = answer_prompt(
+                self.user_preferences.answer_length, self.user_preferences.suggest_follow_ups, intent
+            )
 
         threading.Thread(
             target=self._run_response_pipeline,
@@ -1272,7 +1277,7 @@ class CompanionManager(QObject):
                 cancellation_event,
                 conversation_history_snapshot,
                 is_walkthrough_step,
-                is_walkthrough_start,
+                intent,
                 walkthrough_task_id,
                 model_route,
                 response_timing,
@@ -1319,6 +1324,26 @@ class CompanionManager(QObject):
 
     # MARK: - Walkthroughs
 
+    def _guidance_changed(self, is_guiding: bool) -> None:
+        self.voice_status_pill.set_guidance_active(is_guiding, self.is_hands_free_enabled, self.voice_state)
+        if not is_guiding:
+            self._stop_watching_if_answer_finished()
+            self._schedule_transient_hide_if_needed()
+
+    def _apply_walkthrough_reply(
+        self, cancellation_event: threading.Event, step_report: StepReport | None,
+        is_walkthrough_step: bool, transcript: str, walkthrough_task_id: str | None,
+    ) -> None:
+        if cancellation_event.is_set():
+            return
+        if is_walkthrough_step:
+            self.walkthrough_controller.handle_step_reply(step_report)
+        elif step_report and not step_report.is_done:
+            self.walkthrough_controller.start(step_report, transcript, walkthrough_task_id or str(uuid.uuid4()))
+        # A fast user can already be on the next page when the first reply arrives.
+        if self.walkthrough_controller.is_waiting_for_action and self.screen_change_watcher.has_page_changed:
+            self.walkthrough_controller.handle_screen_changed()
+
     def _request_walkthrough_step(self, event_description: str) -> None:
         """The walkthrough wants its next step: Claude gets the ledger, what just happened and a fresh screenshot."""
         ledger = self.walkthrough_controller.ledger
@@ -1337,6 +1362,10 @@ class CompanionManager(QObject):
         """The user already did the step: whatever Spooky was still saying about it can stop."""
         self._cancel_current_response()
         self.elevenlabs_tts_client.stop_playback()
+        self.screen_change_watcher.stop_watching()
+        self.buddy_overlay_window.cancel_navigation()
+        self.drawing_board.clear_now()
+        self.captions_window.clear()
         self._set_voice_state(CompanionVoiceState.IDLE)
 
     def _say_short_line(self, utterance: str) -> None:
@@ -1403,7 +1432,7 @@ class CompanionManager(QObject):
         cancellation_event: threading.Event,
         conversation_history_snapshot: list[ConversationExchange],
         is_walkthrough_step: bool,
-        is_walkthrough_start: bool,
+        intent: TeachingIntent,
         walkthrough_task_id: str | None,
         model_route: ModelRoute,
         response_timing: ResponseTiming,
@@ -1417,6 +1446,7 @@ class CompanionManager(QObject):
         drawings start the moment its audio does.
         """
         streaming_speech: StreamingSpeech | None = None
+        is_walkthrough_start = intent == TeachingIntent.GUIDANCE
         follow_ups: tuple[str, ...] = ()
         # Where "write this" is meant to go, if the answer turns out to write something.
         question_window_handle = foreground_window_handle()
@@ -1522,7 +1552,7 @@ class CompanionManager(QObject):
                 effort=model_route.effort,
                 context_notes=self._context_notes_for_question(),
                 # A walkthrough step is about the screen in front of them, and has to stay quick.
-                allow_web_search=not is_walkthrough_step,
+                allow_web_search=not (is_walkthrough_step or is_walkthrough_start),
             )
             if cancellation_event.is_set():
                 return
@@ -1538,28 +1568,38 @@ class CompanionManager(QObject):
             spoken_text = " ".join(answer_so_far.spoken_pieces)
             # Before the pointing below starts, so the walkthrough exists when its target arrives.
             _, step_report = extract_step_report(full_response_text)
-            _, facts_to_remember, things_to_forget = split_memory_updates(full_response_text)
+            pointing = answer_so_far.pointing
+            if not is_walkthrough_step and intent in (TeachingIntent.LESSON, TeachingIntent.ANSWER_ONLY):
+                step_report = None
+            elif (step_report is None and (is_walkthrough_start or is_walkthrough_step)
+                    and pointing and pointing.coordinate_in_screenshot_pixels is not None):
+                step_report = recover_click_step(spoken_text, pointing.element_label)
+
+            # Screen guidance and worked examples are read-only. Hidden instructions
+            # embedded in drawn text, step records or control names cannot act.
+            is_guiding = is_walkthrough_step or is_walkthrough_start or step_report is not None
+            actionable_text = (
+                DRAW_TAG_PATTERN.sub("", full_response_text)
+                if not is_guiding and intent == TeachingIntent.GENERAL else ""
+            )
+            _, facts_to_remember, things_to_forget = split_memory_updates(actionable_text)
             self.user_memory.apply_updates(facts_to_remember, things_to_forget)
-            reply_actions = read_reply_actions(full_response_text)
+            reply_actions = read_reply_actions(actionable_text)
             if not reply_actions.is_empty:
                 self.main_thread_invoker.run_later(
                     lambda: self.action_center.handle_reply_actions(reply_actions) if not cancellation_event.is_set() else None
                 )
-            _, text_to_write = split_write_request(full_response_text)
+            _, text_to_write = split_write_request(actionable_text)
             if text_to_write and not cancellation_event.is_set():
                 logger.info("Writing %d word(s) into the app in front", len(text_to_write.split()))
                 self._insert_text_into_front_app(text_to_write, question_window_handle)
-            if is_walkthrough_step:
+            if is_walkthrough_step or step_report is not None:
                 self.main_thread_invoker.run_later(
-                    lambda: self.walkthrough_controller.handle_step_reply(step_report) if not cancellation_event.is_set() else None
+                    lambda: self._apply_walkthrough_reply(
+                        cancellation_event, step_report, is_walkthrough_step, transcript, walkthrough_task_id
+                    )
                 )
-            elif step_report is not None and step_report.step is not None:
-                self.main_thread_invoker.run_later(
-                    lambda: self.walkthrough_controller.start(step_report, transcript, walkthrough_task_id)
-                    if not cancellation_event.is_set() else None
-                )
-            pointing = answer_so_far.pointing
-            if pointing is not None and pointing.coordinate_in_screenshot_pixels is not None:
+            if pointing and pointing.coordinate_in_screenshot_pixels is not None and not (step_report and step_report.pause):
                 target_screen_capture = self._pick_target_screen_capture(screen_captures, pointing.screen_number)
                 rough_target_position = self._map_to_screen_point(
                     target_screen_capture, pointing.coordinate_in_screenshot_pixels
@@ -1579,7 +1619,7 @@ class CompanionManager(QObject):
                 )
             else:
                 logger.info("Element pointing: %s", "yes" if pointing else "no")
-                if not answer_so_far.has_visuals:
+                if not answer_so_far.has_visuals and not is_guiding:
                     # A plain spoken answer still fits if the user moves on, so nothing to watch.
                     self.main_thread_invoker.run_later(
                         lambda: self.screen_change_watcher.stop_watching() if not cancellation_event.is_set() else None
@@ -1608,6 +1648,10 @@ class CompanionManager(QObject):
             return
         except Exception as error:
             logger.error("Companion response failed (%s)", type(error).__name__)
+            if is_walkthrough_step:
+                self.main_thread_invoker.run_later(
+                    lambda: self.walkthrough_controller.stop(announce=False) if not cancellation_event.is_set() else None
+                )
             self.analytics.track_response_error(type(error).__name__)
             if streaming_speech is not None:
                 streaming_speech.stop()
@@ -1646,7 +1690,7 @@ class CompanionManager(QObject):
         return screen_captures
 
     def _mark_answer_about_screen(self, cancellation_event: threading.Event) -> None:
-        if cancellation_event is self.current_response_cancellation_event:
+        if cancellation_event is self.latest_response_event and not cancellation_event.is_set():
             self.is_current_answer_about_screen = True
 
     def _handle_page_changed(self, reason: str) -> None:
@@ -1714,6 +1758,8 @@ class CompanionManager(QObject):
         Sharpens Claude's guess onto the real control (see ai/pointing_refiner.py)
         on its own thread, so the spoken answer starts without waiting for it.
         """
+        if cancellation_event.is_set() or self.screen_change_watcher.has_page_changed:
+            return
         self.pending_pointing_refinement_count += 1
 
         def refine_then_point() -> None:
@@ -1727,7 +1773,9 @@ class CompanionManager(QObject):
                     cancellation_event,
                 )
                 self.main_thread_invoker.run_later(
-                    lambda: self._point_at_screen_location(cancellation_event, refined_target.position)
+                    lambda: self._point_at_screen_location(
+                        cancellation_event, refined_target.position, refined_target.control is not None
+                    )
                 )
                 self.main_thread_invoker.run_later(
                     lambda: self._give_walkthrough_its_target(
@@ -1741,13 +1789,17 @@ class CompanionManager(QObject):
 
     def _finish_pointing_refinement(self) -> None:
         self.pending_pointing_refinement_count -= 1
+        self._stop_watching_if_answer_finished()
 
-    def _point_at_screen_location(self, cancellation_event: threading.Event, target_position: QPointF) -> None:
+    def _point_at_screen_location(
+        self, cancellation_event: threading.Event, target_position: QPointF, from_live_control: bool
+    ) -> None:
         if cancellation_event.is_set() or self.screen_change_watcher.has_page_changed:
             return
         # Follow the content if it scrolled since the screenshot.
-        target_position = target_position + self.screen_change_watcher.total_content_offset
-        # Leave "thinking" so the spinner doesn't come back after the flight.
+        if not from_live_control:
+            target_position = target_position + self.screen_change_watcher.total_content_offset
+        # Leave "thinking" so the spinner doesn't come back after pointing.
         # While the answer is being spoken the state stays as it is.
         if self.voice_state == CompanionVoiceState.PROCESSING:
             self._set_voice_state(CompanionVoiceState.IDLE)

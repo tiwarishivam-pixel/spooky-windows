@@ -59,6 +59,7 @@ class VoiceStatusPill(QWidget):
         self.voice_state = CompanionVoiceState.IDLE
         self.audio_power_level = 0.0
         self.is_turned_off = False
+        self.is_guiding = False
         self.is_wake_word_ready = True
         self.fade_start_time = 0.0
         self.is_fading_in = True
@@ -75,6 +76,17 @@ class VoiceStatusPill(QWidget):
 
     # MARK: Public API
 
+    def set_guidance_active(
+        self, is_guiding: bool, hands_free_enabled: bool, voice_state: CompanionVoiceState
+    ) -> None:
+        self.is_guiding = is_guiding
+        if is_guiding or hands_free_enabled:
+            self.show_hands_free_on(voice_state, self.is_wake_word_ready)
+        else:
+            self.hide_timer.stop()
+            self.frame_timer.stop()
+            self.hide()
+
     def show_hands_free_on(self, voice_state: CompanionVoiceState, is_wake_word_ready: bool) -> None:
         self.hide_timer.stop()
         self.is_turned_off = False
@@ -90,7 +102,7 @@ class VoiceStatusPill(QWidget):
         self.frame_timer.start()
 
     def show_hands_free_off(self) -> None:
-        if not self.isVisible():
+        if self.is_guiding or not self.isVisible():
             return
         self.is_turned_off = True
         self._set_text(TURNED_OFF_TEXT)
@@ -101,6 +113,10 @@ class VoiceStatusPill(QWidget):
         if self.is_turned_off:
             return
         self.voice_state = voice_state
+        if self.is_guiding:
+            self._set_text("Guiding  ·  Esc to pause")
+            self.frame_timer.start()
+            return
         is_waiting_for_the_model = voice_state == CompanionVoiceState.IDLE and not self.is_wake_word_ready
         self._set_text(GETTING_READY_TEXT if is_waiting_for_the_model else STATUS_TEXT_BY_VOICE_STATE[voice_state])
         self.frame_timer.start()

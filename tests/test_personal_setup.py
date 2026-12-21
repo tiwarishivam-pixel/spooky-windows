@@ -243,6 +243,136 @@ def test_fresh_manager_gates_questions_without_accessing_hardware(isolated_manag
     assert not manager.key_path.exists()
 
 
+@pytest.fixture
+def simulated_desktop(isolated_manager, monkeypatch):
+    """Run the real manager and Qt overlays, replacing external inputs and playback."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage
+    from spooky.ai.pointing_refiner import RefinedPointingTarget
+    from spooky.core import companion_manager as core, walkthrough_controller
+    from spooky.screen.screen_capture import ScreenCapture
+    from spooky.voice.elevenlabs_tts_client import SpeechTiming
+
+    class ImmediateThread:
+        def __init__(self, target, args=(), **options):
+            self.target, self.args = target, args
+
+        def start(self):
+            self.target(*self.args)
+
+    runtime = SimpleNamespace(Thread=ImmediateThread, Event=threading.Event)
+    monkeypatch.setattr(core, "threading", runtime)
+    monkeypatch.setattr(walkthrough_controller, "threading", runtime)
+    monkeypatch.setattr(walkthrough_controller, "wait_for_screen_to_settle", lambda *args: True)
+    monkeypatch.setattr(core, "foreground_window_handle", lambda: 0)
+    monkeypatch.setattr(core, "read_foreground_process_name_and_title", lambda: ("brave.exe", "Instagram - Brave"))
+    monkeypatch.setattr(core, "local_reply_prompt", lambda prompt: prompt)
+    monkeypatch.setattr(core, "is_default_speaker_silent", lambda: False)
+    monkeypatch.setattr(core, "refine_pointing_target", lambda capture, position, *args: RefinedPointingTarget(position, "test"))
+    desktop = SimpleNamespace(manager=isolated_manager, requests=[], replies=[], speech=[])
+    manager = desktop.manager
+    manager.main_thread_invoker.run_later = lambda callback: callback()
+    manager.walkthrough_controller.click_watcher.start = MagicMock()
+    manager.walkthrough_controller.click_watcher.stop = MagicMock()
+    manager.claude_vision_client.anthropic_client = MagicMock()
+    manager.screen_change_watcher.start_watching = MagicMock()
+    manager.screen_change_watcher.stop_watching = MagicMock()
+    manager._insert_text_into_front_app = MagicMock()
+    manager.action_center.handle_reply_actions = MagicMock()
+    manager.elevenlabs_tts_client = MagicMock(is_playing=False)
+
+    def capture(**options):
+        return [ScreenCapture(
+            str(len(desktop.requests)).encode(), "primary focus", True, QRect(0, 0, 1280, 720), 1280, 720,
+            QImage(1280, 720, QImage.Format.Format_RGB32), 1.0
+        )]
+
+    def stream(**request):
+        desktop.requests.append(request)
+        reply = desktop.replies.pop(0)
+        for index in range(0, len(reply), 7):
+            request["on_text_chunk"](reply[:index])
+        request["on_text_chunk"](reply)
+        return reply
+
+    def play(text, callback):
+        desktop.speech.append(text)
+        callback(SpeechTiming(core.time.monotonic(), 2, len(text), ()))
+
+    monkeypatch.setattr(core, "capture_all_screens_as_jpeg", capture)
+    manager.claude_vision_client.analyze_images_streaming = stream
+    manager.elevenlabs_tts_client.start_streaming_speech.return_value.add_piece.side_effect = play
+    yield desktop
+    manager.walkthrough_controller.stop(announce=False)
+    manager.drawing_board.clear_now()
+    manager.buddy_overlay_window.hide_immediately()
+    manager.voice_status_pill.hide()
+
+
+def test_instagram_requests_guidance_from_typed_question_to_verified_inbox(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    controller = manager.walkthrough_controller
+    desktop.replies.extend([
+        'Open Messages on the left. [POINT:50,90:Messages] '
+        '<step>{"goal":"Find message requests","instruction":"Open Messages","target":"Messages"}</step>',
+        'Click Requests above your conversations. [POINT:400,100:Requests] <step>{broken</step>',
+        'You have reached the requests inbox. It is empty. [POINT:none] <step>{"done":true}</step>',
+    ])
+    manager._handle_typed_question("Show me message requests in Instagram")
+    assert controller.is_waiting_for_action and controller.target.label == "Messages"
+    assert manager.voice_status_pill.is_guiding
+    assert manager.drawing_board.target_marker_box is not None
+    controller._judge_click(700, 500, [], controller.ledger.current_step, controller.target)
+    assert len(desktop.requests) == 1
+    controller._judge_click(50, 90, [], controller.ledger.current_step, controller.target)
+    assert controller.is_waiting_for_action and controller.target.label == "Requests"
+    assert "Find message requests" in desktop.requests[1]["user_prompt"]
+    controller._judge_click(400, 100, [], controller.ledger.current_step, controller.target)
+    assert controller.ledger.is_finished and not controller.is_active
+    assert not manager.voice_status_pill.is_guiding
+    assert manager.drawing_board.target_marker_box is None
+    assert [request["labeled_images"][0].image_bytes for request in desktop.requests] == [b"0", b"1", b"2"]
+    assert all(not request["allow_web_search"] for request in desktop.requests)
+    assert all(not request["conversation_history"] for request in desktop.requests[1:])
+    assert all("<step>" not in text and "[POINT" not in text for text in desktop.speech)
+
+
+def test_targetless_guidance_waits_for_page_change_and_blocks_actions(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.extend([
+        'Press Control L. [POINT:none] <step>{"kind":"type","instruction":"Focus address bar"}</step>',
+        'Sign in privately, then say continue. [POINT:none] <step>{"pause":true}</step>'
+        '<write>unwanted</write><do>{"action":"volume","target":"mute"}</do>',
+    ])
+    manager._answer_question("Guide me through the settings", 0)
+    assert manager.walkthrough_controller.is_waiting_for_action
+    manager.screen_change_watcher.stop_watching.assert_not_called()
+    manager._handle_page_changed("new page")
+    assert len(desktop.requests) == 2
+    assert not manager.walkthrough_controller.is_active
+    assert manager.walkthrough_controller.has_resumable_walkthrough()
+    manager._insert_text_into_front_app.assert_not_called()
+    manager.action_center.handle_reply_actions.assert_not_called()
+
+
+def test_streamed_whiteboard_is_separate_from_transcripts_and_clicks(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.append(
+        '<draw>{"shape":"work","text":"2x + 3 = 11"}</draw> First subtract three from both sides of the equation. '
+        '<draw>{"shape":"work","text":"2x = 8"}</draw> Divide by two. '
+        '<draw>{"shape":"work","text":"x = 4"}</draw> That gives four. [POINT:none] '
+        '<step>{"instruction":"click here"}</step>'
+    )
+    manager._answer_question("Teach me to solve 2x + 3 = 11 step by step", 0)
+    assert not manager.walkthrough_controller.is_active and not manager.are_captions_enabled
+    assert [drawing.text for drawing in manager.drawing_board.planned_drawings] == ["2x + 3 = 11", "2x = 8", "x = 4"]
+    assert all("<" not in spoken and "[POINT" not in spoken for spoken in desktop.speech)
+    assert "Teach visually" in desktop.requests[0]["system_prompt"]
+
+
 def test_both_voice_shortcuts_request_speech_setup_without_recording(isolated_manager):
     from spooky.voice.push_to_talk_shortcut_monitor import ShortcutTransition
 

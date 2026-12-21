@@ -22,15 +22,16 @@ logger = logging.getLogger(__name__)
 
 # Also matches an unclosed tag at the very end, so a reply cut off mid-drawing
 # never gets its JSON read out loud.
-DRAW_TAG_PATTERN = re.compile(r"<draw>(.*?)(?:</draw>|\Z)", re.DOTALL)
+DRAW_TAG_PATTERN = re.compile(r"<draw>(.*?)(?:</draw>|\Z)", re.DOTALL | re.IGNORECASE)
 
 STROKE_SHAPES = {"line", "curve", "arrow"}
 BOX_SHAPES = {"ellipse", "rect", "region", "highlight"}
-SUPPORTED_SHAPES = STROKE_SHAPES | BOX_SHAPES | {"label", "clear"}
+SUPPORTED_SHAPES = STROKE_SHAPES | BOX_SHAPES | {"label", "clear", "work"}
 # Normalize familiar shape names before validating a drawing.
 SHAPE_ALIASES = {"text": "label", "note": "label", "tag": "label", "ring": "ellipse", "circle": "ellipse", "box": "rect"}
 # Labels are tags of a few words, not sentences.
 MAXIMUM_LABEL_LENGTH = 32
+MAXIMUM_WORK_LENGTH = 96
 
 Point = tuple[float, float]
 
@@ -49,6 +50,7 @@ class DrawingCommand:
     screen_number: int | None = None
     # Index into the spoken text where the tag appeared: draw when speech gets here.
     speech_character_offset: int = 0
+    board_side: str = "right"
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,17 @@ def _build_drawing_command(command_dictionary: dict, speech_character_offset: in
 
     if shape == "clear":
         return DrawingCommand(**common_fields)
+
+    if shape == "work":
+        text = command_dictionary.get("text")
+        if not isinstance(text, str):
+            return None
+        text = " ".join(text.split())
+        # Never truncate an equation into a different statement.
+        if not text or len(text) > MAXIMUM_WORK_LENGTH:
+            return None
+        board_side = "left" if command_dictionary.get("side") == "left" else "right"
+        return DrawingCommand(text=text, board_side=board_side, **common_fields)
 
     if shape in STROKE_SHAPES:
         points = _read_points(command_dictionary.get("points"))

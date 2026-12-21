@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 import spooky.core.walkthrough_controller as controller_module
 from spooky.ai.speech_segmenter import SpeechSegmenter
+from spooky.ai.teaching_intent import TeachingIntent, teaching_intent
 from spooky.ai.walkthrough_ledger import (
     MAXIMUM_DETAILED_COMPLETED_STEPS,
     StepReport,
@@ -31,12 +32,46 @@ def step_record(**fields) -> str:
     return f"<step>{json.dumps(fields)}</step>"
 
 
-def test_only_explicit_guided_requests_start_guidance():
+def test_explicit_walkthrough_phrases_are_distinct_from_inferred_intent():
     assert is_explicit_walkthrough_request("Walk me through changing this setting")
     assert is_explicit_walkthrough_request("Show me step-by-step how to do this")
     assert is_explicit_walkthrough_request("Let's do this one step at a time")
     assert not is_explicit_walkthrough_request("How do I change this setting?")
     assert not is_explicit_walkthrough_request("Can you explain the setting?")
+
+
+@pytest.mark.parametrize("question", [
+    "Show request in Instagram", "Show me message requests on Instagram",
+    "How do I change this setting?", "Teach me how to use Excel",
+    "Where can I find the export button?", "Instagram par requests dikhao",
+    "इंस्टाग्राम में रिक्वेस्ट कहाँ है?", "Ek ek step batao",
+])
+def test_guidance_does_not_require_magic_words(question):
+    assert teaching_intent(question) == TeachingIntent.GUIDANCE
+
+
+@pytest.mark.parametrize("question", [
+    "Teach me binary search step by step", "Solve 2x + 3 = 11", "Explain this code",
+    "How do I solve this equation?", "ye graph samjhao", "ये समझाओ",
+])
+def test_learning_is_separate_from_guidance(question):
+    assert teaching_intent(question) == TeachingIntent.LESSON
+
+
+@pytest.mark.parametrize("question", [
+    "Don't guide me through settings", "Just tell me where is the button",
+    "Instagram requests mat dikhao", "गाइड मत करना", "Explain without drawings",
+])
+def test_guidance_opt_out(question):
+    assert teaching_intent(question) == TeachingIntent.ANSWER_ONLY
+
+
+@pytest.mark.parametrize("question", [
+    "What is the capital of Peru?", "Write a reply explaining this", "Open settings",
+    "Find me the best laptops and write it up", "Can you research how to install Python?",
+])
+def test_ordinary_answers_and_actions_are_preserved(question):
+    assert teaching_intent(question) == TeachingIntent.GENERAL
 
 
 # MARK: Step records
@@ -251,3 +286,47 @@ def test_enter_finishes_a_typing_step(walkthrough):
     controller._handle_enter_key()
     assert "type your name" in controller.ledger.completed_steps
     assert recorder.step_requests[-1] == "the user typed and pressed enter."
+
+
+def test_scrolling_moves_physical_click_area_and_logical_marker_together(walkthrough):
+    controller, recorder = walkthrough
+    controller.move_target(40, 100)
+    assert controller.target.position == QPointF(120, 135)
+    assert controller.target.marker_box() == (80, 120, 160, 150)
+    assert not is_click_on_target(100, 50, controller.target, [])
+    assert is_click_on_target(160, 200, controller.target, [])
+
+
+def test_a_click_is_retried_when_the_page_did_not_change(walkthrough):
+    controller, recorder = walkthrough
+    controller._judge_click(100, 50, [], controller.ledger.current_step, controller.target)
+    controller.handle_step_reply(StepReport("other goal", (), WalkthroughStep("open settings"), False))
+    assert controller.ledger.goal == "turn on dark mode"
+    assert controller.ledger.completed_step_count == 0
+    assert controller.ledger.failed_attempts
+
+
+def test_escape_stops_pending_step_and_ignores_late_reply(walkthrough):
+    controller, recorder = walkthrough
+    controller.handle_user_words("where?")
+    controller.click_watcher.on_escape_key()
+    controller.handle_step_reply(StepReport("", (), None, True))
+    assert not controller.is_active and controller.has_resumable_walkthrough()
+    assert recorder.stop_count == 1 and recorder.markers[-1] is None
+
+
+def test_sign_in_pauses_capture_without_marking_goal_complete(walkthrough):
+    controller, recorder = walkthrough
+    controller.handle_step_reply(extract_step_report('<step>{"pause":true}</step>')[1])
+    controller.handle_screen_changed()
+    assert not controller.is_active and controller.has_resumable_walkthrough()
+    assert recorder.step_requests == []
+
+
+def test_auto_refresh_cannot_generate_unlimited_requests(walkthrough):
+    controller, recorder = walkthrough
+    for change in range(5):
+        controller.handle_screen_changed()
+        controller.handle_step_reply(None)
+    assert len(recorder.step_requests) == 2
+    assert not controller.is_active and controller.has_resumable_walkthrough()

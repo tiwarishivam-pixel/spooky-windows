@@ -1,6 +1,6 @@
 # Spooky for Windows
 
-Spooky is an open-source Windows companion that uses your own Anthropic API key. Ask a question about the screen, circle a confusing area, or ask Spooky to guide you through a task. It can point, draw, speak and show captions.
+Spooky is a Windows companion that uses your own Anthropic API key. Ask a question about the screen, circle a confusing area, or ask Spooky to guide you through a task. It can point, draw, speak and show captions.
 
 ## Get started
 
@@ -12,6 +12,16 @@ Spooky is an open-source Windows companion that uses your own Anthropic API key.
 Transcription uses local multilingual Whisper on the CPU. Install a Hindi voice in Windows for spoken Hindi. If only an English voice is available, you can still ask in Hindi or Hinglish and Spooky requests an English answer. Local synthesis estimates word timing. Recognition and latency vary with your microphone and CPU.
 
 Reply text and microphone test transcripts are off by default. Open **Answers, voice and shortcuts** and turn on **Show transcripts and captions** to see them. This choice also applies to typed questions, muted speakers and missing voices. Turning it off clears displayed captions. Dictation still inserts the text you requested.
+
+## Learn on screen
+
+Tap **Ctrl twice** or hold **Ctrl + Alt** and try one of these questions.
+
+- **“Teach me to solve 2x + 3 = 11.”** Spooky can write each line of the solution on a small whiteboard as it explains the maths. The working stays visible for eight seconds after the explanation. A new question clears it.
+- **“Explain this loop with an example.”** Spooky can mark the relevant lines of code and trace a sample input. These marks work even with transcripts off.
+- **“Show me message requests on Instagram.”** Spooky can guide you one click at a time, starting from your current screen. Follow the stationary pointer and blue outline. Spooky checks the next screen after you act and looks for the destination, including an empty inbox.
+
+While **Guiding** is visible, clicks and screen changes can trigger fresh screenshots of all displays and additional API charges. Press **Esc** or say “stop” to pause before switching to private content or signing in. Ask “continue” to resume. To get instructions without a walkthrough, ask “Just tell me the steps.”
 
 ## Automatic updates
 

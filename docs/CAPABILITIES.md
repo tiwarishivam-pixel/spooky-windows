@@ -1,12 +1,12 @@
-# Spooky for Windows 0.1.2
+# Spooky for Windows 1.1.0
 
 This comparison covers the Windows source and the [published HeyClicky features](https://www.heyclicky.com/changelog) reviewed on 19 December 2026. The [demo inventory and acceptance tests](HEYCLICKY_FEATURE_MATCH.md) describe what still needs live validation. An implemented workflow does not establish matching speed or accuracy.
 
 | Workflow | HeyClicky describes | Spooky implements | Remaining checks or gaps |
 |---|---|---|---|
 | Asking a question | Voice, typed chat and suggested next questions | Double Ctrl, push-to-talk, optional wake detection and editable suggestions. Three answer lengths. | Check the relevance of suggestions in real conversations. No proactive connected-app suggestions. |
-| Screen teaching | Points and draws on content as individual panes move | Cursor trails, UI Automation targeting, zoomed checks, 2D drawing and window-level scroll tracking | Split panes, independent horizontal scroll and mixed-DPI accuracy need tests. Interactive 3D is absent. |
-| Walkthroughs | Multi-step guidance | Step ledger, click checks, wrong-target nudges, resume after restart and Hindi or Hinglish commands | Run a long guided task in an editor, interrupt it, restart and verify the target and next step. |
+| Screen teaching | Points and draws on content as individual panes move | Cursor trails, UI Automation targeting, zoomed checks, stationary pointing, 2D annotations, timed whiteboard working and window-level scroll tracking | Split panes, independent horizontal scroll and mixed-DPI accuracy need tests. Interactive 3D is absent. |
+| Walkthroughs | Multi-step guidance | Natural-language app guidance, a step ledger, scroll-aware click checks, wrong-target nudges, Esc to pause and resume after restart | Run a long guided task in an editor, interrupt it, restart and verify the target and next step. |
 | Speech and dictation | Multilingual speech, dictation and interface | Local Whisper, Windows voices, captions, five-second microphone test and local wake retry | English interface. Check quiet speech, false wakes and code-switching with actual speakers. |
 | Writing | Drafting and later edits in the same field | Dictation and writing into the foreground app with target checks | Follow-up replacement of an earlier draft needs reliable field and range validation. |
 | Research | Background jobs and connected apps | Web research, progress cards, encrypted recovery and local CSV or Markdown results | No direct Sheets upload, connected accounts, searchable job conversations or recurring jobs. |

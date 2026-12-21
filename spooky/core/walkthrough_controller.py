@@ -28,11 +28,11 @@ import os
 import threading
 import time
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QPointF, QRect, QSize, QTimer
+from PySide6.QtCore import QObject, QPointF, QRect, QSize, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication
 
 from spooky.ai.pointing_refiner import label_matches_control
@@ -131,6 +131,8 @@ def is_point_on_own_window(physical_x: int, physical_y: int) -> bool:
 
 
 class WalkthroughController(QObject):
+    active_changed = Signal(bool)
+
     def __init__(
         self,
         main_thread_invoker: MainThreadInvoker,
@@ -164,12 +166,14 @@ class WalkthroughController(QObject):
         # What was last reported to Claude, kept for the ledger when a step has to be repeated.
         self.last_event_description = ""
         self.last_nudge_time = 0.0
+        self.passive_screen_checks = 0
         self.settle_stop_event: threading.Event | None = None
         self.click_watcher = ClickWatcher(
             on_left_click=lambda physical_x, physical_y: self.main_thread_invoker.run_later(
                 lambda: self._handle_click(physical_x, physical_y)
             ),
             on_enter_key=lambda: self.main_thread_invoker.run_later(self._handle_enter_key),
+            on_escape_key=lambda: self.main_thread_invoker.run_later(lambda: self.stop(announce=False)),
         )
         self.idle_timer = QTimer(self)
         self.idle_timer.setSingleShot(True)
@@ -201,8 +205,14 @@ class WalkthroughController(QObject):
         self.target = None
         self.missed_control_names = []
         self.is_current_step_recorded = False
+        self.last_event_description = ""
+        self.passive_screen_checks = 0
+        if step_report.pause:
+            self._end()
+            return
         self.phase = WalkthroughPhase.WAITING_FOR_ACTION
         self.click_watcher.start()
+        self.active_changed.emit(True)
         self.idle_timer.start()
         logger.info("Walkthrough started (%d planned steps)", len(self.ledger.plan))
 
@@ -213,10 +223,13 @@ class WalkthroughController(QObject):
             return False
         self._cancel_settling()
         self.ledger = saved_ledger
+        self.passive_screen_checks = 0
         self.ledger.save(self.ledger_file_path)
         self.target = None
         self.missed_control_names = []
+        self.is_current_step_recorded = False
         self.click_watcher.start()
+        self.active_changed.emit(True)
         logger.info("Walkthrough resumed at step %d", self.ledger.completed_step_count + 1)
         self._ask_for_step("the user came back and said continue. look at the screen and carry on from where they are.")
         return True
@@ -225,6 +238,7 @@ class WalkthroughController(QObject):
         if not self.is_active:
             return
         logger.info("Walkthrough stopped at step %d", self.ledger.completed_step_count + 1 if self.ledger else 0)
+        self.stop_speaking()
         self._end()
         if announce:
             self.say_short_line(STOPPED_UTTERANCE)
@@ -236,6 +250,7 @@ class WalkthroughController(QObject):
         self.click_watcher.stop()
         self.idle_timer.stop()
         self.clear_target_marker()
+        self.active_changed.emit(False)
         if self.ledger is not None:
             self.ledger.save(self.ledger_file_path)
 
@@ -255,12 +270,21 @@ class WalkthroughController(QObject):
             # Claude left the record out: keep waiting on the step the user is on.
             logger.info("Walkthrough reply had no step record; keeping the current step")
         else:
-            if step_report.goal:
-                self.ledger.goal = step_report.goal
+            if step_report.pause:
+                self._end()
+                return
+            # The initial goal stays fixed even if a wrong turn changes the screen.
             self.ledger.apply_step_report(step_report)
             new_step = self.ledger.current_step
+            if (self.is_current_step_recorded and previous_step is not None and new_step is not None
+                    and previous_step.instruction == new_step.instruction and self.ledger.completed_steps):
+                # A click was observed, but the expected result didn't appear.
+                self.ledger.completed_steps.pop()
+                self.is_current_step_recorded = False
             if previous_step is not None and not self.is_current_step_recorded:
-                if self.ledger.is_finished or (new_step is not None and new_step.instruction != previous_step.instruction):
+                if self.missed_control_names and not self.ledger.is_finished:
+                    self.ledger.record_failed_attempt(f"{previous_step.instruction}: clicked elsewhere")
+                elif self.ledger.is_finished or (new_step is not None and new_step.instruction != previous_step.instruction):
                     # Claude moved on, so the step was done some other way (typed, a shortcut).
                     self.ledger.record_completed_step(previous_step.instruction)
                 elif self.last_event_description:
@@ -286,13 +310,27 @@ class WalkthroughController(QObject):
 
     def set_target(self, target: WalkthroughTarget | None) -> None:
         """Where Spooky's pointing landed for the current step: ring it and check clicks against it."""
-        if not self.is_active:
+        if not self.is_waiting_for_action:
             return
         self.target = target
         if target is None:
             self.clear_target_marker()
             return
         self.show_target_marker(target.marker_box(), target.screen_capture.screen_geometry)
+
+    def move_target(self, moved_x: float, moved_y: float) -> None:
+        """The canvas already moved. Shift hit testing and nudges by the same amount."""
+        if self.target is None or not self.is_waiting_for_action:
+            return
+        control = self.target.control
+        if control is not None:
+            ratio = self.target.screen_capture.device_pixel_ratio
+            physical_x, physical_y = round(moved_x * ratio), round(moved_y * ratio)
+            control = replace(
+                control, left=control.left + physical_x, right=control.right + physical_x,
+                top=control.top + physical_y, bottom=control.bottom + physical_y,
+            )
+        self.target = replace(self.target, position=self.target.position + QPointF(moved_x, moved_y), control=control)
 
     # MARK: What the user does
 
@@ -301,15 +339,22 @@ class WalkthroughController(QObject):
         if is_stop_request(transcript):
             self.stop(announce=True)
             return
+        self.passive_screen_checks = 0
         self._ask_for_step(f'the user said: "{transcript}"')
 
     def handle_screen_changed(self) -> None:
         """The screen changed in a way no checked click explains: a shortcut, a dialog, another way round."""
-        if self.phase in (WalkthroughPhase.WAITING_FOR_ACTION, WalkthroughPhase.EXPLAINING_STEP):
+        if self.is_waiting_for_action:
+            # Video or auto-refresh can resemble repeated navigation. Only the
+            # user's next action should allow more automatic screen requests.
+            if self.passive_screen_checks >= 2:
+                self.stop(announce=True)
+                return
+            self.passive_screen_checks += 1
             self._settle_then_ask("the screen changed (they may have used a shortcut or another way). check what they did.")
 
     def _handle_click(self, physical_x: int, physical_y: int) -> None:
-        if self.phase not in (WalkthroughPhase.WAITING_FOR_ACTION, WalkthroughPhase.EXPLAINING_STEP):
+        if not self.is_waiting_for_action:
             return
         current_step = self.ledger.current_step if self.ledger else None
         target = self.target
@@ -333,10 +378,11 @@ class WalkthroughController(QObject):
         step_at_click: WalkthroughStep | None,
         target_at_click: WalkthroughTarget | None,
     ) -> None:
-        if self.phase not in (WalkthroughPhase.WAITING_FOR_ACTION, WalkthroughPhase.EXPLAINING_STEP):
+        if not self.is_waiting_for_action:
             return
         if self.ledger is None or step_at_click is not self.ledger.current_step:
             return  # a newer step arrived while the click was being looked at
+        self.passive_screen_checks = 0
         clicked_name = clicked_controls[0].name if clicked_controls and clicked_controls[0].name else "something"
 
         if step_at_click is None or step_at_click.kind != "click" or target_at_click is None:
@@ -364,6 +410,7 @@ class WalkthroughController(QObject):
     def _handle_enter_key(self) -> None:
         current_step = self.ledger.current_step if self.ledger else None
         if self.is_waiting_for_action and current_step is not None and current_step.kind == "type":
+            self.passive_screen_checks = 0
             self.ledger.record_completed_step(current_step.instruction)
             self.is_current_step_recorded = True
             self.ledger.save(self.ledger_file_path)
@@ -376,6 +423,7 @@ class WalkthroughController(QObject):
         self._cancel_settling()
         self.phase = WalkthroughPhase.SETTLING
         self.idle_timer.stop()
+        self.clear_target_marker()
         # Whatever Spooky was still saying about the old step no longer matters.
         self.stop_speaking()
         settle_stop_event = threading.Event()

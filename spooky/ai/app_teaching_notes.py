@@ -201,6 +201,14 @@ ALL_APP_TEACHING_NOTES = (
         site_names=("google drive",),
     ),
     AppTeachingNotes(
+        "Instagram",
+        "Distinguish message requests in the inbox from follow requests in notifications. "
+        "If the context is ambiguous, ask which. Follow the visible labels one at a time. "
+        "Verify the section heading or empty state. Never open a message or accept a request just to locate it.",
+        site_names=("instagram",),
+        store_app_titles=("instagram",),
+    ),
+    AppTeachingNotes(
         "YouTube",
         "the gear on the video has quality, speed and captions. create at the top right uploads, and managing a channel happens in youtube studio. if the player is showing an ad, its controls will be limited.",
         site_names=("youtube", "youtube studio"),

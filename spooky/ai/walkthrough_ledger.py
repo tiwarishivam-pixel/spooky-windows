@@ -24,7 +24,7 @@ from spooky.ai.spoken_commands import command_words
 logger = logging.getLogger(__name__)
 
 # Also matches an unclosed tag at the very end, so a cut-off reply never gets it read out.
-STEP_TAG_PATTERN = re.compile(r"<step>(.*?)(?:</step>|\Z)", re.DOTALL)
+STEP_TAG_PATTERN = re.compile(r"<step>(.*?)(?:</step>|\Z)", re.DOTALL | re.IGNORECASE)
 EXPLICIT_WALKTHROUGH_PATTERN = re.compile(
     r"\b(walk me through|guide me through|step[ -]by[ -]step|one step at a time|take me through)\b"
     r"|(?:^|\s)(?:स्टेप[ -]बाय[ -]स्टेप|एक[ -]एक (?:कदम|स्टेप)|ek[ -]ek (?:kadam|step))(?=\s|[।.!?,]|$)",
@@ -64,6 +64,7 @@ class StepReport:
     plan: tuple[str, ...]
     step: WalkthroughStep | None
     is_done: bool
+    pause: bool = False
 
 
 @dataclass
@@ -167,6 +168,8 @@ def _read_step_report(record_text: str) -> StepReport | None:
         return None
     if not isinstance(record, dict):
         return None
+    if record.get("pause") is True:
+        return StepReport(goal=_short_text(record.get("goal")), plan=(), step=None, is_done=False, pause=True)
     is_done = record.get("done") is True
     instruction = _short_text(record.get("instruction"))
     kind = str(record.get("kind", "click")).lower()
@@ -191,10 +194,20 @@ def _short_text(raw_value) -> str:
     return str(raw_value).strip()[:MAXIMUM_FIELD_LENGTH] if isinstance(raw_value, (str, int, float)) else ""
 
 
+def recover_click_step(spoken_text: str, element_label: str | None) -> StepReport | None:
+    """Recover a missing record only for a pointed instruction, never a location or clarification."""
+    if not element_label or not re.search(
+        r"\b(?:click|tap|select|press|choose|open|dabao|khol[o]?)\b|क्लिक|दबाओ|खोलें", spoken_text, re.IGNORECASE
+    ) or "?" in spoken_text:
+        return None
+    step = WalkthroughStep(instruction=_short_text(spoken_text), target_label=_short_text(element_label))
+    return StepReport(goal="", plan=(), step=step, is_done=False)
+
+
 # Said on its own during a walkthrough, these end it; "continue" resumes a saved one.
 STOP_WALKTHROUGH_PHRASES = (
     "stop", "cancel", "quit", "exit", "never mind", "nevermind", "stop the walkthrough", "end the walkthrough",
-    "that's enough", "stop guiding me",
+    "that's enough", "stop guiding me", "pause", "pause guidance", "stop guidance", "please stop",
     "रुको", "रुक जाओ", "बंद करो", "बस करो", "रोक दो", "ruko", "ruk jao", "band karo", "bas karo", "rok do",
 )
 RESUME_WALKTHROUGH_PHRASES = (

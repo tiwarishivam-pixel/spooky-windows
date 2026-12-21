@@ -368,6 +368,8 @@ class ScreenChangeWatcher(QObject):
 
     def stop_watching(self) -> None:
         if self.stop_watch_event is not None:
+            # Invalidate any observation already queued on the GUI thread.
+            self.watch_number += 1
             self.stop_watch_event.set()
             self.stop_watch_event = None
 
