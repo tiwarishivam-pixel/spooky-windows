@@ -251,8 +251,10 @@ def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture,
                 page("example.com", "CC0"), page("upload.wikimedia.org", "All rights reserved"),
                 page("thumb.wikimedia.org.example.com", "Public domain"),
                 page("thumb.wikimedia.org", "CC BY-SA 4.0"),
-                page(image_host, "Public domain"),
+                page(image_host, "CC0"), page(image_host, "Public domain"),
             ]}})
+        if len(requests) == 2:
+            raise httpx.ReadTimeout("First thumbnail unavailable")
         return httpx.Response(200, content=bytes(buffer.data()))
 
     real_client = httpx.Client
@@ -260,7 +262,7 @@ def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture,
     cancelled = threading.Event()
     reference = fetch_diagram("water cycle", cancelled)
     assert reference and not QImage.fromData(reference.jpeg).isNull()
-    assert requests == ["commons.wikimedia.org", image_host]
+    assert requests == ["commons.wikimedia.org", image_host, image_host]
     commands = parse_drawing_script('<draw>{"shape":"reference"}</draw> Here.').drawing_commands
     assert not plan_drawings(commands, lambda screen: fake_screen_capture, 0, lambda offset: 0)
     drawings = DrawingPlanSession(lambda screen: fake_screen_capture, reference).plan_piece(commands, 0, lambda offset: 0)
@@ -272,4 +274,4 @@ def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture,
         painter.end()
     cancelled.set()
     assert fetch_diagram("water cycle", cancelled) is None
-    assert len(requests) == 2
+    assert len(requests) == 3

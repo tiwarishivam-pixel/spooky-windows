@@ -62,7 +62,7 @@ from spooky.ai.pointing_refiner import refine_pointing_target
 from spooky.ai.reply_actions import read_reply_actions, remove_action_tags, split_follow_ups
 from spooky.ai.speech_segmenter import SpeechSegmenter
 from spooky.ai.user_memory import UserMemory, split_memory_updates, split_write_request
-from spooky.ai.teaching_intent import TeachingIntent, TeachingRequest, analyze_request
+from spooky.ai.teaching_intent import TeachingIntent, TeachingRequest, analyze_request, changes_destination
 from spooky.ai.walkthrough_ledger import StepReport, extract_step_report, is_resume_request, recover_guided_step
 from spooky.core.action_center import ActionCenter
 from spooky.core.analytics import SpookyAnalytics
@@ -1108,7 +1108,10 @@ class CompanionManager(QObject):
                 and time.monotonic() - self.last_exchange_time < FOLLOW_UP_WINDOW_SECONDS):
             previous = self.last_teaching_intent
         request = analyze_request(question_text, previous)
-        if self.walkthrough_controller.is_active and request.intent in (TeachingIntent.LESSON, TeachingIntent.ANSWER_ONLY):
+        if self.walkthrough_controller.is_active and (
+            request.intent in (TeachingIntent.LESSON, TeachingIntent.ANSWER_ONLY)
+            or (request.intent == TeachingIntent.GUIDANCE and changes_destination(question_text))
+        ):
             # A new lesson or an explicit opt-out suspends the old goal. The
             # ledger stays available, but no further desktop events are watched.
             self.walkthrough_controller.stop(announce=False)

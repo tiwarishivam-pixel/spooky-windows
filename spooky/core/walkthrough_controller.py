@@ -325,7 +325,7 @@ class WalkthroughController(QObject):
     def move_target(self, moved_x: float, moved_y: float) -> None:
         """The canvas already moved. Shift hit testing and nudges by the same amount."""
         if (self.is_waiting_for_action and self.ledger and self.ledger.current_step
-                and self.ledger.current_step.kind == "scroll" and abs(moved_y) >= 4):
+                and self.ledger.current_step.kind == "scroll" and max(abs(moved_x), abs(moved_y)) >= 4):
             # A scroll needn't trigger a page change. Settle once per wheel gesture.
             self.handle_screen_changed()
             return
@@ -339,7 +339,13 @@ class WalkthroughController(QObject):
                 control, left=control.left + physical_x, right=control.right + physical_x,
                 top=control.top + physical_y, bottom=control.bottom + physical_y,
             )
-        self.target = replace(self.target, position=self.target.position + QPointF(moved_x, moved_y), control=control)
+        position = self.target.position + QPointF(moved_x, moved_y)
+        if not self.target.screen_capture.screen_geometry.contains(position.toPoint()):
+            # An off-screen tip can land on another app or monitor. Rescan once
+            # the view settles, subject to the same passive refresh limit.
+            self.handle_screen_changed()
+            return
+        self.target = replace(self.target, position=position, control=control)
 
     # MARK: What the user does
 

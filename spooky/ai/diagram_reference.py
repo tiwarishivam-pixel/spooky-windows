@@ -91,11 +91,20 @@ def fetch_diagram(public_topic: str, cancellation_event: threading.Event) -> Dia
                 license_name = info.get("extmetadata", {}).get("LicenseShortName", {}).get("value")
                 if license_name not in ("Public domain", "CC0", "CC0 1.0"):
                     continue
-                url = httpx.URL(info.get("thumburl", ""))
+                if cancellation_event.is_set() or time.monotonic() >= deadline:
+                    return None
+                try:
+                    url = httpx.URL(info.get("thumburl", ""))
+                except (httpx.InvalidURL, TypeError):
+                    continue
                 if (url.scheme != "https" or url.host not in THUMBNAIL_HOSTS or url.port
                         or url.userinfo or not url.path.startswith("/wikipedia/commons/")):
                     continue
-                data = _read(client, url, 1_500_000, deadline, cancellation_event)
+                try:
+                    data = _read(client, url, 1_500_000, deadline, cancellation_event)
+                except httpx.HTTPError:
+                    # A failed thumbnail should not hide the other licensed results.
+                    continue
                 jpeg = _raster_thumbnail(data) if data else None
                 if jpeg and not cancellation_event.is_set():
                     return DiagramReference(str(page["title"])[:180], license_name, jpeg)

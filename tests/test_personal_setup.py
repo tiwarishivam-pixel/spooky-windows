@@ -652,3 +652,34 @@ def test_claude_can_identify_a_lesson_in_an_ambiguous_app_request(simulated_desk
     assert manager.drawing_board.planned_drawings[0].text == "Mean = sum / count"
     assert not manager.walkthrough_controller.is_active
     manager._insert_text_into_front_app.assert_not_called()
+
+
+def test_switch_from_unknown_desktop_to_browser_popup_and_verify(simulated_desktop, monkeypatch):
+    from spooky.core import companion_manager
+    desktop = simulated_desktop
+    manager = desktop.manager
+    controller = manager.walkthrough_controller
+    foreground = MagicMock(return_value=("draftlab.exe", "Draft Lab"))
+    monkeypatch.setattr(companion_manager, "read_foreground_process_name_and_title", foreground)
+    desktop.replies.extend([
+        'Click Tools. [POINT:90,52:Tools] <step>{"goal":"Bevel edge","instruction":"Click Tools"}</step>',
+        'Open Extensions. [POINT:700,55:Extensions] '
+        '<step>{"goal":"Pin Notes","instruction":"Open Extensions"}</step>',
+        'Click the pin beside Notes. [POINT:688,120:Pin] '
+        '<step>{"instruction":"Pin Notes","expect":"Notes on the toolbar"}</step>',
+        'Notes is now on the toolbar. [POINT:none] <step>{"done":true}</step>',
+    ])
+    manager._handle_typed_question("How do I bevel an edge in Draft Lab?")
+    first_task = controller.ledger.task_id
+    foreground.return_value = ("skyview.exe", "Current page - Skyview")
+    manager._handle_typed_question("Instead show me how to pin the Notes extension")
+    assert controller.ledger.task_id != first_task and controller.ledger.goal == "Pin Notes"
+    controller._judge_click(700, 55, [], controller.ledger.current_step, controller.target)
+    assert controller.target.label == "Pin" and controller.is_waiting_for_action
+    assert "Bevel edge" not in desktop.requests[-1]["user_prompt"]
+    controller._judge_click(688, 120, [], controller.ledger.current_step, controller.target)
+    assert controller.ledger.is_finished and not controller.is_active
+    assert [request["labeled_images"][0].image_bytes for request in desktop.requests] == [b"0", b"1", b"2", b"3"]
+    assert all(not request["allow_web_search"] for request in desktop.requests)
+    manager._insert_text_into_front_app.assert_not_called()
+    manager.action_center.handle_reply_actions.assert_not_called()

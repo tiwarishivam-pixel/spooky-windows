@@ -20,7 +20,7 @@ _ANSWER_ONLY = re.compile(
     r"(?:don't|do not|never) (?:use|open) (?:the |a )?(?:board|whiteboard))\b|"
     r"\b(?:just (?:tell|answer|list|explain)|(?:only|just) (?:the )?(?:answer|steps)|"
     r"(?:no|without) (?:a |any )?(?:walkthrough|guidance|drawings?|visuals?|whiteboard)|"
-    r"(?:don't|do not|never) (?:show|draw|guide|walk|watch|take me|start)|"
+    r"(?:don't|dont|do not|never) (?:show|draw|guide|walk|watch|take me|start)|"
     r"(?:mat|nahi|nahin) (?:dikhao|karo|karna|chahiye)|sirf batao)\b"
     r"|मत (?:दिखा|कर)|सिर्फ बता|नहीं चाहिए"
 )
@@ -35,6 +35,54 @@ _APP_TASK = re.compile(
     r"(?:\b(?:dikha[o]?|kidhar|kaha[n]?|kaise)\b|दिखा|कहाँ|कैसे)"
     r"|(?:रिक्वेस्ट|सेटिंग|मैसेज).*?(?:दिखा|कहाँ|कैसे)"
 )
+# Recognize the *shape of the task*, independent of the process, tab title
+# or any optional teaching notes. This also covers toolbars and transient UI.
+_INTERFACE = re.compile(
+    r"\b(?:extensions?|add[ -]?ons?|plug[ -]?ins?|pop[ -]?ups?|side[ -]?bar|tool[ -]?bar|"
+    r"drop[ -]?down|address bar|ribbon|context menu|dialog|toggle|checkbox|shortcut|"
+    r"icon|button|pane|browser|tab|app|website|menu|settings|dashboard)\b"
+)
+_OPERATE = re.compile(
+    r"\b(?:how (?:do i|can i|to|would i)|help me|show me how to|teach me to|want to|"
+    r"walk me through|guide me|can you show me how to) "
+    r"(?:pin|unpin|add|remove|manage|switch|select|unhide|restore|reset|rename|"
+    r"crop|trim|resize|filter|sort|move|merge|split|sync|customi[zs]e|attach|"
+    r"reorder|bookmark|mute|unmute|uninstall|reopen|dock|undock|hide|click|tap)\b"
+)
+_NAVIGATION = re.compile(
+    r"\b(?:where's|wheres|where (?:can|do|should|would) i (?:click|press|tap|go|type|look|access)|"
+    r"which (?:one|icon|control) (?:do|should|can) i|show me where|take me to|"
+    r"where to (?:click|press|tap|type)|navigate me to)\b"
+)
+_SWITCH_GOAL = re.compile(
+    r"^(?:please )?(?:(?:instead|actually|new task|switch tasks|forget that|now instead) "
+    r"(?:please )?(?:show|help|guide|take|find|locate|where|how|walk|navigate)\b|"
+    r".+ (?:instead|rather than that)$)"
+)
+
+
+def changes_destination(question: str) -> bool:
+    """Only an explicit change replaces a live goal. 'Where is that?' stays in it."""
+    return bool(_SWITCH_GOAL.search(command_words(question)))
+
+
+def _interface_task(words: str) -> bool:
+    if _NAVIGATION.search(words) or _OPERATE.search(words):
+        return True
+    if _INTERFACE.search(words) and re.search(
+        r"\b(?:pin|unpin|show|locate|find|access|get to|how|where|which|help|use|"
+        r"manage|configure|kaise|kidhar|kaha[n]?)\b|कैसे|कहाँ", words
+    ):
+        return True
+    # Allow an unfamiliar verb and multi-word product name in instructions.
+    return bool(re.search(
+        r"\b(?:how (?:do i|can i|to)|show me how to|teach me how to|help me|"
+        r"find|locate|show me|show my|show the) .+ (?:in|on|inside|using|within) .+"
+        r"|\b(?:mein|me|par) .+ kaise (?:karu|karen|kare|karun|karo|khole)\b"
+        r"|में .+ कैसे (?:कर|खोल)", words
+    ))
+
+
 _LESSON = re.compile(
     r"\b(?:teach|explain|understand|learn|solve|draw|illustrate|visuali[sz]e|whiteboard|"
     r"diagram|work (?:this|it) out|break (?:it|this) down|samjha(?:o|ao)?|sikha(?:o|ao)?)\b"
@@ -89,7 +137,10 @@ def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GEN
         return TeachingIntent.LESSON
     if re.search(r"\b(?:how (?:do i|can i|to) (?:draw|plot|insert|create)|where (?:is|are)|find the) .+ (?:in|on) \w+", words):
         return TeachingIntent.GUIDANCE
-    if _MISSING.search(words):
+    if _MISSING.search(words) or (
+        _interface_task(words) and not _CONCEPT.search(words)
+        and not re.search(r"\b(?:solve|proof|calculate|derive|visuali[sz]e|illustrate|example|explain why)\b", words)
+    ):
         return TeachingIntent.GUIDANCE
     if _VISUAL.search(words) and not re.search(
         r"\b(?:where|locate|find the|insert|export|save|how to (?:create|use|draw))\b", words

@@ -396,3 +396,32 @@ def test_recover_only_actual_instructions_and_pause_for_private_input():
     assert report.pause and not report.step
     _, report = extract_step_report(step_record(instruction="Click the password settings", kind="click"))
     assert report.step.kind == "click" and not report.pause
+
+
+@pytest.mark.parametrize("question", [
+    "Hey Spooky, where's the export dropdown?",
+    "How do I pin this extension to my toolbar?",
+    "Pin this add-on in Brave",
+    "How can I bevel an edge in Northwind Studio?",
+    "Show me how to crop this clip step by step",
+    "Show me the archive inside Acme Workbench Pro",
+    "Where do I click to switch workspaces?",
+    "Ye extension kaise pin karu?",
+    "इस ऐप में फ़ाइल कैसे खोलें?",
+])
+def test_guidance_is_independent_of_product_name(question):
+    assert teaching_intent(question) == TeachingIntent.GUIDANCE
+
+
+def test_pointer_leaving_monitor_rechecks_instead_of_pointing_at_another_app(walkthrough):
+    controller, recorder = walkthrough
+    controller.move_target(-120, 0)
+    controller.move_target(-120, 0)
+    assert recorder.markers[-1] is None
+    assert len(recorder.step_requests) == 1
+
+
+def test_unknown_interface_does_not_override_teaching_actions_or_opt_out():
+    assert teaching_intent("Explain how a browser extension works") == TeachingIntent.LESSON
+    assert teaching_intent("Dont guide me through the toolbar") == TeachingIntent.ANSWER_ONLY
+    assert teaching_intent("Write a tutorial on how to pin an extension") == TeachingIntent.GENERAL
