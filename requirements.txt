@@ -10,7 +10,7 @@ livekit==1.1.21                # WebRTC echo cancellation, so hands-free mode ca
 faster-whisper==1.2.1          # local multilingual recognition, including Silero VAD
 vosk==0.3.45                   # offline "hey spooky" spotting for hands-free mode (first use)
 pynput==1.8.2
-comtypes==1.4.17                 # Windows speech output
+comtypes==1.5.0                 # Windows speech output
 python-dotenv==1.2.4
 winrt-runtime
 winrt-Windows.Media.SpeechRecognition
