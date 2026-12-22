@@ -131,6 +131,7 @@ def is_point_on_own_window(physical_x: int, physical_y: int) -> bool:
 
 
 class WalkthroughController(QObject):
+    instruction_changed = Signal(str)
     active_changed = Signal(bool)
 
     def __init__(
@@ -212,6 +213,7 @@ class WalkthroughController(QObject):
             return
         self.phase = WalkthroughPhase.WAITING_FOR_ACTION
         self.click_watcher.start()
+        self.instruction_changed.emit(self.ledger.current_step.instruction if self.ledger.current_step else "")
         self.active_changed.emit(True)
         self.idle_timer.start()
         logger.info("Walkthrough started (%d planned steps)", len(self.ledger.plan))
@@ -250,6 +252,7 @@ class WalkthroughController(QObject):
         self.click_watcher.stop()
         self.idle_timer.stop()
         self.clear_target_marker()
+        self.instruction_changed.emit("")
         self.active_changed.emit(False)
         if self.ledger is not None:
             self.ledger.save(self.ledger_file_path)
@@ -301,6 +304,7 @@ class WalkthroughController(QObject):
         self.phase = WalkthroughPhase.WAITING_FOR_ACTION
         self.idle_timer.start()
         current_step = self.ledger.current_step
+        self.instruction_changed.emit(current_step.instruction if current_step else "")
         logger.info(
             "Walkthrough step %d ready (%s%s)",
             self.ledger.completed_step_count + 1,
@@ -320,6 +324,11 @@ class WalkthroughController(QObject):
 
     def move_target(self, moved_x: float, moved_y: float) -> None:
         """The canvas already moved. Shift hit testing and nudges by the same amount."""
+        if (self.is_waiting_for_action and self.ledger and self.ledger.current_step
+                and self.ledger.current_step.kind == "scroll" and abs(moved_y) >= 4):
+            # A scroll needn't trigger a page change. Settle once per wheel gesture.
+            self.handle_screen_changed()
+            return
         if self.target is None or not self.is_waiting_for_action:
             return
         control = self.target.control
@@ -409,12 +418,13 @@ class WalkthroughController(QObject):
 
     def _handle_enter_key(self) -> None:
         current_step = self.ledger.current_step if self.ledger else None
-        if self.is_waiting_for_action and current_step is not None and current_step.kind == "type":
+        if self.is_waiting_for_action and current_step is not None and current_step.kind in ("type", "enter"):
             self.passive_screen_checks = 0
             self.ledger.record_completed_step(current_step.instruction)
             self.is_current_step_recorded = True
             self.ledger.save(self.ledger_file_path)
-            self._settle_then_ask("the user typed and pressed enter.")
+            event = "the user typed and pressed enter." if current_step.kind == "type" else "the user pressed enter."
+            self._settle_then_ask(event)
 
     # MARK: Asking for the next step
 
@@ -422,6 +432,7 @@ class WalkthroughController(QObject):
         """Waits for the screen to stop changing (on a background thread), then asks Claude."""
         self._cancel_settling()
         self.phase = WalkthroughPhase.SETTLING
+        self.instruction_changed.emit("")
         self.idle_timer.stop()
         self.clear_target_marker()
         # Whatever Spooky was still saying about the old step no longer matters.
@@ -451,6 +462,7 @@ class WalkthroughController(QObject):
         self._cancel_settling()
         self.last_event_description = event_description
         self.phase = WalkthroughPhase.EXPLAINING_STEP
+        self.instruction_changed.emit("")
         self.target = None
         self.clear_target_marker()
         self.idle_timer.stop()

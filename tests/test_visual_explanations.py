@@ -174,3 +174,98 @@ def test_pen_follows_the_mark_being_drawn(fake_screen_capture):
     pen_halfway = drawing_board.pen_position(arrow.start_time + arrow.duration * 0.3)
     assert pen_at_start.x() < pen_halfway.x()
     assert drawing_board.pen_position(arrow.end_time + 10) is None
+
+
+def test_writing_and_sketch_animate_without_moving_on_scroll(fake_screen_capture):
+    from PySide6.QtGui import QPainter
+    from spooky.ui.lesson_board import LessonBoard
+    first, sketch, words = plan(
+        '<draw>{"shape":"work","text":"2x + 3 = 11"}</draw> Start. '
+        '<draw>{"shape":"sketch","items":[{"shape":"ellipse","box":[10,20,130,140]},'
+        '{"shape":"arrow","points":[[140,80],[330,80]]},{"shape":"label","at":[400,80],"text":"Result"}]}</draw>'
+        ' Here. <draw>{"shape":"work","text":"Subtract three on each side"}</draw> Finish.',
+        fake_screen_capture,
+    )
+    assert 0 < first.duration < 2 and first.end_time < sketch.start_time
+    assert sketch.duration > 0 and sketch.end_time < words.start_time
+    board = DrawingBoard()
+    board.planned_drawings = [first, sketch, words]
+    lesson = LessonBoard()
+
+    def render(now):
+        image = QImage(1280, 720, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            lesson.paint(painter, SCREEN_GEOMETRY, board.drawings_visible_on(SCREEN_GEOMETRY, now), now)
+        finally:
+            painter.end()
+        return image
+
+    assert render(first.start_time + 0.1) != render(first.end_time)
+    assert render(sketch.start_time + 0.15) != render(sketch.end_time)
+    assert render(words.start_time + 0.2) != render(words.end_time)
+    final = render(words.end_time)
+    board.move_drawings(45, -80)
+    assert render(words.end_time) == final
+    board.clear_now()
+
+
+@pytest.mark.parametrize("items", [
+    '[]', '[{"shape":"reference","url":"https://example.org"}]',
+    '[{"shape":"sketch","items":[]}]', '[{"shape":"ellipse","box":[0,0,900,600]}]',
+    '[{"shape":"line","points":[[0,1],[NaN,2]]}]',
+])
+def test_invalid_sketch_is_not_spoken_or_painted(items):
+    result = parse_drawing_script('<draw>{"shape":"sketch","items":' + items + '}</draw> Explain.')
+    assert result.spoken_text == "Explain."
+    assert not result.drawing_commands
+
+
+def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture, monkeypatch):
+    import threading
+    import httpx
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QPainter
+    from spooky.ai.diagram_reference import fetch_diagram
+    from spooky.ui.drawing_planner import DrawingPlanSession
+    from spooky.ui.lesson_board import LessonBoard
+
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert fake_screen_capture.full_resolution_image.save(buffer, "PNG")
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.host)
+        if request.url.host == "commons.wikimedia.org":
+            assert request.url.params["gsrsearch"] == "water cycle diagram"
+            def page(host, license_name):
+                return {"title": "File:water.png", "imageinfo": [{
+                    "thumburl": "https://" + host + "/wikipedia/commons/thumb/water.png",
+                    "extmetadata": {"LicenseShortName": {"value": license_name}},
+                }]}
+            return httpx.Response(200, json={"query": {"pages": [
+                page("example.com", "CC0"), page("upload.wikimedia.org", "All rights reserved"),
+                page("upload.wikimedia.org", "Public domain"),
+            ]}})
+        return httpx.Response(200, content=bytes(buffer.data()))
+
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **options: real_client(transport=httpx.MockTransport(respond), **options))
+    cancelled = threading.Event()
+    reference = fetch_diagram("water cycle", cancelled)
+    assert reference and not QImage.fromData(reference.jpeg).isNull()
+    assert requests == ["commons.wikimedia.org", "upload.wikimedia.org"]
+    commands = parse_drawing_script('<draw>{"shape":"reference"}</draw> Here.').drawing_commands
+    assert not plan_drawings(commands, lambda screen: fake_screen_capture, 0, lambda offset: 0)
+    drawings = DrawingPlanSession(lambda screen: fake_screen_capture, reference).plan_piece(commands, 0, lambda offset: 0)
+    surface = fake_screen_capture.full_resolution_image.copy()
+    painter = QPainter(surface)
+    try:
+        LessonBoard().paint(painter, SCREEN_GEOMETRY, drawings, 1)
+    finally:
+        painter.end()
+    cancelled.set()
+    assert fetch_diagram("water cycle", cancelled) is None
+    assert len(requests) == 2

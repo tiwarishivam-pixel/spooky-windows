@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QWidget
 from spooky.ui.design_system import OVERLAY_CURSOR_BLUE
 from spooky.ui.drawing_planner import HIGHLIGHT_LIFETIME_SECONDS, PlannedDrawing, move_planned_drawing
 from spooky.ui.hand_drawn_strokes import distance_between, stroke_length
+from spooky.ui.lesson_board import BOARD_KINDS, LessonBoard
 from spooky.ui.pointer_trail import smooth_path_through
 from spooky.ui.window_layering import TopLayerKeeper, exclude_from_screen_capture
 
@@ -156,6 +157,8 @@ class DrawingBoard(QObject):
     def _clear_drawings(self) -> None:
         had_drawings = bool(self.planned_drawings)
         self.planned_drawings = []
+        for canvas_window in self.canvas_windows_by_screen.values():
+            canvas_window.lesson_board.clear()
         self.quiet_since_time = None
         self.fade_out_start_time = None
         self.frame_timer.stop()
@@ -267,7 +270,7 @@ class DrawingBoard(QObject):
                 # Spooky has finished talking and drawing: hold a moment, then fade.
                 if self.quiet_since_time is None:
                     self.quiet_since_time = current_time
-                has_work = any(drawing.kind == "work" for drawing in self.planned_drawings)
+                has_work = any(drawing.kind in BOARD_KINDS for drawing in self.planned_drawings)
                 review_seconds = WORK_REVIEW_SECONDS if has_work else LINGER_AFTER_SPEECH_SECONDS
                 if current_time - self.quiet_since_time >= review_seconds:
                     self.fade_out_start_time = current_time
@@ -360,6 +363,7 @@ class DrawingCanvasWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.screen_geometry = screen_geometry
         self.drawing_board = drawing_board
+        self.lesson_board = LessonBoard()
         self.has_applied_capture_exclusion = False
         self.setGeometry(screen_geometry)
 
@@ -388,7 +392,7 @@ class DrawingCanvasWindow(QWidget):
         painter.setOpacity(self.drawing_board.board_opacity)
         visible_drawings = self.drawing_board.drawings_visible_on(self.screen_geometry, current_time)
         # Highlighter and region tints go under the ink; labels sit on top of everything.
-        layer_order = {"highlight": 0, "region": 1, "strokes": 2, "label": 3, "work": 4}
+        layer_order = {"highlight": 0, "region": 1, "strokes": 2, "label": 3, **dict.fromkeys(BOARD_KINDS, 4)}
         visible_drawings.sort(key=lambda drawing: (layer_order[drawing.kind], drawing.start_time))
         for planned_drawing in visible_drawings:
             progress = planned_drawing.progress_at(current_time)
@@ -400,63 +404,10 @@ class DrawingCanvasWindow(QWidget):
                 self._paint_highlight(painter, planned_drawing, progress, current_time)
             elif planned_drawing.kind == "label":
                 self._paint_label(painter, planned_drawing, progress)
-        work_lines = [drawing for drawing in visible_drawings if drawing.kind == "work"]
-        if work_lines:
-            self._paint_work(painter, work_lines)
+        lesson = [drawing for drawing in visible_drawings if drawing.kind in BOARD_KINDS]
+        if lesson:
+            self.lesson_board.paint(painter, self.screen_geometry, lesson, current_time)
         painter.end()
-
-    def _paint_work(self, painter: QPainter, work_lines: list[PlannedDrawing]) -> None:
-        """Keep the latest working legible, even over a busy page or on a second monitor."""
-        screen = self.screen_geometry
-        width = min(460, max(260, round(screen.width() * 0.36)), screen.width() - 40)
-        if width < 120:
-            return
-        left = screen.left() + 20 if work_lines[0].board_side == "left" else screen.right() - width - 19
-        top = screen.top() + 56
-        text_width = width - 66
-        font = QFont(LABEL_FONT_FAMILY)
-        font.setPixelSize(20)
-        font.setWeight(QFont.Weight.Medium)
-        metrics = QFontMetricsF(font)
-        flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWrapAnywhere
-        # Measure whole expressions. Eliding the final digits changes the maths.
-        rows = []
-        height = 16
-        for index in range(len(work_lines) - 1, max(-1, len(work_lines) - 7), -1):
-            text = work_lines[index].text
-            bounds = metrics.boundingRect(QRectF(0, 0, text_width, 1000), int(flags), text)
-            row_height = max(46, math.ceil(bounds.height()) + 16)
-            if height + row_height > screen.height() - 148:
-                break
-            rows.append((index + 1, text, row_height))
-            height += row_height
-        if not rows:
-            return
-        painter.save()
-        painter.setBrush(QColor("#FCFDFF"))
-        painter.setPen(QPen(QColor("#A4BDE5"), 1.5))
-        painter.drawRoundedRect(QRectF(left, top, width, height), 15, 15)
-        number_font = QFont(LABEL_FONT_FAMILY)
-        number_font.setPixelSize(13)
-        number_font.setWeight(QFont.Weight.Bold)
-        row_top = top + 8
-        for number, text, row_height in reversed(rows):
-            is_latest = number == len(work_lines)
-            painter.setPen(Qt.PenStyle.NoPen)
-            if is_latest:
-                painter.setBrush(QColor("#EAF2FF"))
-                painter.drawRoundedRect(QRectF(left + 8, row_top, width - 16, row_height), 9, 9)
-            badge = QRectF(left + 16, row_top + (row_height - 24) / 2, 24, 24)
-            painter.setBrush(QColor("#1959BD") if is_latest else QColor("#E4ECF8"))
-            painter.drawEllipse(badge)
-            painter.setFont(number_font)
-            painter.setPen(QColor("#FFFFFF") if is_latest else QColor("#35557E"))
-            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(number))
-            painter.setFont(font)
-            painter.setPen(QColor("#143D85") if is_latest else QColor("#1A2B45"))
-            painter.drawText(QRectF(left + 50, row_top, text_width, row_height), int(flags), text)
-            row_top += row_height
-        painter.restore()
 
     def _paint_pointer_trail(self, painter: QPainter) -> None:
         trail_path = smooth_path_through(self.drawing_board.pointer_trail_points)

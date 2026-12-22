@@ -17,6 +17,7 @@ from typing import Callable
 
 from PySide6.QtCore import QRect
 
+from spooky.ai.diagram_reference import DiagramReference
 from spooky.ai.drawing_script_parser import DrawingCommand
 from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point
 from spooky.screen.screen_capture import ScreenCapture
@@ -68,6 +69,8 @@ class PlannedDrawing:
     # Seconds after it finishes drawing that it fades away by itself (None: stays while Spooky talks).
     lifetime_seconds: float | None = None
     board_side: str = "right"
+    parts: tuple[DrawingCommand, ...] = ()
+    reference: DiagramReference | None = None
 
     @property
     def end_time(self) -> float:
@@ -114,7 +117,11 @@ class DrawingPlanSession:
     progress: one mark at a time, like a teacher's pen.
     """
 
-    def __init__(self, resolve_screen_capture: Callable[[int | None], ScreenCapture]) -> None:
+    def __init__(
+        self, resolve_screen_capture: Callable[[int | None], ScreenCapture],
+        reference: DiagramReference | None = None,
+    ) -> None:
+        self.reference = reference
         self.resolve_screen_capture = resolve_screen_capture
         self.previous_drawing_end_time = -math.inf
         self.planned_command_count = 0
@@ -174,6 +181,18 @@ class DrawingPlanSession:
         if shape == "work":
             return PlannedDrawing(
                 kind="work", text=drawing_command.text, board_side=drawing_command.board_side,
+                duration=min(2.4, 0.38 + 0.067 * len(drawing_command.text)), **common_fields
+            )
+
+        if shape == "sketch":
+            return PlannedDrawing(
+                kind="sketch", parts=drawing_command.parts, board_side=drawing_command.board_side,
+                duration=min(4.0, 0.55 * len(drawing_command.parts)), **common_fields
+            )
+
+        if shape == "reference" and self.reference:
+            return PlannedDrawing(
+                kind="reference", reference=self.reference, board_side=drawing_command.board_side,
                 duration=0.0, **common_fields
             )
 

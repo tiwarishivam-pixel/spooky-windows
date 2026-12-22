@@ -1,5 +1,6 @@
 """Local hints for Claude. The current screen determines the next real step."""
 
+from dataclasses import dataclass
 import enum
 import re
 
@@ -15,6 +16,8 @@ class TeachingIntent(enum.Enum):
 
 
 _ANSWER_ONLY = re.compile(
+    r"\b(?:(?:do not|don't|never) (?:visuali[sz]e|illustrate|sketch|point|teach)|voice only|text only|no (?:board|diagram|pen)|without (?:a |the )?(?:diagram|board)|"
+    r"(?:don't|do not|never) (?:use|open) (?:the |a )?(?:board|whiteboard))\b|"
     r"\b(?:just (?:tell|answer|list|explain)|(?:only|just) (?:the )?(?:answer|steps)|"
     r"(?:no|without) (?:a |any )?(?:walkthrough|guidance|drawings?|visuals?|whiteboard)|"
     r"(?:don't|do not|never) (?:show|draw|guide|walk|watch|take me|start)|"
@@ -38,17 +41,55 @@ _LESSON = re.compile(
 )
 
 
-def teaching_intent(question: str) -> TeachingIntent:
+_MISSING = re.compile(
+    r"\b(?:(?:can'?t|cannot|unable to|couldn'?t|struggling to) (?:see|find|locate|reach)|"
+    r"(?:is|are) missing|where (?:did|has) .+ go|which (?:button|tab|menu)|what (?:to|should i) "
+    r"(?:click|type|press)|(?:nahi|nahin) (?:mil|dikh)|mil nahi raha)\b|नहीं (?:मिल|दिख)"
+)
+_VISUAL = re.compile(
+    r"\b(?:visuali[sz](?:e|ation)|diagram|illustrate|sketch|draw|plot|flow ?chart|visually|"
+    r"picture how|mind map|show me (?:a |the )?(?:graph|chart))\b|चित्र|डायग्राम"
+)
+_CONCEPT = re.compile(
+    r"\b(?:how (?:does|do) .+ work|how .+ works|why does|show me (?:an? )?example|"
+    r"what happens (?:when|if)|help me (?:grasp|picture)|make sense of|walk me through the logic|"
+    r"demonstrate|trace|dry run|samjha do|equation|algorithm|proof|formula|math problem)\b"
+)
+_FOLLOW_UP = re.compile(
+    r"(?:and )?(?:why|how so|show me|one more|again|go on|continue|go deeper|what next|"
+    r"(?:show me |give me )?(?:another|one more) (?:one|example)|make it simpler|"
+    r"i (?:still )?(?:didn't|don't) get it|samajh nahi aaya|फिर से|समझ नहीं आया)"
+)
+
+
+@dataclass(frozen=True)
+class TeachingRequest:
+    intent: TeachingIntent = TeachingIntent.GENERAL
+    wants_diagram: bool = False
+    public_topic: str | None = None
+
+
+def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GENERAL) -> TeachingIntent:
     words = command_words(question)
     if _ANSWER_ONLY.search(words):
         return TeachingIntent.ANSWER_ONLY
     if re.match(r"^(?:(?:can|could|will|would) you )?(?:please )?(?:write|type|draft|reply|research|open|launch)\b", words):
         return TeachingIntent.GENERAL
-    # "Teach me how to use Excel" is a task. "Teach me binary search step
-    # by step" is a lesson, even though both contain guidance vocabulary.
-    if _APP_TASK.search(words) and not re.search(r"\b(?:equation|algorithm|example|proof|formula)\b", words):
+    if previous in (TeachingIntent.LESSON, TeachingIntent.GUIDANCE) and _FOLLOW_UP.fullmatch(words):
+        return previous
+    if re.search(r"\b(?:how (?:do i|to) (?:draw|plot|insert)|where (?:is|are)|find the) .+ (?:in|on) \w+", words):
         return TeachingIntent.GUIDANCE
-    if _LESSON.search(words) or re.search(r"\b(?:equation|algorithm|proof|formula|math problem)\b", words):
+    if _MISSING.search(words):
+        return TeachingIntent.GUIDANCE
+    if _VISUAL.search(words) and not re.search(
+        r"\b(?:where|locate|find the|insert|export|save|how to (?:create|use|draw))\b", words
+    ):
+        return TeachingIntent.LESSON
+    if _APP_TASK.search(words) and not _CONCEPT.search(words):
+        return TeachingIntent.GUIDANCE
+    if _LESSON.search(words) or _CONCEPT.search(words) or re.search(
+        r"\b(?:show me how .+ works|show me .+ (?:visually|with an example)|show me .+ step by step)\b", words
+    ):
         return TeachingIntent.LESSON
     if is_explicit_walkthrough_request(words) or re.search(
         r"\b(?:guide me|help me find|show me where|take me to|where (?:is|are|can i find)|"
@@ -56,3 +97,23 @@ def teaching_intent(question: str) -> TeachingIntent:
     ):
         return TeachingIntent.GUIDANCE
     return TeachingIntent.GENERAL
+
+
+def analyze_request(question: str, previous: TeachingIntent = TeachingIntent.GENERAL) -> TeachingRequest:
+    intent = teaching_intent(question, previous)
+    if intent != TeachingIntent.LESSON:
+        return TeachingRequest(intent)
+    words = command_words(question)
+    # Only an explicit topic in this utterance can leave for an image search.
+    # Never use the screen, app title, conversation or a model-supplied URL.
+    match = re.fullmatch(
+        r"(?:(?:can|could) you )?(?:please )?(?:show me|fetch|find|get|use|explain .+? using) "
+        r"(?:a |an |the )?(?:(online|web) )?diagram (?:of|for) ([a-z][a-z -]{1,59}?)"
+        r"( (?:from|on) (?:the )?(?:internet|web|wikimedia commons)| online)?", words
+    )
+    public_topic = None
+    if (match and (match[1] or match[3]) and len(match[2].split()) <= 6
+            and not re.search(r"[@/:\\.](?!$)", question.strip())):
+        if not re.search(r"\b(?:my|our|this|that|it|me|private|password|key|secret|account|screen)\b", match[2]):
+            public_topic = match[2].strip()
+    return TeachingRequest(intent, bool(_VISUAL.search(words)), public_topic)

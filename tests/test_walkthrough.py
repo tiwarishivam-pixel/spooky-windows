@@ -330,3 +330,44 @@ def test_auto_refresh_cannot_generate_unlimited_requests(walkthrough):
         controller.handle_step_reply(None)
     assert len(recorder.step_requests) == 2
     assert not controller.is_active and controller.has_resumable_walkthrough()
+
+
+@pytest.mark.parametrize("question", [
+    "I can't find my downloads", "Where did my downloads go?", "Which tab do I click?",
+    "Mujhe export nahi mil raha", "मुझे फ़ाइल नहीं दिख रही", "How do I draw a chart in Excel?",
+])
+def test_requests_to_find_something_are_guided(question):
+    assert teaching_intent(question) == TeachingIntent.GUIDANCE
+
+
+def test_analysis_uses_recent_context_only_for_followups():
+    from spooky.ai.teaching_intent import analyze_request
+    assert analyze_request("another example", TeachingIntent.LESSON).intent == TeachingIntent.LESSON
+    assert analyze_request("another example").intent == TeachingIntent.GENERAL
+    assert analyze_request("What next?", TeachingIntent.GUIDANCE).intent == TeachingIntent.GUIDANCE
+    assert analyze_request("Open Notepad", TeachingIntent.LESSON).intent == TeachingIntent.GENERAL
+    assert analyze_request("Explain in text only", TeachingIntent.LESSON).intent == TeachingIntent.ANSWER_ONLY
+    assert analyze_request("Visualize how a stack works").wants_diagram
+    assert analyze_request("Show me how a stack works").intent == TeachingIntent.LESSON
+
+
+def test_online_diagrams_need_a_public_topic_from_the_current_question():
+    from spooky.ai.teaching_intent import analyze_request
+    assert analyze_request("Get a diagram of the water cycle from the internet").public_topic == "the water cycle"
+    assert analyze_request("Fetch an online diagram of photosynthesis").public_topic == "photosynthesis"
+    for question in ("Draw a water cycle diagram", "Get an online diagram of my account",
+                     "Fetch an online diagram of it", "Don't show me an online diagram of photosynthesis",
+                     "Fetch an online diagram of a@b.com", "Fetch an online diagram of this screen"):
+        assert analyze_request(question, TeachingIntent.LESSON).public_topic is None
+
+
+def test_enter_and_scroll_steps_check_the_screen(walkthrough):
+    controller, recorder = walkthrough
+    controller.handle_step_reply(StepReport("", (), WalkthroughStep("Press Enter", kind="enter"), False))
+    controller._handle_enter_key()
+    assert recorder.step_requests[-1] == "the user pressed enter."
+    controller.handle_step_reply(StepReport("", (), WalkthroughStep("Scroll down", kind="scroll"), False))
+    before = len(recorder.step_requests)
+    controller.move_target(0, -45)
+    controller.move_target(0, -45)
+    assert len(recorder.step_requests) == before + 1

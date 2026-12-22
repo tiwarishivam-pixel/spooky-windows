@@ -15,6 +15,7 @@ Kept free of Qt so it can be unit-tested without a display.
 
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass, field, replace
 
@@ -26,7 +27,8 @@ DRAW_TAG_PATTERN = re.compile(r"<draw>(.*?)(?:</draw>|\Z)", re.DOTALL | re.IGNOR
 
 STROKE_SHAPES = {"line", "curve", "arrow"}
 BOX_SHAPES = {"ellipse", "rect", "region", "highlight"}
-SUPPORTED_SHAPES = STROKE_SHAPES | BOX_SHAPES | {"label", "clear", "work"}
+SKETCH_SHAPES = STROKE_SHAPES | {"ellipse", "rect", "label"}
+SUPPORTED_SHAPES = SKETCH_SHAPES | BOX_SHAPES | {"clear", "work", "sketch", "reference"}
 # Normalize familiar shape names before validating a drawing.
 SHAPE_ALIASES = {"text": "label", "note": "label", "tag": "label", "ring": "ellipse", "circle": "ellipse", "box": "rect"}
 # Labels are tags of a few words, not sentences.
@@ -51,6 +53,7 @@ class DrawingCommand:
     # Index into the spoken text where the tag appeared: draw when speech gets here.
     speech_character_offset: int = 0
     board_side: str = "right"
+    parts: tuple["DrawingCommand", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,7 +99,7 @@ def _decode_command_dictionaries(tag_body: str) -> list[dict]:
     """A tag holds one JSON object or a list of them."""
     try:
         decoded_value = json.loads(tag_body.strip())
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         logger.info("Skipping a drawing with malformed JSON")
         return []
     if isinstance(decoded_value, dict):
@@ -120,6 +123,23 @@ def _build_drawing_command(command_dictionary: dict, speech_character_offset: in
 
     if shape == "clear":
         return DrawingCommand(**common_fields)
+
+    if shape in ("sketch", "reference"):
+        # Only a reference already downloaded for this turn can be displayed.
+        parts = []
+        if shape == "sketch":
+            items = command_dictionary.get("items")
+            if not isinstance(items, list) or not 1 <= len(items) <= 24:
+                return None
+            for item in items:
+                if not isinstance(item, dict) or str(item.get("shape", "")).lower() not in SKETCH_SHAPES:
+                    return None
+                part = _build_drawing_command(item, 0)
+                if part is None or not _fits_sketch(part):
+                    return None
+                parts.append(part)
+        board_side = "left" if command_dictionary.get("side") == "left" else "right"
+        return DrawingCommand(parts=tuple(parts), board_side=board_side, **common_fields)
 
     if shape == "work":
         text = command_dictionary.get("text")
@@ -155,17 +175,27 @@ def _build_drawing_command(command_dictionary: dict, speech_character_offset: in
     return DrawingCommand(anchor=anchor, text=label_text, **common_fields)
 
 
+def _fits_sketch(part: DrawingCommand) -> bool:
+    points = part.points
+    if part.anchor:
+        points = (part.anchor,)
+    elif part.box:
+        points = (part.box[:2], part.box[2:])
+    return all(0 <= horizontal <= 600 and 0 <= vertical <= 240 for horizontal, vertical in points)
+
+
 def _read_point(raw_value) -> Point | None:
     if isinstance(raw_value, (list, tuple)) and len(raw_value) == 2:
         try:
-            return (float(raw_value[0]), float(raw_value[1]))
-        except (TypeError, ValueError):
+            point = (float(raw_value[0]), float(raw_value[1]))
+            return point if all(math.isfinite(value) for value in point) else None
+        except (TypeError, ValueError, OverflowError):
             return None
     return None
 
 
 def _read_points(raw_value) -> tuple[Point, ...]:
-    if not isinstance(raw_value, (list, tuple)):
+    if not isinstance(raw_value, (list, tuple)) or len(raw_value) > 128:
         return ()
     points = [_read_point(raw_point) for raw_point in raw_value]
     return tuple(point for point in points if point is not None)
@@ -176,7 +206,9 @@ def _read_box(raw_value) -> tuple[float, float, float, float] | None:
         return None
     try:
         first_x, first_y, second_x, second_y = (float(value) for value in raw_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(value) for value in (first_x, first_y, second_x, second_y)):
         return None
     left, right = sorted((first_x, second_x))
     top, bottom = sorted((first_y, second_y))
@@ -188,6 +220,6 @@ def _read_box(raw_value) -> tuple[float, float, float, float] | None:
 def _read_screen_number(raw_value) -> int | None:
     try:
         screen_number = int(raw_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return screen_number if screen_number >= 1 else None

@@ -30,7 +30,7 @@ EXPLICIT_WALKTHROUGH_PATTERN = re.compile(
     r"|(?:^|\s)(?:स्टेप[ -]बाय[ -]स्टेप|एक[ -]एक (?:कदम|स्टेप)|ek[ -]ek (?:kadam|step))(?=\s|[।.!?,]|$)",
     re.IGNORECASE,
 )
-STEP_KINDS = ("click", "type", "look")
+STEP_KINDS = ("click", "type", "enter", "scroll", "look")
 # Older finished steps are only counted, so a long task keeps a short ledger.
 MAXIMUM_DETAILED_COMPLETED_STEPS = 25
 MAXIMUM_FAILED_ATTEMPTS_KEPT = 8
@@ -201,6 +201,25 @@ def recover_click_step(spoken_text: str, element_label: str | None) -> StepRepor
     ) or "?" in spoken_text:
         return None
     step = WalkthroughStep(instruction=_short_text(spoken_text), target_label=_short_text(element_label))
+    return StepReport(goal="", plan=(), step=step, is_done=False)
+
+
+def recover_guided_step(spoken_text: str, element_label: str | None) -> StepReport | None:
+    """A keyboard instruction can be valid without a pointer or a usable step record."""
+    words = command_words(spoken_text)
+    if "?" in spoken_text or re.search(
+        r"\b(?:don't|do not|never|password|otp|passcode|sign in|log in|payment|pay|mat|nahi)\b|मत |पासवर्ड", words
+    ):
+        return None
+    if re.search(r"\b(?:type|enter the text|likho)\b|टाइप|लिखो", words):
+        kind = "type"
+    elif re.search(r"\b(?:(?:hit|press) (?:the )?(?:enter|return)|enter dabao)\b|एंटर दबा", words):
+        kind = "enter"
+    elif re.match(r"^(?:please )?scroll (?:down|up)\b", words):
+        kind = "scroll"
+    else:
+        return recover_click_step(spoken_text, element_label)
+    step = WalkthroughStep(instruction=_short_text(spoken_text), target_label=_short_text(element_label), kind=kind)
     return StepReport(goal="", plan=(), step=step, is_done=False)
 
 

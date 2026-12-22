@@ -1,12 +1,12 @@
-# Spooky for Windows 1.1.0
+# Spooky for Windows 1.2.0 (development)
 
 This comparison covers the Windows source and the [published HeyClicky features](https://www.heyclicky.com/changelog) reviewed on 19 December 2026. The [demo inventory and acceptance tests](HEYCLICKY_FEATURE_MATCH.md) describe what still needs live validation. An implemented workflow does not establish matching speed or accuracy.
 
 | Workflow | HeyClicky describes | Spooky implements | Remaining checks or gaps |
 |---|---|---|---|
 | Asking a question | Voice, typed chat and suggested next questions | Double Ctrl, push-to-talk, optional wake detection and editable suggestions. Three answer lengths. | Check the relevance of suggestions in real conversations. No proactive connected-app suggestions. |
-| Screen teaching | Points and draws on content as individual panes move | Cursor trails, UI Automation targeting, zoomed checks, stationary pointing, 2D annotations, timed whiteboard working and window-level scroll tracking | Split panes, independent horizontal scroll and mixed-DPI accuracy need tests. Interactive 3D is absent. |
-| Walkthroughs | Multi-step guidance | Natural-language app guidance, a step ledger, scroll-aware click checks, wrong-target nudges, Esc to pause and resume after restart | Run a long guided task in an editor, interrupt it, restart and verify the target and next step. |
+| Screen teaching | Points and draws on content as individual panes move | Cursor trails, UI Automation targeting, zoomed checks, stationary pointing, 2D annotations, timed pen writing, sketches and optional Commons diagrams and window-level scroll tracking | Split panes, independent horizontal scroll and mixed-DPI accuracy need tests. Interactive 3D is absent. |
+| Walkthroughs | Multi-step guidance | Natural-language app guidance, a step ledger, visible instructions for typing, Enter and scrolling, scroll-aware click checks, wrong-target nudges, Esc to pause and resume after restart | Run a long guided task in an editor, interrupt it, restart and verify the target and next step. |
 | Speech and dictation | Multilingual speech, dictation and interface | Local Whisper, Windows voices, captions, five-second microphone test and local wake retry | English interface. Check quiet speech, false wakes and code-switching with actual speakers. |
 | Writing | Drafting and later edits in the same field | Dictation and writing into the foreground app with target checks | Follow-up replacement of an earlier draft needs reliable field and range validation. |
 | Research | Background jobs and connected apps | Web research, progress cards, encrypted recovery and local CSV or Markdown results | No direct Sheets upload, connected accounts, searchable job conversations or recurring jobs. |
@@ -35,3 +35,11 @@ The [Windows introduction and subsequent release notes](https://www.heyclicky.co
 5. On a harmless permission card, try “yes, but wait”. It must never grant permission. An unrelated question should leave the card available.
 
 For installation, upgrade and signing checks see the [release guide](RELEASING.md).
+
+
+## Trying a visual lesson
+
+- Ask “Teach me how to solve 2x + 3 = 11.” The pen traces the working in time with the explanation. Ask “Another example” within 90 seconds to continue.
+- Try “Visualize a queue.” A board diagram uses its own coordinates so it stays put as you scroll.
+- “Fetch an online diagram of the water cycle” permits a Wikimedia Commons lookup of the named topic. The app can send a public-domain thumbnail to Claude for this turn. If no suitable image loads, Claude is asked to draw instead. An ordinary lesson makes no Commons request.
+- Try “I can’t find my message requests on Instagram.” Follow the static pointer and the instruction above the app. You operate the controls. Guided steps can send fresh screenshots of all monitors to Anthropic and incur API costs. Press Esc before opening private information. Say “continue” to resume.

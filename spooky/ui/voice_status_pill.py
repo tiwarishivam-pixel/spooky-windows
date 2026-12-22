@@ -60,6 +60,7 @@ class VoiceStatusPill(QWidget):
         self.audio_power_level = 0.0
         self.is_turned_off = False
         self.is_guiding = False
+        self.guidance_instruction = ""
         self.is_wake_word_ready = True
         self.fade_start_time = 0.0
         self.is_fading_in = True
@@ -75,6 +76,11 @@ class VoiceStatusPill(QWidget):
         self.hide_timer.timeout.connect(self._start_fading_out)
 
     # MARK: Public API
+
+    def set_guidance_instruction(self, instruction: str) -> None:
+        self.guidance_instruction = " ".join(instruction.split())
+        if self.is_guiding:
+            self.set_voice_state(self.voice_state)
 
     def set_guidance_active(
         self, is_guiding: bool, hands_free_enabled: bool, voice_state: CompanionVoiceState
@@ -114,7 +120,12 @@ class VoiceStatusPill(QWidget):
             return
         self.voice_state = voice_state
         if self.is_guiding:
-            self._set_text("Guiding  ·  Esc to pause")
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+            max_width = min(540, max(80, screen.availableGeometry().width() - 190))
+            direction = QFontMetricsF(self.text_font).elidedText(
+                self.guidance_instruction or "Guiding", Qt.TextElideMode.ElideRight, max_width
+            )
+            self._set_text(f"{direction}  ·  Esc to pause")
             self.frame_timer.start()
             return
         is_waiting_for_the_model = voice_state == CompanionVoiceState.IDLE and not self.is_wake_word_ready

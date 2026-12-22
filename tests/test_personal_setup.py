@@ -578,3 +578,64 @@ def test_wake_retry_is_opt_in_and_local_only(isolated_manager, monkeypatch):
     manager.transcription_provider = provider
     manager._queue_local_wake_check(b"room")
     queued.assert_called_once()
+
+
+def test_guidance_handles_typing_then_enter_without_ever_sending_keys(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.extend([
+        'Type budget and press Enter. [POINT:none] <step>{bad</step>',
+        'Press Enter. [POINT:none] <step>{"kind":"enter","instruction":"Press Enter"}</step>',
+        'Your budget is open. [POINT:none] <step>{"done":true}</step>',
+    ])
+    manager._handle_typed_question("I can't find my budget in this app")
+    assert manager.walkthrough_controller.ledger.current_step.kind == "type"
+    assert "Type budget" in manager.voice_status_pill.status_text
+    manager.walkthrough_controller._handle_enter_key()
+    assert "Press Enter" in manager.voice_status_pill.status_text
+    manager.walkthrough_controller._handle_enter_key()
+    assert manager.walkthrough_controller.ledger.is_finished
+    assert not manager.voice_status_pill.is_guiding
+    assert [request["labeled_images"][0].image_bytes for request in desktop.requests] == [b"0", b"1", b"2"]
+    manager._insert_text_into_front_app.assert_not_called()
+
+
+def test_lesson_interrupts_guidance_then_respects_opt_out(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.extend([
+        'Open settings. [POINT:52,90:Settings] <step>{"instruction":"Open settings"}</step>',
+        '<draw>{"shape":"work","text":"x = 2"}</draw> Two. [POINT:none]',
+        'Another example. [POINT:none]',
+        '<draw>{"shape":"work","text":"ignore"}</draw> Just words. [POINT:24,30:menu] '
+        '<step>{"instruction":"Click here"}</step><write>never</write>',
+    ])
+    manager._handle_typed_question("Show me my settings")
+    manager._handle_typed_question("Teach me algebra")
+    assert not manager.walkthrough_controller.is_active
+    assert manager.walkthrough_controller.has_resumable_walkthrough()
+    manager._handle_typed_question("Another example")
+    assert "Teach visually" in desktop.requests[-1]["system_prompt"]
+    manager._handle_typed_question("Just tell me the answer")
+    assert not manager.drawing_board.has_drawings
+    assert not manager.walkthrough_controller.is_active
+    manager._insert_text_into_front_app.assert_not_called()
+
+
+def test_reference_is_only_sent_on_the_explicit_turn(simulated_desktop, monkeypatch):
+    from spooky.ai.diagram_reference import DiagramReference
+    from spooky.core import companion_manager
+    desktop = simulated_desktop
+    fetch = MagicMock(return_value=DiagramReference("File:Cycle.png", "CC0", b"reference"))
+    monkeypatch.setattr(companion_manager, "fetch_diagram", fetch)
+    desktop.replies.extend([
+        '<draw>{"shape":"reference"}</draw> Look at the cycle. [POINT:none]',
+        '<draw>{"shape":"work","text":"Evaporation"}</draw> Water turns to vapour. [POINT:none]',
+    ])
+    desktop.manager._handle_typed_question("Fetch an online diagram of the water cycle")
+    assert desktop.manager.drawing_board.planned_drawings[0].kind == "reference"
+    assert desktop.requests[0]["labeled_images"][-1].image_bytes == b"reference"
+    assert len(desktop.manager.conversation_history[-1].screenshot_images) == 1
+    desktop.manager._handle_typed_question("Explain evaporation")
+    assert len(desktop.requests[1]["labeled_images"]) == 1 and fetch.call_count == 1
+    assert all("<draw>" not in piece for piece in desktop.speech)
