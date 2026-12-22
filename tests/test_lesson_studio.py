@@ -72,7 +72,10 @@ def test_picking_uses_depth_even_for_axis_aligned_parts(kind):
     ))
     assert render(model, 150, 150, 0, 0, 1.).pick(.5, .5) == 0
     assert render(model, 150, 150, 180, 0, 1.).pick(.5, .5) == 1
-    assert render(model, 150, 150, 0, 0, 1., "Back", True).pick(.5, .5) == 1
+    hidden = render(model, 150, 150, 0, 0, 1., "Back")
+    assert hidden.anchor is None
+    isolated = render(model, 150, 150, 0, 0, 1., "Back", True)
+    assert isolated.pick(*isolated.anchor) == 1
     assert np.any(render(model, 150, 150, 0, 90, 1.).part_ids >= 0)
 
 
@@ -131,7 +134,7 @@ def test_studio_plays_selects_and_forgets():
         studio.view.zoom_by(1.2)
         assert studio.view.zoom == 1.2
         studio.close()
-        assert not studio.isVisible()
+        assert not studio.isVisible() and not studio.view.busy and not studio.view.poll.isActive()
         studio.record(owner, [PlannedDrawing("work", screen, 15, .5, text="Check")])
         assert not studio.isVisible()
     finally:

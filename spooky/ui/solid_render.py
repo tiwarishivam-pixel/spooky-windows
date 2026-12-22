@@ -12,6 +12,7 @@ from spooky.ai.lesson_model import COLORS, LessonModel, Vector
 class Frame:
     rgba: np.ndarray
     part_ids: np.ndarray
+    anchor: tuple[float, float] | None = None
 
     def pick(self, fraction_x: float, fraction_y: float) -> int:
         if not (0 <= fraction_x < 1 and 0 <= fraction_y < 1):
@@ -137,4 +138,16 @@ def render(model: LessonModel, width: int, height: int, yaw: float, pitch: float
         rgba[area][visible, 3] = 255
         depth_buffer[area][visible] = depth[visible] + center_z
         ids[area][visible] = index
-    return Frame(rgba, ids)
+    anchor = None
+    if selected:
+        # Attach the callout to actual front-facing pixels, including after a
+        # rotation or isolation. A hidden part has no honest screen location.
+        mask = np.isin(ids, [index for index in included if model.parts[index].name == selected])
+        rows, columns = np.nonzero(mask)
+        if rows.size:
+            nearest = np.argmin((rows - rows.mean()) ** 2 + (columns - columns.mean()) ** 2)
+            anchor = ((float(columns[nearest]) + .5) / width, (float(rows[nearest]) + .5) / height)
+            inset = np.pad(mask, 1)
+            interior = inset[:-2, 1:-1] & inset[2:, 1:-1] & inset[1:-1, :-2] & inset[1:-1, 2:]
+            rgba[mask & ~interior] = (167, 222, 255, 255)
+    return Frame(rgba, ids, anchor)

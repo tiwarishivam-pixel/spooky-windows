@@ -727,3 +727,19 @@ def test_guidance_ignores_unsolicited_3d_and_2d_only_respects_opt_out(simulated_
     manager._handle_typed_question("Explain water without 3D")
     assert not manager.lesson_studio.isVisible()
     assert all(entry.kind != "model" for entry in manager.lesson_studio.entries)
+
+
+def test_known_model_recovers_when_first_draw_tag_is_malformed(simulated_desktop):
+    desktop = simulated_desktop
+    studio = desktop.manager.lesson_studio
+    desktop.replies.append(
+        '<draw>{bad json}</draw><draw>{"shape":"focus","part":"Oxygen"}</draw> '
+        'Oxygen pulls electrons closer to itself. [POINT:none]'
+    )
+    try:
+        desktop.manager._handle_typed_question("Show a water molecule in 3D")
+        assert studio.entries[0].model.title == "Water molecule"
+        assert studio.entries[1].text == "Oxygen"
+        assert len(desktop.requests) == 1
+    finally:
+        studio.forget()

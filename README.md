@@ -25,6 +25,16 @@ Tap **Ctrl twice** or hold **Ctrl + Alt** and ask a question. [Spooky 1.2.0](htt
 
 Follow the instruction next to **Esc to pause**. You click, type, press Enter or scroll. During guidance, your actions and screen changes can trigger fresh screenshots of all displays and additional API charges. Press **Esc** or say “stop” to pause before switching to private content or signing in. Ask “continue” to resume. To get instructions without a walkthrough, ask “Just tell me the steps.”
 
+### In the 1.3.0 source build
+
+- Ask **“Show me how to pin an extension to my browser toolbar.”** Follow the stationary pointer. Each step uses the latest visible interface. Spooky can switch between apps, websites, browser menus and extension popups. Ask **“Instead, show me how to…”** to change goals.
+- Ask **“Explain a jet engine in 3D.”** Drag the model to rotate, use the wheel to zoom, or click a part. **Isolate** shows the selected group on its own. **Ask Spooky** opens a draft you can edit before you press Enter.
+- Ask **“Solve 2x + 3 = 11 on the whiteboard.”** Use **Pen** to make your own notes. Replay, pause or scrub the visual steps. Right-click the tray icon and choose **Replay last lesson** to reopen the latest board. Replay does not make another API call.
+
+![Spooky showing a selected turbine beside a handwritten explanation](docs/lesson-studio.png)
+
+This Windows screenshot uses sample lesson content. Generated models are simplified teaching diagrams. See [capabilities and limitations](docs/CAPABILITIES.md).
+
 ## Automatic updates
 
 Right-click the blue triangle by the clock to see the installed version, check now or turn automatic updates off. Spooky checks on launch and every four hours while running. It verifies a signed release manifest and the installer digest before restarting between sessions. Updates preserve your API key, settings, saved work and local models. A private source commit alone cannot change a public installation. [Publishing a new version](docs/RELEASING.md) updates both the download button and the app feed.

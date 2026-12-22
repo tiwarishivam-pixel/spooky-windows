@@ -1,10 +1,30 @@
-# Spooky for Windows 1.2.0
+# Spooky for Windows
+
+## Source builds after 1.2.0
+
+| Version | What changed | How to verify |
+|---|---|---|
+| 1.2.1 | Guidance recognises tasks by wording and context across apps, sites and extensions. Explicit destination changes replace a live goal. A target leaving its monitor prompts a fresh check. | Start in an unfamiliar app, then ask “Instead show me how to pin the Notes extension.” Verify the destination on the toolbar. |
+| 1.3.0 | The interactive board adds coloured writing, user pen strokes, undo and a visual timeline. A lesson can include an interactive model and highlight its parts during narration. | Ask “Show me a water molecule in 3D.” Rotate it with drag or arrow keys. Zoom with the wheel or + and −. Select oxygen and open a follow-up draft. |
+| 1.3.0 | Replay the last visual lesson via the tray or by asking “Replay last lesson.” | Pause and step backward. Confirm the drawing replays without a new screenshot or model call. |
+
+### Scope and limitations
+
+The Windows tests simulate unfamiliar apps, screen changes and browser popups. Real-world results depend on the visible interface and Claude's interpretation. The user operates controls. This guidance does not install a browser extension or control a browser in the background. Never expose passwords, payment details or private codes to screen capture.
+
+Spooky builds approximate 3D schematics. A turbojet, a water molecule and a generic single-board computer are available locally. For other subjects Claude can describe up to 24 coloured solids. The viewer renders locally, selects visible surfaces by depth and never runs generated code. If no valid model arrives, the rest of the board and the spoken explanation remain available. Real product dimensions, anatomical precision and equivalence to another application's renderer are unverified.
+
+The lesson studio keeps the last board in RAM, including any reference thumbnail and local pen notes. It retains no recording or screenshot for replay. Pausing the visual timeline does not pause live speech. Replacing the lesson, forgetting everything, changing the key or quitting clears the studio. Ordinary conversation and screenshot handling still apply to the original question and to any submitted follow-up.
+
+[View a Windows render with sample lesson content](lesson-studio.png)
+
+## Public release 1.2.0
 
 [Released on 22 December 2026](https://github.com/tiwarishivam-pixel/spooky-releases/releases/tag/v1.2.0). The [Windows build](https://github.com/tiwarishivam-pixel/spooky-windows/actions/runs/51002094316) passed 500 tests, a silent install, a local speech runtime check and an upgrade with preferences preserved.
 
 The Instagram walkthrough uses simulated screens in the test suite. Live Instagram navigation still needs a check. Online diagram retrieval can time out or return no suitable public-domain image. In that case, Spooky asks Claude to sketch the diagram.
 
-## Windows comparison, 22 December 2026
+## Windows comparison for the 1.2.0 public installer, 22 December 2026
 
 This review compares the [source used for the installer](https://github.com/tiwarishivam-pixel/spooky-windows/tree/d3cd4eedb27c550601e3bb45eed89ffc076e2cef) with HeyClicky's [Windows page](https://www.heyclicky.com/for-windows) and [release notes](https://www.heyclicky.com/changelog) through 1.1.7. Some HeyClicky features depend on the plan. The comparison uses public descriptions and excludes Mac-only controls. There is no side-by-side performance benchmark. See the [demo inventory](HEYCLICKY_FEATURE_MATCH.md) for the scenarios behind the comparison.
 

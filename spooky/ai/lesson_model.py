@@ -1,6 +1,7 @@
 """Declarative, bounded solids for a lesson. No remote assets or generated programs."""
 
 import math
+import re
 from dataclasses import dataclass
 
 Vector = tuple[float, float, float]
@@ -98,6 +99,16 @@ def _board() -> LessonModel:
 
 
 PRESETS = {"water": _water, "turbojet": _jet, "computer": _board}
+
+
+def matching_preset(question: str) -> LessonModel | None:
+    """Recover a known schematic when a narration omitted its first drawing."""
+    matches = [name for name, pattern in (
+        ("water", r"\b(?:water molecule|h[₂2]o molecule|molecule of water)\b"),
+        ("turbojet", r"\b(?:jet engine|turbojet)\b"),
+        ("computer", r"\bsingle[ -]board computer\b"),
+    ) if re.search(pattern, question, re.IGNORECASE)]
+    return PRESETS[matches[0]]() if len(matches) == 1 else None
 
 
 def plain_label(value, limit: int) -> str:

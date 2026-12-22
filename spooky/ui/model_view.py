@@ -1,9 +1,10 @@
 """Interactive view of a lesson. Expensive array work stays off the Qt thread."""
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, QThreadPool, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QRadialGradient
+from PySide6.QtCore import QPointF, QRectF, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from spooky.ai.lesson_model import LessonModel
@@ -12,23 +13,9 @@ from spooky.ui.solid_render import Frame, render
 logger = logging.getLogger(__name__)
 
 
-class _Result(QObject):
-    ready = Signal(object, object)
-
-
-class _RenderTask(QRunnable):
-    def __init__(self, request, result):
-        super().__init__()
-        self.request = request
-        self.result = result
-
-    def run(self):
-        try:
-            frame = render(*self.request)
-        except Exception:
-            logger.exception("Cannot draw lesson model")
-            frame = None
-        self.result.ready.emit(self.request, frame)
+# A worker only receives immutable geometry and numbers. No Qt objects or
+# callbacks cross threads, so shutdown never races Qt's widget destruction.
+_RENDERER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lesson-render")
 
 
 class ModelView(QWidget):
@@ -44,11 +31,13 @@ class ModelView(QWidget):
         self.model: LessonModel | None = None
         self.frame: Frame | None = None
         self.selected = ""
+        self.displayed_selection = ""
         self.drag_start = None
         self.dragged = False
-        self.result = _Result()
-        self.result.ready.connect(self._present, Qt.ConnectionType.QueuedConnection)
-        self.busy = False
+        self.poll = QTimer(self, interval=12)
+        self.poll.timeout.connect(self._present)
+        self.future = None
+        self.rendering = None
         self.pending = None
         self.failed = False
         self.reset_view()
@@ -64,6 +53,7 @@ class ModelView(QWidget):
     def set_model(self, model):
         if model is self.model:
             return
+        self._cancel_render()
         self.model = model
         self.frame = None
         self.pending = None
@@ -83,21 +73,41 @@ class ModelView(QWidget):
                         self.yaw, self.pitch, self.zoom, self.selected, self.isolate, self.spread)
         self._dispatch()
 
+    @property
+    def busy(self):
+        return self.future is not None
+
+    def _cancel_render(self):
+        self.poll.stop()
+        if self.future is not None:
+            self.future.cancel()
+        self.rendering = self.pending = self.future = None
+
     def _dispatch(self):
         if self.busy or self.pending is None:
             return
-        request, self.pending = self.pending, None
-        self.busy = True
-        QThreadPool.globalInstance().start(_RenderTask(request, self.result))
+        self.rendering, self.pending = self.pending, None
+        self.future = _RENDERER.submit(render, *self.rendering)
+        self.poll.start()
 
-    @Slot(object, object)
-    def _present(self, request, frame):
-        self.busy = False
-        if request[0] is self.model:
-            self.failed = frame is None
-            self.frame = frame
-            self.update()
+    def _present(self):
+        if self.future is None or not self.future.done():
+            return
+        self.poll.stop()
+        try:
+            self.frame = self.future.result()
+        except Exception:
+            logger.exception("Cannot draw lesson model")
+            self.frame = None
+        self.failed = self.frame is None
+        self.displayed_selection = self.rendering[6]
+        self.future = self.rendering = None
+        self.update()
         self._dispatch()
+
+    def hideEvent(self, event):
+        self._cancel_render()
+        super().hideEvent(event)
 
     def showEvent(self, event):
         self.refresh()
@@ -126,14 +136,39 @@ class ModelView(QWidget):
                                QImage.Format.Format_RGBA8888)
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                 painter.drawImage(area, image)
+                if self.displayed_selection and self.frame.anchor:
+                    self._paint_callout(painter)
             else:
                 painter.setPen(QColor("#C9DEFF"))
                 painter.drawText(area, Qt.AlignmentFlag.AlignCenter,
                                  "Model unavailable" if self.failed else "Building model…")
             painter.setPen(QColor("#CCDCF3"))
             painter.drawText(QPointF(14, 23), f"3D   /   {round(self.zoom * 100)}%")
+            if self.width() > 350 and self.zoom <= 1.1:
+                painter.drawText(QPointF(14, self.height() - 14), "Drag to rotate   ·   Scroll to zoom   ·   Click a part")
         finally:
             painter.end()
+
+    def _paint_callout(self, painter):
+        horizontal, vertical = self.frame.anchor
+        point = QPointF(horizontal * self.width(), vertical * self.height())
+        metrics = QFontMetricsF(painter.font())
+        label = metrics.elidedText(self.displayed_selection, Qt.TextElideMode.ElideRight, self.width() * .55)
+        width = metrics.horizontalAdvance(label) + 24
+        left = self.width() - width - 16 if horizontal > .5 else 16
+        top = 40 if vertical > .4 else self.height() - 74
+        box = QRectF(left, top, width, metrics.height() + 12)
+        elbow = QPointF(point.x(), box.center().y())
+        painter.setPen(QPen(QColor("#BCDDFF"), 1.4))
+        painter.drawLine(point, elbow)
+        painter.drawLine(elbow, box.center())
+        painter.setBrush(QColor("#195CD7"))
+        painter.drawEllipse(point, 4.5, 4.5)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#EDF5FF"))
+        painter.drawRoundedRect(box, 8, 8)
+        painter.setPen(QColor("#123563"))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

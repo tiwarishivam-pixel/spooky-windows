@@ -101,7 +101,7 @@ _SPATIAL = re.compile(
 )
 _NO_MODEL = re.compile(r"\b(?:no|without|skip|don't use|do not use) (?:a )?(?:3[ -]?d|model)\b|\b2[ -]?d only\b")
 _OBJECT = re.compile(
-    r"\b(?:jet engine|turbojet|water molecule|h2o molecule|single[ -]board computer|"
+    r"\b(?:jet engine|turbojet|water molecule|molecule of water|h[₂2]o molecule|single[ -]board computer|"
     r"parts of (?:an? |the )?(?:engine|computer|building|heart|motor)|structure of (?:an? |the )?molecule)\b"
 )
 _VISUAL = re.compile(
@@ -147,6 +147,11 @@ def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GEN
         return previous
     if _MATH_TASK.search(words):
         return TeachingIntent.LESSON
+    if _SPATIAL.search(words) and (
+        _NAVIGATION.search(words) or _OPERATE.search(words)
+        or re.search(r"\b(?:where (?:is|are)|how (?:do i|to|can i) .+ in)\b", words)
+    ) and not re.search(r"\b(?:in 3[ -]?d|in three dimensions)\b", words):
+        return TeachingIntent.GUIDANCE
     if (_SPATIAL.search(words) or _OBJECT.search(words)) and not (
         _MISSING.search(words) or _NAVIGATION.search(words)
         or re.search(r"\b(?:find|locate|install|export|import|pin|settings|extension|menu|button|"
@@ -166,7 +171,7 @@ def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GEN
         return TeachingIntent.LESSON
     if _APP_TASK.search(words) and not _CONCEPT.search(words):
         return TeachingIntent.GUIDANCE
-    if _LESSON.search(words) or _CONCEPT.search(words) or re.search(
+    if _LESSON.search(words) or _CONCEPT.search(words) or "white board" in words or re.search(
         r"\b(?:show me how .+ works|show me .+ (?:visually|with an example)|show me .+ step by step)\b", words
     ):
         return TeachingIntent.LESSON

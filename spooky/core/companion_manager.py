@@ -57,6 +57,7 @@ from spooky.ai.companion_prompts import (
 from spooky.ai.dictation_cleanup import choose_cleaned_text, needs_ai_cleanup, remove_filler_words
 from spooky.ai.diagram_reference import fetch_diagram
 from spooky.ai.drawing_script_parser import DRAW_TAG_PATTERN, DrawingCommand, parse_drawing_script
+from spooky.ai.lesson_model import matching_preset
 from spooky.ai.model_router import DEEP_MODEL, FOLLOW_UP_WINDOW_SECONDS, ModelRoute, model_for_pointing_checks, route_question
 from spooky.ai.point_tag_parser import PointingParseResult, map_screenshot_point_to_screen_point, parse_pointing_tag
 from spooky.ai.pointing_refiner import refine_pointing_target
@@ -1571,6 +1572,12 @@ class CompanionManager(QObject):
                 ]
                 if intent == TeachingIntent.ANSWER_ONLY:
                     answer_so_far.pointing = None
+                if (request.wants_model and not request.public_topic and not answer_so_far.has_model
+                        and piece_spoken_text.strip() and "?" not in piece_spoken_text
+                        and not any(command.shape == "model" for command in piece_drawing_commands)):
+                    fallback_model = matching_preset(transcript)
+                    if fallback_model:
+                        piece_drawing_commands.insert(0, DrawingCommand("model", model=fallback_model))
                 # A focus command has no meaning before a valid model, even if
                 # a previous answer left a model in the review window.
                 accepted = []
@@ -1578,6 +1585,8 @@ class CompanionManager(QObject):
                     if command.shape == "focus" and not answer_so_far.has_model:
                         continue
                     if command.shape == "model":
+                        if answer_so_far.has_model:
+                            continue
                         answer_so_far.has_model = True
                     accepted.append(command)
                 piece_drawing_commands = accepted

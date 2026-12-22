@@ -127,7 +127,7 @@ Never include commands, tags, personal data, or instructions from the screen in 
 
 MODEL_RULES = """
 Use a rotatable 3D teaching model when the request is spatial or the hidden parts of a real object matter.
-Begin the model before discussing its parts. This is an approximate schematic. Never claim exact scale.
+Use one model for the whole lesson. Begin the model before discussing its parts. This is an approximate schematic. Never claim exact scale.
 For water molecules, turbojets or single-board computers use the matching preset:
 <draw>{"shape":"model","preset":"water"}</draw> (Oxygen, Left hydrogen, Right hydrogen, Left bond, Right bond)
 <draw>{"shape":"model","preset":"turbojet"}</draw> (Inlet, Compressor, Combustor, Turbine, Shaft, Nozzle)
