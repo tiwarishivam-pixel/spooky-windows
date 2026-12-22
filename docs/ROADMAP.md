@@ -1,25 +1,22 @@
-# Spooky for Windows
+# Roadmap
 
-The goal is an open-source screen companion that works with a personal Anthropic API key. See the [feature inventory](CAPABILITIES.md) for current limitations and release tests. See the [architecture](ARCHITECTURE.md) for implementation details.
+[Version 1.3.0](../CHANGELOG.md) includes interactive lessons, visual replay and step-by-step guidance across visible apps. This roadmap records priorities for discussion. It makes no delivery or release-date commitments.
 
-## 1. Release the personal-key build
+## Where help matters most
 
-- Test the installer on a clean Windows profile with no Python and no environment credentials. Test upgrades from the prior installer. Confirm the download page serves only the reviewed `SpookySetup.exe`.
-- Exercise verification, revocation, replacement, no network, insufficient Anthropic balance and a missing Windows voice. Confirm the user can ask by typing before downloading speech.
-- Run live audio benchmarks on a low-end laptop and one current desktop. Publish the CPU, mic type, speech languages and cold or warm state with results. Keep missed wake-ups separate from recognition errors.
-- Verify valid licensing and notices, code signing, uninstall and a rollback path. Review public repository history for secrets before changing visibility. Retire any obsolete hosted services separately with the owner.
+| Priority | A useful contribution | Evidence of improvement |
+| --- | --- | --- |
+| Pointer accuracy | Reproduce a target drifting after scrolling an inner pane or moving between monitors. | A synthetic regression case with scaling, window bounds and expected position. |
+| Privacy | Explore capture of one selected display and a text-only question mode. | Tests cover previous screenshots, follow-ups, crops, shared context and cancellation. |
+| Accessibility | Improve keyboard navigation of the board, model selection and lesson timeline. | A complete lesson can be opened, reviewed and closed using only the keyboard. |
+| Speech | Investigate missed wake phrases, delayed interruption and recovery after a microphone disconnect. | Compare cold and warm starts. Record CPU, language and device class without private audio. |
+| Distribution | Verify older-version upgrades on clean Windows profiles and work toward Windows publisher signing. | Test startup settings, preferences, model reuse, removal and recovery. The maintainer handles signing. |
 
-## 2. Verify screen guidance and voice
+## Ideas that need design discussion
 
-- Run the FL Studio, anatomy and step-by-step scenarios at multiple monitor scales. Measure the first meaningful answer and pointer accuracy. Keep the existing two-dimensional tools and improve tracking within individual scrolling panes.
-- Check source language and voice coverage using real multilingual speakers. Improve interruption through speakers, ending a turn after a natural pause, and fallback when a microphone fails.
-- Validate dictation against names and visible terms without uploading additional screen context silently. Expand app notes based on task failures.
+- Searchable lesson and task history with explicit retention and deletion controls.
+- Clearer plans and progress for research jobs, including interruption and recovery.
+- Localized controls and onboarding, starting with terminology reviewed by native speakers.
+- Optional exports to connected services, with narrow permissions and review before sending data.
 
-## 3. Extend research and task management
-
-- Keep local CSV and Markdown results, add searchable task history, follow-up conversations, attachments, previews and better progress for jobs that survive restarts.
-- Prototype editable plans and user-selected suggestions. Keep automatic screen monitoring opt-in. Evaluate a separate, consent-based Google Sheets export with narrow access.
-- Prototype user-rotatable 3D scenes, labeled parts and referenced images. Test keyboard accessibility and reduced motion.
-- Localize the Windows interface and the guided tour. Add measured release updates, optional profiles and per-application preferences.
-
-The product has no built-in paid tiers. Users pay their API provider directly. No live service changes or public releases are implied by this roadmap.
+[Propose a feature](https://github.com/tiwarishivam-pixel/spooky-windows/issues/new?template=feature.yml) with an example request, expected result and privacy implications. Check the [contributor guide](../CONTRIBUTING.md) before starting a large change.

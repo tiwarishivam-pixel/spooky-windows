@@ -1,0 +1,64 @@
+name: Bug report
+description: Describe a reproducible problem with Spooky for Windows.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use sample data. Never attach an API key, full log, personal screenshot or a recording of someone else. Follow the [security policy](https://github.com/tiwarishivam-pixel/spooky-windows/security/policy) for vulnerabilities.
+  - type: input
+    id: version
+    attributes:
+      label: Spooky version or source revision
+      description: Check the tray menu for the installed version.
+      placeholder: "1.3.0 installer"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and relevant setup
+      description: Include display scaling for pointer issues or microphone and language for voice issues.
+      placeholder: "Windows 11, two displays at 100% and 150%"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did this happen?
+      options:
+        - Installation or update
+        - Tray, API setup or shortcuts
+        - Guidance and screen capture
+        - Whiteboard, 3D or lesson replay
+        - Voice, dictation or captions
+        - Tasks or research
+        - Website or documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Name the app and list the smallest set of steps. Replace your actual prompt with a harmless example.
+      placeholder: |
+        1. Open a blank document in Notepad.
+        2. Ask Spooky to show the word wrap setting.
+        3. Move the window to the second display.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened instead?
+      description: Include only the short, redacted error message if one appeared.
+    validations:
+      required: true

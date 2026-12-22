@@ -1,19 +1,45 @@
+# Local credentials, release signing and hosting state
 .env
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-worker/node_modules/
-worker/.dev.vars
-worker/.wrangler/
-scratch_*
-
-# Installer build (scripts/build_installer.ps1)
-build/
-dist/
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 release.env
 artifact-signing-metadata.json
 .spooky-signing/
+*.pem
+*.key
+*.pfx
+*.p12
+.vercel/
+.wrangler/
 
-# Offline "hey spooky" model: bundled here by an installer build, never committed
+# Python environments, caches and local test data
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.log
+*.dmp
+*.db
+*.sqlite
+*.sqlite3
+scratch_*
+
+# Installer outputs, downloaded models and local tools
+build/
+dist/
 models/
+node_modules/
+.vs/
+.idea/
+Thumbs.db
+.DS_Store

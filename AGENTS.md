@@ -1,6 +1,8 @@
-# Spooky for Windows - Agent Instructions
+# Engineering guidance for Spooky for Windows
 
 <!-- Single source of truth for AI coding agents. CLAUDE.md points here. -->
+
+Read the [contributor guide](CONTRIBUTING.md) and [security policy](SECURITY.md) before changing the app. Keep public examples synthetic. Do not commit secrets, signing material, local diagnostics or screenshots of personal data.
 
 ## Overview
 
@@ -162,7 +164,12 @@ spooky-windows/
 │       ├── text_insertion.py       Puts text into the app in front: types into confirmed fields, pastes otherwise
 │       ├── quick_actions.py        Open a link, app or Settings page; media and volume
 │       └── computer_driver.py      Carries out Claude's computer-use actions on the real screen
-├── .github/workflows/              Manual Windows installer checks
+├── .github/                        Issue forms, review ownership, dependency updates and workflows
+├── CONTRIBUTING.md                 Setup, tests and pull request process
+├── CODE_OF_CONDUCT.md              Community expectations and moderation
+├── SECURITY.md                     Private vulnerability reporting
+├── SUPPORT.md                      Setup and troubleshooting
+├── CHANGELOG.md                    Public Windows release notes
 ├── website/                        Spooky landing page with the Download for Windows button (static, see its README)
 ├── scripts/                        The installer build
 │   ├── build_installer.ps1         One script: build venv, PyInstaller, key check, licences, Inno Setup
@@ -181,22 +188,22 @@ spooky-windows/
 
 ## Build & run
 
-```bash
+```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 # Optional developer settings are documented in .env.example
-.venv\Scripts\python -m spooky
-.venv\Scripts\python -m pytest
+.\.venv\Scripts\python.exe -m spooky
+.\.venv\Scripts\python.exe -m pytest
 ```
 
 Logs, preferences, memory, task checkpoints, the encrypted key and optional speech models live under `%LOCALAPPDATA%\SpookyWindows`. The tray menu opens the log folder.
 
-The installed copy checks signed releases on startup and every four hours. Keep the source repository private. Publish only the website assets, installer and signed update manifest to `tiwarishivam-pixel/spooky-releases`. Never commit or distribute the local update signing key. Increase both version strings together. See the release guide for the one-time migration and publishing steps.
+The installed copy checks signed releases on startup and every four hours. The public source repository accepts contributions. Keep release authority with the maintainer. Publish only the installer and signed update manifest as release assets in `tiwarishivam-pixel/spooky-releases`. The static site deploys separately. Never commit or distribute the local update signing key. Increase both version strings together. See the release guide for the one-time migration and publishing steps.
 
 Build `dist\SpookySetup.exe` with Inno Setup 6 and Python 3.12. See [the release guide](docs/RELEASING.md).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -FreshVenv
+.\scripts\build_installer.ps1 -FreshVenv
 ```
 
 ## Code style & conventions

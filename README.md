@@ -1,71 +1,70 @@
 # Spooky for Windows
 
-Spooky is a Windows companion that uses your own Anthropic API key. Ask a question about the screen, circle a confusing area, or ask Spooky to guide you through a task. It can point, draw, speak and show captions.
+[![Windows tests](https://github.com/tiwarishivam-pixel/spooky-windows/actions/workflows/windows-tests.yml/badge.svg?branch=main)](https://github.com/tiwarishivam-pixel/spooky-windows/actions/workflows/windows-tests.yml)
+[![Release](https://img.shields.io/github/v/release/tiwarishivam-pixel/spooky-releases?label=Windows)](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## Get started
+Spooky is an open-source Windows assistant that can point to a control on your screen, teach on a whiteboard and explain a 3D model one part at a time. Ask by typing or speaking. You use your own Anthropic API key.
 
-1. On 64-bit Windows 10 (2004+) or 11, [download SpookySetup.exe](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe) from the [Spooky site](https://getspooky.vercel.app/) and run it. This preview lacks a Windows publisher certificate. Versions before 0.1.3 require this one-time upgrade.
-2. Open the blue triangle by the Windows clock. Paste your [Anthropic API key](https://platform.claude.com/settings/keys) in the masked field and choose **Verify and save**. Anthropic charges your API account for requests. Multi-step tasks, screenshots and web searches can add cost.
-3. Tap **Ctrl twice** to ask a typed question immediately. For voice, choose **Download speech model** in the panel once (about 486 MB). Select automatic language detection or choose a spoken language. Choose **Test microphone** and speak softly for five seconds to see a local transcript without a screenshot or Claude request. Hold **Ctrl + Alt** to ask and release to transcribe.
-4. Optional hands-free mode uses **Ctrl three times** and an additional 41 MB English wake model on first use. Say “Hey Spooky” followed by your question in your language. If the trigger misses your accent, enable **Recheck missed wake phrases locally** for a second pass on short utterances. This uses more CPU. **Ctrl + Alt** bypasses the wake phrase. Hold **Ctrl + Win** for dictation into a text field.
+**[Download SpookySetup.exe](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe)** · [Website](https://getspooky.vercel.app/) · [What's new](CHANGELOG.md) · [Get help](SUPPORT.md) · [Contribute](CONTRIBUTING.md)
 
-Transcription uses local multilingual Whisper on the CPU. Install a Hindi voice in Windows for spoken Hindi. If only an English voice is available, you can still ask in Hindi or Hinglish and Spooky requests an English answer. Local synthesis estimates word timing. Recognition and latency vary with your microphone and CPU.
+![Spooky's whiteboard showing a selected turbine in an interactive jet engine model alongside handwritten notes](docs/lesson-studio.png)
 
-Reply text and microphone test transcripts are off by default. Open **Answers, voice and shortcuts** and turn on **Show transcripts and captions** to see them. This choice also applies to typed questions, muted speakers and missing voices. Turning it off clears displayed captions. Dictation still inserts the text you requested.
+## Try these requests
 
-## Learn on screen
+| Ask Spooky | What to try next |
+| --- | --- |
+| “Show me how to pin an extension to the toolbar.” | Follow the stationary pointer and one instruction at a time. You click, type or scroll. Spooky checks the new screen before suggesting the next step. |
+| “Teach me how to solve 2x + 3 = 11.” | Watch the pen work through the equation. Add notes, scrub the timeline or choose **Replay last lesson** in the tray. |
+| “Explain a jet engine in 3D.” | Drag to rotate, use the wheel to zoom and select a part. Choose **Isolate** or edit a follow-up with **Ask Spooky**. |
+| “Find an online diagram of the water cycle.” | Spooky looks for an eligible Wikimedia Commons image. If it cannot find one, it can draw a sketch instead. |
 
-Tap **Ctrl twice** or hold **Ctrl + Alt** and ask a question. [Spooky 1.2.0](https://github.com/tiwarishivam-pixel/spooky-releases/releases/tag/v1.2.0) uses the same request analysis for typed and spoken questions.
+The screenshot uses sample content. The 3D models are simplified teaching aids. Guidance depends on the visible interface and can miss a target. See [features and limitations](docs/CAPABILITIES.md).
 
-- **“Teach me to solve 2x + 3 = 11.”** A pen traces the working on a whiteboard as Spooky explains the maths. The working stays visible for eight seconds after the explanation. Try “Another example” within 90 seconds to continue.
-- **“Visualize a queue.”** Spooky draws a labelled sketch above the working. The board stays in place when you scroll. Say “Just tell me the answer” to skip the board.
-- **“Fetch an online diagram of the water cycle.”** The app asks Wikimedia Commons for a diagram of the topic you named. If no suitable public-domain or CC0 thumbnail loads, Spooky asks Claude to sketch it.
-- **“Explain this loop with an example.”** Spooky can mark the relevant lines of code and trace a sample input. These marks work even with transcripts off.
-- **“Show me message requests on Instagram.”** Spooky can guide you one click at a time, starting from your current screen. Follow the stationary pointer and blue outline. Spooky checks the next screen after you act and looks for the destination, including an empty inbox.
+## Install and ask your first question
 
-Follow the instruction next to **Esc to pause**. You click, type, press Enter or scroll. During guidance, your actions and screen changes can trigger fresh screenshots of all displays and additional API charges. Press **Esc** or say “stop” to pause before switching to private content or signing in. Ask “continue” to resume. To get instructions without a walkthrough, ask “Just tell me the steps.”
+1. On 64-bit Windows 10 (2004 or newer) or Windows 11, run the [Windows installer](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe). The 1.3.0 installer lacks a Windows publisher certificate and may trigger a SmartScreen warning. See [installation help](SUPPORT.md#installation-and-updates).
+2. Open the blue triangle near the Windows clock. Paste your [Anthropic API key](https://platform.claude.com/settings/keys) into the masked field and choose **Verify and save**. Spooky has no subscription. Anthropic charges your account for API use.
+3. Close sensitive content on **every monitor**. Tap **Ctrl twice**, enter a question and press **Enter**. You can start typing before downloading any speech models.
+4. For voice, choose **Download speech model** in the tray panel (about 486 MB). Run **Test microphone**, then hold **Ctrl + Alt** while speaking. Release to submit.
 
-### In the 1.3.0 source build
+## Controls
 
-- Ask **“Show me how to pin an extension to my browser toolbar.”** Follow the stationary pointer. Each step uses the latest visible interface. Spooky can switch between apps, websites, browser menus and extension popups. Ask **“Instead, show me how to…”** to change goals.
-- Ask **“Explain a jet engine in 3D.”** Drag the model to rotate, use the wheel to zoom, or click a part. **Isolate** shows the selected group on its own. **Ask Spooky** opens a draft you can edit before you press Enter.
-- Ask **“Solve 2x + 3 = 11 on the whiteboard.”** Use **Pen** to make your own notes. Replay, pause or scrub the visual steps. Right-click the tray icon and choose **Replay last lesson** to reopen the latest board. Replay does not make another API call.
+| Shortcut | Action |
+| --- | --- |
+| Tap **Ctrl** twice | Open the question composer. Use ↑ or ↓ to edit a suggested follow-up. |
+| Hold **Ctrl + Alt** | Ask by voice without a wake phrase. |
+| Tap **Ctrl** three times | Toggle hands-free listening. The first use requires a separate English wake model of about 41 MB. |
+| Hold **Ctrl + Win** | Dictate into the focused text field. |
+| **Esc** | Dismiss the composer, pause guidance or stop computer control. |
 
-![Spooky showing a selected turbine beside a handwritten explanation](docs/lesson-studio.png)
+Say “continue” to resume a walkthrough or “just tell me the steps” for written instructions. Under **Answers, voice and shortcuts**, choose an answer length or enable **Show transcripts and captions**. Captions are off by default.
 
-This Windows screenshot uses sample lesson content. Generated models are simplified teaching diagrams. See [capabilities and limitations](docs/CAPABILITIES.md).
+## Your data and API costs
 
-## Automatic updates
+- **Screen and questions.** Anthropic receives the question, relevant context and screenshots of all connected monitors. Guidance can capture further screenshots after each action. Pause before opening passwords, messages or payment details. More steps, screenshots and web searches can increase API charges.
+- **Audio.** The default build transcribes speech locally and uses installed Windows voices. Developers can opt into external speech providers. An explicit online diagram request sends a short topic to Wikimedia Commons and may include a matching image in the Anthropic request.
+- **Local data.** Windows DPAPI protects the saved key and recovery checkpoints. Some settings, facts, logs and recent conversations are readable in your Windows profile. Uninstalling retains app data. Use **Remove** to forget a key locally. Revoke it at Anthropic if exposed.
 
-Right-click the blue triangle by the clock to see the installed version, check now or turn automatic updates off. Spooky checks on launch and every four hours while running. It verifies a signed release manifest and the installer digest before restarting between sessions. Updates preserve your API key, settings, saved work and local models. A private source commit alone cannot change a public installation. [Publishing a new version](docs/RELEASING.md) updates both the download button and the app feed.
+Read the [data flow and storage guide](docs/ARCHITECTURE.md#stored-data-and-trust-boundaries) or [report a vulnerability privately](SECURITY.md).
 
-## Asking a follow-up
+## Build and contribute
 
-After an explanation, Spooky can suggest up to two related questions for 15 seconds. Click one to edit it, or tap **Ctrl twice** and press **↑** for the first or **↓** for the last. Press **Enter** to ask with a new screenshot or **Esc** to close the composer. Generating suggestions can add output tokens to the original answer. Displaying or editing them makes no extra request.
-
-Open **Answers, voice and shortcuts** in the tray to turn off suggestions or pick Brief, Balanced or Detailed answers. Walkthroughs still show one step at a time. Try “ek ek step batao”, “रुको” to pause and “जारी रखो” to resume. For a permission card, say a clear “yes” or “हाँ कर दो”, or decline with “no” or “मत करो”.
-
-## Data and control
-
-- Questions, context and screenshots of **all monitors** go directly to Anthropic. Close private content before asking. Guided steps and approved computer actions can capture further screenshots. Stop computer control by moving the mouse or pressing Esc.
-- Only an explicit request for an online diagram sends a short topic from your question to Wikimedia Commons. Keep private details out of the topic. The lookup excludes screenshots and conversation history. A matching thumbnail goes to Anthropic for that answer.
-- Windows DPAPI protects the saved key for your user. **Change** replaces it after verification. **Remove** forgets the local copy. Revoke a key at Anthropic to disable it everywhere. Remove it before uninstalling, as uninstall retains local app data.
-- Preferences, memory, recent conversation, walkthrough progress and speech models live in `%LOCALAPPDATA%\SpookyWindows`. Task recovery data can include screenshots and is encrypted with DPAPI. Background research results are saved in `Documents\Spooky`.
-- The default app transcribes microphone audio locally. Source developers can explicitly configure cloud transcription or speech in their private `.env`. These optional providers have their own costs and data policies.
-
-## Run from source
-
-Use Python 3.12 on Windows. The tray panel handles setup. You can leave `.env` absent.
+Use Python 3.12 on Windows. From the repository root, run these commands in PowerShell.
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m spooky
-.\.venv\Scripts\python.exe -m pytest
 ```
 
-See [release instructions](docs/RELEASING.md), [feature status](docs/CAPABILITIES.md), [Windows architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
+The tests use sample data. You can run them without an API key. The tray handles personal key setup for live use.
 
-## License
+[Contributor guide](CONTRIBUTING.md) · [Project rules](CODE_OF_CONDUCT.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Release process](docs/RELEASING.md)
 
-Spooky is distributed under the [MIT License](LICENSE). See the [third-party notices](docs/THIRD_PARTY_NOTICES.md) for adapted components and dependencies.
+## Updates and license
+
+Installed copies from 0.1.3 onward check for updates on startup and every four hours while running. The app verifies a signed manifest and the installer digest. You can check manually or disable automatic updates from the tray. Earlier versions require a one-time manual upgrade.
+
+The [MIT License](LICENSE) covers Spooky. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) for upstream work and dependencies.

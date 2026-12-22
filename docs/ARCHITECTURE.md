@@ -23,6 +23,8 @@ flowchart TD
   API --> Stream[Streaming text, speech segments and action tags]
   Stream --> Voice[Windows voices or captions]
   Stream --> Visual[Pointer, drawings and guided steps]
+  Stream --> Lesson[Validated lesson data]
+  Lesson --> Board[Whiteboard and local 3D viewer]
   Stream --> Actions[Local action controller]
   Actions --> Desktop[Approved foreground task]
   Actions --> Research[Background web tools]
@@ -43,6 +45,12 @@ flowchart TD
 - [Drawing plans](../spooky/ui/drawing_planner.py) time the marks relative to speech. A small overlay places the pointer immediately at its target. Blue marks follow the content. Numbered whiteboard lines appear with speech and remain anchored to one side for review. Separate click-through drawing surfaces span each display. Windows display affinity excludes these windows from ordinary screen capture on supported builds.
 - [Walkthroughs](../spooky/core/walkthrough_controller.py) compare the next click with the target, watch for page changes, wait for the screen to settle and request a new step with a ledger. The user performs each step. [Local intent hints](../spooky/ai/teaching_intent.py) distinguish learning from navigation. During guidance, action and writing tags are inert. Esc pauses further requests. A request for a private sign-in pauses the session when the model emits a pause record. A [desktop task](../spooky/core/computer_use_session.py) instead asks permission to act, then runs a bounded loop on the real desktop with takeover checks. The restrictions on sending, payment and credentials are partly model instructions. They are not OS isolation.
 - [ActionCenter](../spooky/core/action_center.py) manages consent, progress, cancellation and recovery. [Research jobs](../spooky/core/background_agents.py) can use provider web tools. They have no general access to the user's desktop, private browser tabs or documents. Local code saves results. Three jobs can run concurrently. Each run permits six iterations before offering continuation.
+
+### Visual lessons
+
+[Teaching intent](../spooky/ai/teaching_intent.py) distinguishes an explanation from a request to locate a control. [Lesson models](../spooky/ai/lesson_model.py) limit the shapes the app can display. The [lesson studio](../spooky/ui/lesson_studio.py) coordinates the [board](../spooky/ui/lesson_board.py), timing, selection and replay. The [3D view](../spooky/ui/model_view.py) uses a [local renderer](../spooky/ui/solid_render.py) for projection, lighting and depth tests.
+
+The model supplies data only. Keep geometry bounded and reject invalid input before drawing. A selection may open an editable question. Only submission starts a new question. Release rendering workers and native controls before Qt teardown. See the [lesson tests](../tests/test_lesson_studio.py).
 
 ## Stored data and trust boundaries
 

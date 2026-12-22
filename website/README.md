@@ -1,7 +1,22 @@
-# Spooky download website
+# Spooky download site
 
-[The production website](https://getspooky.vercel.app/) is deployed by the Vercel project `getspooky` from `main` in `tiwarishivam-pixel/spooky-windows`. Keep the project root set to `website` with the Other preset. The static files need no build step or environment variables. Keep application code, signing files and API keys outside this directory.
+The [live site](https://getspooky.vercel.app/) is a static page. Its demo uses sample content locally. The site does not request a personal API key or capture the visitor's screen.
 
-The website links to the latest public `SpookySetup.exe` attachment in `tiwarishivam-pixel/spooky-releases`. No login, release page or JavaScript is required to download. The demonstration runs locally with fixed examples. The website never collects a key or captures a screen.
+## Preview locally
 
-After a website change, check the [setup guide](https://getspooky.vercel.app/#setup), [key instructions](https://getspooky.vercel.app/#key) and the demo. Publishing desktop updates is a separate step. Publish the matching installer and signed `update.json` together as the latest public release. Verify the download leaves this page open and compare the downloaded installer with the signed manifest as described in the release guide.
+From the repository root on Windows, serve only the website directory.
+
+```powershell
+py -3.12 -m http.server 8000 --bind 127.0.0.1 --directory website
+```
+
+Visit [the local preview](http://127.0.0.1:8000/). Stop the server with **Ctrl + C**.
+
+## Review checklist
+
+- Check the header, demo, setup steps, FAQ and keyboard navigation on desktop and narrow screens.
+- Verify every download button works without JavaScript and points to [the latest installer](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe).
+- Keep signing files, private configuration and app credentials out of this directory. Use fictional examples in demos.
+- Check the [setup](https://getspooky.vercel.app/#setup) and [key instructions](https://getspooky.vercel.app/#key) after deployment.
+
+The Vercel project uses the `website` directory from `main` and the Other preset. It needs no build command or environment variables. Desktop updates use the [release process](../docs/RELEASING.md) independently of web deployments.

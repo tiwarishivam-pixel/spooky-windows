@@ -2,7 +2,7 @@
 
 ## Adapted components
 
-Spooky's initial Windows implementation adapted parts of an MIT-licensed project. The original copyright and permission notice is preserved in [MIT-upstream.txt](../scripts/licenses/MIT-upstream.txt). The installer includes it alongside the Spooky license in the `licenses` folder.
+Spooky includes code adapted from an MIT-licensed project. The original copyright and permission notice is preserved in [MIT-upstream.txt](../scripts/licenses/MIT-upstream.txt). The installer includes it alongside the Spooky license in the `licenses` folder.
 
 ## Dependencies
 
@@ -17,4 +17,8 @@ The following components are bundled with Spooky or installed when a user enable
 | [Whisper small](https://huggingface.co/Systran/faster-whisper-small) | Optional model downloaded from Hugging Face | MIT | https://github.com/openai/whisper/blob/main/LICENSE |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Local detection of speech | MIT | https://github.com/snakers4/silero-vad/blob/master/LICENSE |
 
-The other Python packages in `requirements.txt` have their own licences (PySide6/Qt and pynput are LGPL-3.0, which has its own conditions for bundling); check each one when building the installer.
+Other packages in [requirements.txt](../requirements.txt) have their own licenses. Review the exact Qt, PySide6, pynput and other dependency versions used by the build. Keep the [bundled license texts](../scripts/licenses/) and generated dependency notices with each distribution.
+
+## Adding a dependency or asset
+
+Record the upstream project, version, source URL, license and purpose in your pull request. Include required attribution and redistribution terms. Keep optional downloaded model licenses distinct from the license for the code that loads them. Check that the installer includes the applicable notices before publication.

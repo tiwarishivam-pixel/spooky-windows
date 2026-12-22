@@ -1,0 +1,28 @@
+name: Feature request
+description: Describe a task you want Spooky to help with.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [existing requests](https://github.com/tiwarishivam-pixel/spooky-windows/issues) and the [roadmap](https://github.com/tiwarishivam-pixel/spooky-windows/blob/main/docs/ROADMAP.md) first. Use fictional examples and keep personal information out of this public form.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, who would benefit and where the current experience falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: How should Spooky respond?
+      description: Include a sample request and what a successful result would look like.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: What else should we consider?
+      description: Mention workarounds, accessibility, consent, offline use or API cost where relevant.

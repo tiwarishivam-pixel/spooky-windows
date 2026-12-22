@@ -1,0 +1,23 @@
+name: Setup question
+description: Ask for help using Spooky or running it locally.
+title: "[Help] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [troubleshooting](https://github.com/tiwarishivam-pixel/spooky-windows/blob/main/SUPPORT.md) first. Keep credentials, full logs and personal screenshots out of public posts.
+  - type: input
+    id: environment
+    attributes:
+      label: Spooky and Windows versions
+      placeholder: "1.3.0 installer, Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Tell us where you got stuck and what you have already tried.
+    validations:
+      required: true
