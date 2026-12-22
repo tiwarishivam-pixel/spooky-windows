@@ -1,4 +1,8 @@
-# Spooky for Windows 1.2.0 (development)
+# Spooky for Windows 1.2.0
+
+[Released on 22 December 2026](https://github.com/tiwarishivam-pixel/spooky-releases/releases/tag/v1.2.0). The [Windows build](https://github.com/tiwarishivam-pixel/spooky-windows/actions/runs/51002094316) passed 500 tests, a silent install, a local speech runtime check and an upgrade with preferences preserved.
+
+The Instagram walkthrough uses simulated screens in the test suite. Live Instagram navigation still needs a check. Online diagram retrieval can time out or return no suitable public-domain image. In that case, Spooky asks Claude to sketch the diagram.
 
 This comparison covers the Windows source and the [published HeyClicky features](https://www.heyclicky.com/changelog) reviewed on 19 December 2026. The [demo inventory and acceptance tests](HEYCLICKY_FEATURE_MATCH.md) describe what still needs live validation. An implemented workflow does not establish matching speed or accuracy.
 

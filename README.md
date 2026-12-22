@@ -4,7 +4,7 @@ Spooky is a Windows companion that uses your own Anthropic API key. Ask a questi
 
 ## Get started
 
-1. On 64-bit Windows 10 (2004+) or 11, [download SpookySetup.exe](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe) from the [Spooky site](https://tiwarishivam-pixel.github.io/spooky-releases/) and run it. This preview lacks a Windows publisher certificate. Versions before 0.1.3 require this one-time upgrade.
+1. On 64-bit Windows 10 (2004+) or 11, [download SpookySetup.exe](https://github.com/tiwarishivam-pixel/spooky-releases/releases/latest/download/SpookySetup.exe) from the [Spooky site](https://getspooky.vercel.app/) and run it. This preview lacks a Windows publisher certificate. Versions before 0.1.3 require this one-time upgrade.
 2. Open the blue triangle by the Windows clock. Paste your [Anthropic API key](https://platform.claude.com/settings/keys) in the masked field and choose **Verify and save**. Anthropic charges your API account for requests. Multi-step tasks, screenshots and web searches can add cost.
 3. Tap **Ctrl twice** to ask a typed question immediately. For voice, choose **Download speech model** in the panel once (about 486 MB). Select automatic language detection or choose a spoken language. Choose **Test microphone** and speak softly for five seconds to see a local transcript without a screenshot or Claude request. Hold **Ctrl + Alt** to ask and release to transcribe.
 4. Optional hands-free mode uses **Ctrl three times** and an additional 41 MB English wake model on first use. Say “Hey Spooky” followed by your question in your language. If the trigger misses your accent, enable **Recheck missed wake phrases locally** for a second pass on short utterances. This uses more CPU. **Ctrl + Alt** bypasses the wake phrase. Hold **Ctrl + Win** for dictation into a text field.
@@ -15,7 +15,7 @@ Reply text and microphone test transcripts are off by default. Open **Answers, v
 
 ## Learn on screen
 
-Tap **Ctrl twice** or hold **Ctrl + Alt** and ask a question. Spooky uses the same request analysis for both. The examples below describe the 1.2.0 development build. The public 1.1.0 installer has the earlier whiteboard and walkthroughs.
+Tap **Ctrl twice** or hold **Ctrl + Alt** and ask a question. [Spooky 1.2.0](https://github.com/tiwarishivam-pixel/spooky-releases/releases/tag/v1.2.0) uses the same request analysis for typed and spoken questions.
 
 - **“Teach me to solve 2x + 3 = 11.”** A pen traces the working on a whiteboard as Spooky explains the maths. The working stays visible for eight seconds after the explanation. Try “Another example” within 90 seconds to continue.
 - **“Visualize a queue.”** Spooky draws a labelled sketch above the working. The board stays in place when you scroll. Say “Just tell me the answer” to skip the board.
