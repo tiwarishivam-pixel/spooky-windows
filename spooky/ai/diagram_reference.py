@@ -10,6 +10,9 @@ from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QImage, QImageReader, QPainter
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+THUMBNAIL_HOSTS = frozenset({"upload.wikimedia.org", "thumb.wikimedia.org"})
+REQUEST_TIMEOUT = 8.0
+LOOKUP_BUDGET = 16.0
 
 
 @dataclass(frozen=True)
@@ -20,9 +23,10 @@ class DiagramReference:
 
 
 def _read(client, url, limit, deadline, cancellation_event, params=None):
-    if cancellation_event.is_set() or time.monotonic() >= deadline:
+    remaining = deadline - time.monotonic()
+    if cancellation_event.is_set() or remaining <= 0:
         return None
-    with client.stream("GET", url, params=params) as response:
+    with client.stream("GET", url, params=params, timeout=min(REQUEST_TIMEOUT, remaining)) as response:
         if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
             return None
         data = bytearray()
@@ -73,9 +77,9 @@ def fetch_diagram(public_topic: str, cancellation_event: threading.Event) -> Dia
         "iiurlwidth": 800, "iiextmetadatafilter": "LicenseShortName",
     }
     headers = {"User-Agent": "SpookyWindows/1.2 (+https://getspooky.vercel.app/)", "Accept-Encoding": "identity"}
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + LOOKUP_BUDGET
     try:
-        with httpx.Client(timeout=2.5, follow_redirects=False, headers=headers) as client:
+        with httpx.Client(timeout=REQUEST_TIMEOUT, follow_redirects=False, headers=headers) as client:
             payload = _read(client, COMMONS_API, 96_000, deadline, cancellation_event, params)
             if not payload:
                 return None
@@ -88,7 +92,7 @@ def fetch_diagram(public_topic: str, cancellation_event: threading.Event) -> Dia
                 if license_name not in ("Public domain", "CC0", "CC0 1.0"):
                     continue
                 url = httpx.URL(info.get("thumburl", ""))
-                if (url.scheme != "https" or url.host != "upload.wikimedia.org" or url.port
+                if (url.scheme != "https" or url.host not in THUMBNAIL_HOSTS or url.port
                         or url.userinfo or not url.path.startswith("/wikipedia/commons/")):
                     continue
                 data = _read(client, url, 1_500_000, deadline, cancellation_event)

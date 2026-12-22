@@ -222,7 +222,8 @@ def test_invalid_sketch_is_not_spoken_or_painted(items):
     assert not result.drawing_commands
 
 
-def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture, monkeypatch):
+@pytest.mark.parametrize("image_host", ["upload.wikimedia.org", "thumb.wikimedia.org"])
+def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture, monkeypatch, image_host):
     import threading
     import httpx
     from PySide6.QtCore import QBuffer, QIODevice
@@ -238,6 +239,7 @@ def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture,
 
     def respond(request):
         requests.append(request.url.host)
+        assert 5 < request.extensions["timeout"]["read"] <= 8
         if request.url.host == "commons.wikimedia.org":
             assert request.url.params["gsrsearch"] == "water cycle diagram"
             def page(host, license_name):
@@ -247,7 +249,9 @@ def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture,
                 }]}
             return httpx.Response(200, json={"query": {"pages": [
                 page("example.com", "CC0"), page("upload.wikimedia.org", "All rights reserved"),
-                page("upload.wikimedia.org", "Public domain"),
+                page("thumb.wikimedia.org.example.com", "Public domain"),
+                page("thumb.wikimedia.org", "CC BY-SA 4.0"),
+                page(image_host, "Public domain"),
             ]}})
         return httpx.Response(200, content=bytes(buffer.data()))
 
@@ -256,7 +260,7 @@ def test_offline_reference_search_uses_only_commons_rasters(fake_screen_capture,
     cancelled = threading.Event()
     reference = fetch_diagram("water cycle", cancelled)
     assert reference and not QImage.fromData(reference.jpeg).isNull()
-    assert requests == ["commons.wikimedia.org", "upload.wikimedia.org"]
+    assert requests == ["commons.wikimedia.org", image_host]
     commands = parse_drawing_script('<draw>{"shape":"reference"}</draw> Here.').drawing_commands
     assert not plan_drawings(commands, lambda screen: fake_screen_capture, 0, lambda offset: 0)
     drawings = DrawingPlanSession(lambda screen: fake_screen_capture, reference).plan_piece(commands, 0, lambda offset: 0)
