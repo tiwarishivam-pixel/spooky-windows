@@ -13,6 +13,7 @@ from spooky.ui.hand_drawn_strokes import arrowhead_strokes, hand_drawn_loop, han
 BOARD_KINDS = {"work", "sketch", "reference"}
 INK = QColor("#184AA6")
 ACCENT = QColor("#185BDB")
+BOARD_INKS = {"blue": INK, "teal": QColor("#00796B"), "coral": QColor("#BB3D2F"), "purple": QColor("#7741BF")}
 
 # Original single-line glyphs in writing order. A semicolon lifts the nib.
 GLYPHS = {
@@ -126,20 +127,20 @@ def _line_layout(text: str, width: float) -> tuple[QPainterPath | QTextLayout, i
     return layout, max(42, height + 10)
 
 
-def _trace(painter, path, progress, thickness):
+def _trace(painter, path, progress, thickness, color=INK):
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(_ink(thickness))
+    painter.setPen(_ink(thickness, color))
     painter.drawPath(path if progress >= 1 else path.trimmed(0, progress))
     if progress < 1:
         _marker(painter, path.pointAtPercent(path.percentAtLength(path.length() * progress)))
 
 
-def _write(painter, layout, progress, height):
+def _write(painter, layout, progress, height, color=INK):
     if isinstance(layout, QPainterPath):
         painter.translate(0, (height - 20) / 2)
-        _trace(painter, layout, progress, 2.35)
+        _trace(painter, layout, progress, 2.35, color)
         return
-    painter.setPen(INK)
+    painter.setPen(color)
     painter.translate(0, (height - layout.boundingRect().height()) / 2)
     remaining = progress * sum(layout.lineAt(index).naturalTextWidth() for index in range(layout.lineCount()))
     for index in range(layout.lineCount()):
@@ -234,21 +235,29 @@ class LessonBoard:
                 if path is None:
                     font = _font(23, handwritten=True)
                     painter.setFont(font)
-                    painter.setPen(INK)
+                    painter.setPen(BOARD_INKS[part.ink])
                     width = min(600, QFontMetricsF(font).horizontalAdvance(part.text) + 10)
                     left = max(0, min(600 - width, part.anchor[0] - width / 2))
                     top = max(0, min(196, part.anchor[1] - 22))
                     painter.drawText(QRectF(left, top, width, 44), Qt.AlignmentFlag.AlignCenter, part.text)
                 else:
-                    _trace(painter, path, fraction, 3.3)
+                    _trace(painter, path, fraction, 3.3, BOARD_INKS[part.ink])
         painter.restore()
 
-    def paint(self, painter: QPainter, screen, drawings: list[PlannedDrawing], current_time: float):
+    def paint(self, painter: QPainter, screen, drawings: list[PlannedDrawing], current_time: float,
+              *, expanded: bool = False):
         width = min(600, max(285, round(screen.width() * 0.44)), screen.width() - 40)
-        available = screen.height() - 140
+        if expanded:
+            width = screen.width() - 16
+        available = screen.height() - (16 if expanded else 140)
         if width < 140 or available < 110:
             return
         left = screen.left() + 20 if drawings[0].board_side == "left" else screen.right() - width - 19
+        if expanded:
+            left = 8
+            if getattr(self, "last_width", None) != width:
+                self.lines.clear()
+                self.last_width = width
         self._set_diagram(next((item for item in reversed(drawings) if item.kind != "work"), None))
         lines = [item for item in drawings if item.kind == "work"]
         rows = []
@@ -264,7 +273,7 @@ class LessonBoard:
             height += row_height
         diagram_height = min(available - height, round(width * 0.45)) if self.diagram else 0
         painter.save()
-        painter.translate(left, screen.top() + 56)
+        painter.translate(left, 8 if expanded else screen.top() + 56)
         painter.setPen(QPen(QColor("#A9BFDF"), 1.2))
         painter.setBrush(QColor("#FEFEFF"))
         painter.drawRoundedRect(QRectF(0, 0, width, height + max(0, diagram_height)), 16, 16)
@@ -287,7 +296,7 @@ class LessonBoard:
             painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(number))
             painter.save()
             painter.translate(52, row_top)
-            _write(painter, layout, item.progress_at(current_time), row_height)
+            _write(painter, layout, item.progress_at(current_time), row_height, BOARD_INKS[item.ink])
             painter.restore()
             row_top += row_height
         painter.restore()

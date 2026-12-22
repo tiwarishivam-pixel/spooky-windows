@@ -19,6 +19,8 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 
+from spooky.ai.lesson_model import LessonModel, parse_model, plain_label
+
 logger = logging.getLogger(__name__)
 
 # Also matches an unclosed tag at the very end, so a reply cut off mid-drawing
@@ -28,7 +30,7 @@ DRAW_TAG_PATTERN = re.compile(r"<draw>(.*?)(?:</draw>|\Z)", re.DOTALL | re.IGNOR
 STROKE_SHAPES = {"line", "curve", "arrow"}
 BOX_SHAPES = {"ellipse", "rect", "region", "highlight"}
 SKETCH_SHAPES = STROKE_SHAPES | {"ellipse", "rect", "label"}
-SUPPORTED_SHAPES = SKETCH_SHAPES | BOX_SHAPES | {"clear", "work", "sketch", "reference"}
+SUPPORTED_SHAPES = SKETCH_SHAPES | BOX_SHAPES | {"clear", "work", "sketch", "reference", "model", "focus"}
 # Normalize familiar shape names before validating a drawing.
 SHAPE_ALIASES = {"text": "label", "note": "label", "tag": "label", "ring": "ellipse", "circle": "ellipse", "box": "rect"}
 # Labels are tags of a few words, not sentences.
@@ -54,6 +56,8 @@ class DrawingCommand:
     speech_character_offset: int = 0
     board_side: str = "right"
     parts: tuple["DrawingCommand", ...] = ()
+    model: LessonModel | None = None
+    ink: str = "blue"
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,16 @@ def _build_drawing_command(command_dictionary: dict, speech_character_offset: in
         "speech_character_offset": speech_character_offset,
     }
 
+    if shape == "model":
+        model = parse_model(command_dictionary)
+        return DrawingCommand(model=model, **common_fields) if model else None
+    if shape == "focus":
+        name = plain_label(command_dictionary.get("part"), 40)
+        return DrawingCommand(text=name, **common_fields) if name else None
+
+    ink = command_dictionary.get("ink")
+    if ink in ("teal", "coral", "purple"):
+        common_fields["ink"] = ink
     if shape == "clear":
         return DrawingCommand(**common_fields)
 

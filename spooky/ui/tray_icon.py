@@ -58,6 +58,11 @@ class SpookyTrayIcon(QSystemTrayIcon):
         type_question_action.triggered.connect(companion_manager.show_question_composer)
         tray_menu.addAction(type_question_action)
 
+        replay = QAction("Replay last lesson", tray_menu, enabled=False)
+        replay.triggered.connect(companion_manager.review_lesson)
+        companion_manager.lesson_studio.available_changed.connect(replay.setEnabled)
+        tray_menu.addAction(replay)
+
         tray_menu.addAction(QAction("Dictate into any app: hold ctrl + win", tray_menu, enabled=False))
 
         hands_free_action = QAction("Hands-free: say \"hey spooky\" (tap ctrl 3 times)", tray_menu)

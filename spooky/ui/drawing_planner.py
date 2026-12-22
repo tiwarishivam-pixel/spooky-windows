@@ -19,6 +19,7 @@ from PySide6.QtCore import QRect
 
 from spooky.ai.diagram_reference import DiagramReference
 from spooky.ai.drawing_script_parser import DrawingCommand
+from spooky.ai.lesson_model import LessonModel
 from spooky.ai.point_tag_parser import map_screenshot_point_to_screen_point
 from spooky.screen.screen_capture import ScreenCapture
 from spooky.ui.hand_drawn_strokes import (
@@ -71,6 +72,8 @@ class PlannedDrawing:
     board_side: str = "right"
     parts: tuple[DrawingCommand, ...] = ()
     reference: DiagramReference | None = None
+    model: LessonModel | None = None
+    ink: str = "blue"
 
     @property
     def end_time(self) -> float:
@@ -178,9 +181,13 @@ class DrawingPlanSession:
         if shape == "clear":
             return PlannedDrawing(kind="clear", duration=0.0, **common_fields)
 
+        if shape in ("model", "focus"):
+            return PlannedDrawing(kind=shape, model=drawing_command.model, text=drawing_command.text,
+                                  duration=.18, **common_fields)
+
         if shape == "work":
             return PlannedDrawing(
-                kind="work", text=drawing_command.text, board_side=drawing_command.board_side,
+                kind="work", text=drawing_command.text, ink=drawing_command.ink, board_side=drawing_command.board_side,
                 duration=min(2.4, 0.38 + 0.067 * len(drawing_command.text)), **common_fields
             )
 

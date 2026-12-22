@@ -95,6 +95,15 @@ _MISSING = re.compile(
     r"(?:is|are) missing|where (?:did|has) .+ go|which (?:button|tab|menu)|what (?:to|should i) "
     r"(?:click|type|press)|(?:nahi|nahin) (?:mil|dikh)|mil nahi raha)\b|नहीं (?:मिल|दिख)"
 )
+_SPATIAL = re.compile(
+    r"\b(?:3[ -]?d|three[ -]d|three[ -]dimensional|rotatable|interactive model|cutaway|exploded view)\b"
+    r"|थ्री डी|३डी"
+)
+_NO_MODEL = re.compile(r"\b(?:no|without|skip|don't use|do not use) (?:a )?(?:3[ -]?d|model)\b|\b2[ -]?d only\b")
+_OBJECT = re.compile(
+    r"\b(?:jet engine|turbojet|water molecule|h2o molecule|single[ -]board computer|"
+    r"parts of (?:an? |the )?(?:engine|computer|building|heart|motor)|structure of (?:an? |the )?molecule)\b"
+)
 _VISUAL = re.compile(
     r"\b(?:visuali[sz](?:e|ation)|diagram|illustrate|sketch|draw|plot|flow ?chart|visually|"
     r"picture how|mind map|show me (?:a |the )?(?:graph|chart))\b|चित्र|डायग्राम"
@@ -123,6 +132,9 @@ class TeachingRequest:
     intent: TeachingIntent = TeachingIntent.GENERAL
     wants_diagram: bool = False
     public_topic: str | None = None
+    wants_model: bool = False
+    interactive_board: bool = False
+    avoid_model: bool = False
 
 
 def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GENERAL) -> TeachingIntent:
@@ -134,6 +146,12 @@ def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GEN
     if previous in (TeachingIntent.LESSON, TeachingIntent.GUIDANCE) and _FOLLOW_UP.fullmatch(words):
         return previous
     if _MATH_TASK.search(words):
+        return TeachingIntent.LESSON
+    if (_SPATIAL.search(words) or _OBJECT.search(words)) and not (
+        _MISSING.search(words) or _NAVIGATION.search(words)
+        or re.search(r"\b(?:find|locate|install|export|import|pin|settings|extension|menu|button|"
+                     r"how (?:can i|do i|to) (?:use|create|open|enable|draw|design|build|model|make))\b", words)
+    ):
         return TeachingIntent.LESSON
     if re.search(r"\b(?:how (?:do i|can i|to) (?:draw|plot|insert|create)|where (?:is|are)|find the) .+ (?:in|on) \w+", words):
         return TeachingIntent.GUIDANCE
@@ -177,4 +195,7 @@ def analyze_request(question: str, previous: TeachingIntent = TeachingIntent.GEN
             and not re.search(r"[@/:\\.](?!$)", question.strip())):
         if not re.search(r"\b(?:my|our|this|that|it|me|private|password|key|secret|account|screen)\b", match[2]):
             public_topic = match[2].strip()
-    return TeachingRequest(intent, bool(_VISUAL.search(words)), public_topic)
+    avoid_model = bool(_NO_MODEL.search(words))
+    wants_model = bool(_SPATIAL.search(words) or _OBJECT.search(words)) and not avoid_model
+    interactive = bool(re.search(r"\b(?:whiteboard|white board|interactive lesson)\b", words))
+    return TeachingRequest(intent, bool(_VISUAL.search(words)), public_topic, wants_model, interactive, avoid_model)

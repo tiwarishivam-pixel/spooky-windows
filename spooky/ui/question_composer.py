@@ -144,7 +144,7 @@ class QuestionComposer(QWidget):
 
         self.text_box = QLineEdit(self)
         self.follow_ups = FollowUpBar()
-        self.follow_ups.chose_question.connect(self._edit_question)
+        self.follow_ups.chose_question.connect(self.edit_question)
         self.follow_ups.expiry.timeout.connect(lambda: self.text_box.setPlaceholderText("Ask Spooky about your screen…"))
         self.text_box.textEdited.connect(lambda text: self.follow_ups.dismiss() if text else None)
         self.text_box.setPlaceholderText("Ask Spooky about your screen…")
@@ -153,7 +153,7 @@ class QuestionComposer(QWidget):
         layout.setContentsMargins(14, 0, 14, 0)
         layout.addWidget(self.text_box)
 
-    def _edit_question(self, question: str) -> None:
+    def edit_question(self, question: str) -> None:
         self.show_near_cursor()
         self.text_box.setText(question)
         self.text_box.setFocus()

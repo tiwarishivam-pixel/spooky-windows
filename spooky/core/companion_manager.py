@@ -47,6 +47,7 @@ from spooky.ai.claude_vision_client import (
 )
 from spooky.ai.companion_prompts import (
     COMPANION_VOICE_RESPONSE_SYSTEM_PROMPT,
+    MODEL_RULES,
     ONBOARDING_DEMO_SYSTEM_PROMPT,
     ONBOARDING_DEMO_USER_PROMPT,
     TRANSCRIPTION_KEYTERMS,
@@ -80,6 +81,8 @@ from spooky.ui.buddy_overlay_window import BuddyOverlayWindow, CompanionVoiceSta
 from spooky.ui.captions_window import CaptionsWindow
 from spooky.screen.screen_change_watcher import ScreenChangeWatcher, read_foreground_process_name_and_title
 from spooky.ui.drawing_board import DrawingBoard
+from spooky.ui.lesson_board import BOARD_KINDS
+from spooky.ui.lesson_studio import LessonStudio
 from spooky.ui.drawing_planner import DrawingPlanSession, PlannedDrawing, move_planned_drawing
 from spooky.ui.onboarding_media import OnboardingMusicPlayer
 from spooky.ui.pointer_trail import PointerTrailRecorder
@@ -161,6 +164,7 @@ class _AnswerSoFar:
     spoken_pieces: list[str] = field(default_factory=list)
     has_visuals: bool = False
     has_board: bool = False
+    has_model: bool = False
     pointing: PointingParseResult | None = None
 
 
@@ -327,6 +331,8 @@ class CompanionManager(QObject):
         self.tour_card.next_clicked.connect(self.onboarding_tour.go_to_next_step)
         self.tour_card.skip_clicked.connect(self._skip_tour)
         self.question_composer = QuestionComposer()
+        self.lesson_studio = LessonStudio()
+        self.lesson_studio.ask_about.connect(self.question_composer.edit_question)
         self.question_composer.question_submitted.connect(self._handle_typed_question)
         # Dictation: hold these keys and the words go into the app in front, with no question to Claude.
         self.dictation_shortcut_monitor = PushToTalkShortcutMonitor(
@@ -392,6 +398,7 @@ class CompanionManager(QObject):
         self._restore_hands_free_mode_if_remembered()
 
     def stop(self) -> None:
+        self.lesson_studio.forget()
         self.push_to_talk_shortcut_monitor.stop()
         self.dictation_shortcut_monitor.stop()
         self.walkthrough_controller.stop(announce=False)
@@ -513,6 +520,7 @@ class CompanionManager(QObject):
         self.action_center.stop_everything()
         self.onboarding_tour.skip()
         self.question_composer.hide()
+        self.lesson_studio.forget()
         self.claude_vision_client.set_api_key(load_key(self.key_path) or self.app_configuration.anthropic_api_key)
         self._set_voice_state(CompanionVoiceState.IDLE)
 
@@ -1007,6 +1015,7 @@ class CompanionManager(QObject):
         self.buddy_overlay_window.cancel_navigation()
         # Talking takes back control, as moving the mouse does.
         self.action_center.stop_driving()
+        self.lesson_studio.hide()
         # A new question gets a clean board (and a clean screenshot to look at).
         self.drawing_board.clear_now()
         self.captions_window.clear()
@@ -1101,6 +1110,10 @@ class CompanionManager(QObject):
             # "yes" to the card on screen: an answer, not a question, so it costs nothing.
             self._set_voice_state(CompanionVoiceState.IDLE)
             self._schedule_transient_hide_if_needed()
+            return
+        if re.fullmatch(r"(?:please )?(?:replay|review|repeat) (?:my |the )?(?:last )?(?:lesson|whiteboard)[.!?]?",
+                        question_text.strip(), re.IGNORECASE) and self.lesson_studio.entries:
+            self.review_lesson()
             return
         self.analytics.track_user_message_sent(question_text)
         previous = TeachingIntent.GENERAL
@@ -1211,6 +1224,20 @@ class CompanionManager(QObject):
             self.buddy_overlay_window.show_short_message(TEXT_LEFT_ON_CLIPBOARD_MESSAGE)
 
     # MARK: - Typed questions
+
+    def review_lesson(self) -> None:
+        if not self.lesson_studio.entries:
+            return
+        if self.walkthrough_controller.is_active:
+            self.walkthrough_controller.stop(announce=False)
+        self._cancel_current_response()
+        self.elevenlabs_tts_client.stop_playback()
+        self.drawing_board.clear_now()
+        self.buddy_overlay_window.cancel_navigation()
+        self.screen_change_watcher.stop_watching()
+        self.is_current_answer_about_screen = False
+        self._set_voice_state(CompanionVoiceState.IDLE)
+        self.lesson_studio.replay()
 
     def show_question_composer(self) -> None:
         if self.needs_api_key:
@@ -1494,11 +1521,18 @@ class CompanionManager(QObject):
                     'If relevant, use <draw>{"shape":"reference"}</draw> before describing it. '
                     'If irrelevant, ignore it and make a whiteboard sketch instead.'
                 )
-            elif request.wants_diagram:
+            elif request.wants_diagram and not request.wants_model:
                 system_prompt += (
                     '\nInclude a <draw> sketch of this exact topic. No online image is attached. '
                     'Draw your own diagram and do not claim you downloaded one.'
                 )
+            if intent == TeachingIntent.LESSON and not request.avoid_model and not request.public_topic:
+                system_prompt += MODEL_RULES
+                if request.wants_model:
+                    system_prompt += (
+                        "\nFor this lesson include the model as the first drawing. Then focus each part as you teach. "
+                        "If the object is ambiguous, ask for clarification instead."
+                    )
             drawing_plan_session = DrawingPlanSession(resolve_screen_capture, reference)
             speech_segmenter = SpeechSegmenter()
             answer_so_far = _AnswerSoFar()
@@ -1531,11 +1565,23 @@ class CompanionManager(QObject):
                 piece_drawing_commands = [
                     command for command in drawing_script.drawing_commands
                     if intent != TeachingIntent.ANSWER_ONLY and (command.shape != "reference" or reference)
-                    and not (is_walkthrough_step and command.shape in ("work", "sketch", "reference"))
+                    and not (is_walkthrough_step and command.shape in BOARD_KINDS)
+                    and (command.shape not in ("model", "focus") or
+                         (intent == TeachingIntent.LESSON and not request.avoid_model and not request.public_topic))
                 ]
                 if intent == TeachingIntent.ANSWER_ONLY:
                     answer_so_far.pointing = None
-                if any(command.shape in ("work", "sketch", "reference") for command in piece_drawing_commands):
+                # A focus command has no meaning before a valid model, even if
+                # a previous answer left a model in the review window.
+                accepted = []
+                for command in piece_drawing_commands:
+                    if command.shape == "focus" and not answer_so_far.has_model:
+                        continue
+                    if command.shape == "model":
+                        answer_so_far.has_model = True
+                    accepted.append(command)
+                piece_drawing_commands = accepted
+                if any(command.shape in BOARD_KINDS or command.shape == "model" for command in piece_drawing_commands):
                     answer_so_far.has_board = True
                 elif (intent == TeachingIntent.LESSON and not answer_so_far.has_board
                       and piece_spoken_text.strip() and "?" not in piece_spoken_text):
@@ -1548,12 +1594,14 @@ class CompanionManager(QObject):
                     if 2 <= len(heading) <= 64:
                         piece_drawing_commands.insert(0, DrawingCommand("work", text=heading))
                         answer_so_far.has_board = True
-                if piece_drawing_commands and not answer_so_far.has_visuals:
+                if piece_drawing_commands:
+                    answer_so_far.has_visuals = True
+                if any(command.shape not in BOARD_KINDS | {"model", "focus", "clear"}
+                       for command in piece_drawing_commands):
                     # (A walkthrough handles screen changes itself: the user may already be on the next page.)
                     if self.screen_change_watcher.has_page_changed and not is_walkthrough_step:
                         # The user moved to another page while Claude was looking at the old one.
                         raise _PageChangedBeforeVisuals()
-                    answer_so_far.has_visuals = True
                     self.main_thread_invoker.run_later(lambda: self._mark_answer_about_screen(cancellation_event))
                 if piece_spoken_text:
                     answer_so_far.spoken_pieces.append(piece_spoken_text)
@@ -1578,7 +1626,9 @@ class CompanionManager(QObject):
                             speech_timing.playback_start_time,
                             speech_timing.seconds_into_speech_for_character,
                         )
-                        self.main_thread_invoker.run_later(lambda: self._show_drawings(cancellation_event, planned_drawings))
+                        self.main_thread_invoker.run_later(lambda: self._show_drawings(
+                            cancellation_event, planned_drawings, request.interactive_board or request.wants_model
+                        ))
 
                 if piece_spoken_text.strip() or piece_drawing_commands:
                     # A piece with only visuals is queued as a silent piece, so it is drawn
@@ -1624,7 +1674,7 @@ class CompanionManager(QObject):
             spoken_text = " ".join(answer_so_far.spoken_pieces)
             # Before the pointing below starts, so the walkthrough exists when its target arrives.
             _, step_report = extract_step_report(full_response_text)
-            pointing = answer_so_far.pointing
+            pointing = None if answer_so_far.has_model else answer_so_far.pointing
             if not is_walkthrough_step and (answer_so_far.has_board or intent in (TeachingIntent.LESSON, TeachingIntent.ANSWER_ONLY)):
                 # Allow Claude to recognize a conceptual question on the initial turn.
                 # A displayed lesson must never start monitoring subsequent clicks.
@@ -1790,8 +1840,20 @@ class CompanionManager(QObject):
             self.screen_change_watcher.stop_watching()
             self.is_current_answer_about_screen = False
 
-    def _show_drawings(self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing]) -> None:
-        if cancellation_event.is_set() or self.screen_change_watcher.has_page_changed:
+    def _show_drawings(self, cancellation_event: threading.Event, planned_drawings: list[PlannedDrawing],
+                       expand: bool = False) -> None:
+        if cancellation_event.is_set():
+            return
+        # Models and board notes live in lesson coordinates. Clicking the studio
+        # can change the foreground HWND without invalidating that lesson.
+        owns_board = self.lesson_studio.record(cancellation_event, planned_drawings, expand)
+        if owns_board:
+            if any(item.kind in BOARD_KINDS for item in self.drawing_board.planned_drawings):
+                self.drawing_board.clear_now()
+            planned_drawings = [item for item in planned_drawings if item.kind not in BOARD_KINDS | {"model", "focus"}]
+        if self.screen_change_watcher.has_page_changed:
+            planned_drawings = [item for item in planned_drawings if item.kind in BOARD_KINDS | {"clear"}]
+        if not planned_drawings:
             return
         # The drawings were placed on the screenshot; if the page scrolled since, move them with it.
         content_offset = self.screen_change_watcher.total_content_offset
@@ -1887,6 +1949,7 @@ class CompanionManager(QObject):
 
     def forget_everything_remembered(self) -> None:
         self.question_composer.follow_ups.dismiss()
+        self.lesson_studio.forget()
         self.user_memory.forget_everything()
         self.conversation_history = []
         logger.info("Memory: forgot everything, as the user asked")

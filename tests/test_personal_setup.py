@@ -683,3 +683,47 @@ def test_switch_from_unknown_desktop_to_browser_popup_and_verify(simulated_deskt
     assert all(not request["allow_web_search"] for request in desktop.requests)
     manager._insert_text_into_front_app.assert_not_called()
     manager.action_center.handle_reply_actions.assert_not_called()
+
+
+def test_streamed_3d_uses_lesson_clock_and_never_acts(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.append(
+        '<draw>{"shape":"model","preset":"turbojet"}</draw> Air enters at the front of the engine. '
+        '<draw>{"shape":"focus","part":"Turbine"}</draw> Gas turns the turbine. '
+        '<draw>{"shape":"work","text":"Gas drives the shaft","ink":"teal"}</draw> Follow the shaft. '
+        '[POINT:none] <step>{"instruction":"Click Tools"}</step><write>bad</write>'
+    )
+    studio = manager.lesson_studio
+    try:
+        manager._handle_typed_question("Explain a jet engine in 3D")
+        assert "rotatable 3D" in desktop.requests[0]["system_prompt"]
+        assert studio.isVisible() and [entry.kind for entry in studio.entries] == ["model", "focus", "work"]
+        assert studio.entries[0].model.index_of("Turbine") >= 0
+        assert studio.entries[-1].ink == "teal"
+        assert not manager.drawing_board.has_drawings
+        assert not manager.walkthrough_controller.is_active
+        assert all("<draw>" not in piece and "preset" not in piece for piece in desktop.speech)
+        manager._insert_text_into_front_app.assert_not_called()
+        manager.action_center.handle_reply_actions.assert_not_called()
+        manager._handle_typed_question("Replay last lesson")
+        assert studio.isVisible() and len(desktop.requests) == 1
+        manager.forget_everything_remembered()
+        assert not studio.entries and not studio.isVisible()
+    finally:
+        studio.forget()
+
+
+def test_guidance_ignores_unsolicited_3d_and_2d_only_respects_opt_out(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.extend([
+        '<draw>{"shape":"model","preset":"water"}</draw> Click here. [POINT:30,40:Tools] '
+        '<step>{"instruction":"Click Tools"}</step>',
+        '<draw>{"shape":"model","preset":"water"}</draw> Water is polar. [POINT:none]',
+    ])
+    manager._handle_typed_question("Where is the Tools menu?")
+    assert manager.walkthrough_controller.is_active and not manager.lesson_studio.entries
+    manager._handle_typed_question("Explain water without 3D")
+    assert not manager.lesson_studio.isVisible()
+    assert all(entry.kind != "model" for entry in manager.lesson_studio.entries)
