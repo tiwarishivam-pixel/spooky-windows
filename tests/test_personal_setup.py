@@ -226,7 +226,15 @@ def isolated_manager(tmp_path, monkeypatch):
     speech = LocalWhisperProvider(tmp_path / "model")
     monkeypatch.setattr(core, "create_transcription_provider", lambda _: speech)
     manager = core.CompanionManager(app_configuration.load_app_configuration(), app_configuration.UserPreferences())
-    yield manager
+    try:
+        yield manager
+    finally:
+        # These native child widgets must die while QApplication and the
+        # test's temporary Windows profile are both still alive.
+        from PySide6.QtCore import QEvent
+        manager.lesson_studio.forget()
+        manager.lesson_studio.deleteLater()
+        application.sendPostedEvents(manager.lesson_studio, QEvent.Type.DeferredDelete)
     assert application is not None
 
 

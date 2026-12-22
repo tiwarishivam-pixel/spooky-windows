@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -139,4 +139,7 @@ def test_studio_plays_selects_and_forgets():
         assert not studio.isVisible()
     finally:
         studio.forget()
-    assert not studio.entries and not studio.page.marks and studio.view.model is None
+        assert not studio.entries and not studio.page.marks and studio.view.model is None
+        assert studio.view.renderer is None
+        studio.deleteLater()
+        app.sendPostedEvents(studio, QEvent.Type.DeferredDelete)

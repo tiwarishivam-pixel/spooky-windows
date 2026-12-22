@@ -13,11 +13,6 @@ from spooky.ui.solid_render import Frame, render
 logger = logging.getLogger(__name__)
 
 
-# A worker only receives immutable geometry and numbers. No Qt objects or
-# callbacks cross threads, so shutdown never races Qt's widget destruction.
-_RENDERER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lesson-render")
-
-
 class ModelView(QWidget):
     selected_part = Signal(str)
     user_moved = Signal()
@@ -34,6 +29,7 @@ class ModelView(QWidget):
         self.displayed_selection = ""
         self.drag_start = None
         self.dragged = False
+        self.renderer = None
         self.poll = QTimer(self, interval=12)
         self.poll.timeout.connect(self._present)
         self.future = None
@@ -83,11 +79,21 @@ class ModelView(QWidget):
             self.future.cancel()
         self.rendering = self.pending = self.future = None
 
+    def release_renderer(self):
+        self._cancel_render()
+        if self.renderer is not None:
+            self.renderer.shutdown(wait=True, cancel_futures=True)
+            self.renderer = None
+
     def _dispatch(self):
         if self.busy or self.pending is None:
             return
         self.rendering, self.pending = self.pending, None
-        self.future = _RENDERER.submit(render, *self.rendering)
+        # Only immutable geometry and numbers cross threads. The studio
+        # joins this worker when discarding its lesson or quitting.
+        if self.renderer is None:
+            self.renderer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lesson-render")
+        self.future = self.renderer.submit(render, *self.rendering)
         self.poll.start()
 
     def _present(self):

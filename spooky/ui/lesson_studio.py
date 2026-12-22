@@ -149,7 +149,7 @@ class LessonStudio(QWidget):
         self.parts.setCursor(Qt.CursorShape.PointingHandCursor)
         self.parts.setMinimumContentsLength(10)
         self.parts.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.parts.textActivated.connect(lambda name: self._choose(name if self.parts.currentIndex() else ""))
+        self.parts.textActivated.connect(self._select_from_list)
         actions.addWidget(self.parts, 1)
         self.isolate = _button("Isolate", self._isolate, True)
         self.spread = _button("Separate", self._spread, True)
@@ -166,8 +166,8 @@ class LessonStudio(QWidget):
         layout.addWidget(self.controls)
         footer = QHBoxLayout()
         self.play = _button("Replay", self.toggle)
-        self.back = _button("Back", lambda: self.step(-1))
-        self.next = _button("Next", lambda: self.step(1))
+        self.back = _button("Back", self._previous_step)
+        self.next = _button("Next", self._next_step)
         self.progress = QSlider(Qt.Orientation.Horizontal)
         self.progress.setAccessibleName("Lesson position")
         self.progress.setRange(0, 1000)
@@ -187,6 +187,7 @@ class LessonStudio(QWidget):
         self.owner = None
         self.page.reset()
         self.view.set_model(None)
+        self.view.release_renderer()
         self.parts.clear()
         self.note.clear()
         self.heading.clear()
@@ -252,6 +253,12 @@ class LessonStudio(QWidget):
         self.live = False
         self.clock.stop()
         self.play.setText("Play" if self.now < self.end else "Replay")
+
+    def _previous_step(self):
+        self.step(-1)
+
+    def _next_step(self):
+        self.step(1)
 
     def step(self, direction):
         targets = [item.end_time for item in self.entries]
@@ -324,6 +331,9 @@ class LessonStudio(QWidget):
 
     def _take_control(self):
         self.follow_focus = False
+
+    def _select_from_list(self, name):
+        self._choose(name if self.parts.currentIndex() else "")
 
     def _choose(self, name):
         self._take_control()
