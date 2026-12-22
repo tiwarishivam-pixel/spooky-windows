@@ -4,19 +4,38 @@
 
 The Instagram walkthrough uses simulated screens in the test suite. Live Instagram navigation still needs a check. Online diagram retrieval can time out or return no suitable public-domain image. In that case, Spooky asks Claude to sketch the diagram.
 
-This comparison covers the Windows source and the [published HeyClicky features](https://www.heyclicky.com/changelog) reviewed on 19 December 2026. The [demo inventory and acceptance tests](HEYCLICKY_FEATURE_MATCH.md) describe what still needs live validation. An implemented workflow does not establish matching speed or accuracy.
+## Windows comparison, 22 December 2026
 
-| Workflow | HeyClicky describes | Spooky implements | Remaining checks or gaps |
+This review compares the [source used for the installer](https://github.com/tiwarishivam-pixel/spooky-windows/tree/d3cd4eedb27c550601e3bb45eed89ffc076e2cef) with HeyClicky's [Windows page](https://www.heyclicky.com/for-windows) and [release notes](https://www.heyclicky.com/changelog) through 1.1.7. Some HeyClicky features depend on the plan. The comparison uses public descriptions and excludes Mac-only controls. There is no side-by-side performance benchmark. See the [demo inventory](HEYCLICKY_FEATURE_MATCH.md) for the scenarios behind the comparison.
+
+**Shipped** means the functionality is in the installer. **Partial** means Spooky covers part of the workflow. **Missing** means the named capability is absent. The last column separates missing engineering work from tests on real PCs.
+
+| Workflow | Status | What Spooky 1.2.0 does | Remaining work or validation |
 |---|---|---|---|
-| Asking a question | Voice, typed chat and suggested next questions | Double Ctrl, push-to-talk, optional wake detection and editable suggestions. Three answer lengths. | Check the relevance of suggestions in real conversations. No proactive connected-app suggestions. |
-| Screen teaching | Points and draws on content as individual panes move | Cursor trails, UI Automation targeting, zoomed checks, stationary pointing, 2D annotations, timed pen writing, sketches and optional Commons diagrams and window-level scroll tracking | Split panes, independent horizontal scroll and mixed-DPI accuracy need tests. Interactive 3D is absent. |
-| Walkthroughs | Multi-step guidance | Natural-language app guidance, a step ledger, visible instructions for typing, Enter and scrolling, scroll-aware click checks, wrong-target nudges, Esc to pause and resume after restart | Run a long guided task in an editor, interrupt it, restart and verify the target and next step. |
-| Speech and dictation | Multilingual speech, dictation and interface | Local Whisper, Windows voices, captions, five-second microphone test and local wake retry | English interface. Check quiet speech, false wakes and code-switching with actual speakers. |
-| Writing | Drafting and later edits in the same field | Dictation and writing into the foreground app with target checks | Follow-up replacement of an earlier draft needs reliable field and range validation. |
-| Research | Background jobs and connected apps | Web research, progress cards, encrypted recovery and local CSV or Markdown results | No direct Sheets upload, connected accounts, searchable job conversations or recurring jobs. |
-| Desktop actions | Foreground computer control | Per-task consent, manual takeover, step and screenshot limits | Recheck cancellation and permission expiry with real Windows applications. |
-| Returning to work | A Windows chat view and separate conversations for agent jobs | Ten recent exchanges reloaded for up to 24 hours, up to 40 local facts, four recent result links and task checkpoints | No searchable conversation view or dedicated chat for each job. |
-| Installation and updates | In-app installer progress and automatic updates on supported Windows versions | A per-user installer, a packaged runtime check and manual upgrades | The installer is unsigned unless built with signing credentials. No in-app update path. |
+| Asking a question | Shipped | Double Ctrl for text, push-to-talk, optional “Hey Spooky”, three answer lengths, captions and editable follow-ups. Auto selects a Claude model. | Measure response time on different PCs and check suggestion relevance in real conversations. |
+| Choosing how to help | Shipped | Uses wording and recent context to choose a lesson, guidance, a plain answer or an ordinary task. Short follow-ups can inherit the teaching mode for 90 seconds. | Test ambiguous requests across apps and languages. |
+| Screen context | Shipped | Captures connected displays, uses the cursor trail and can refer to the preceding screen. Includes 35 sets of teaching notes for apps, sites and tools. | Test small controls on displays with different scaling. Built-in notes do not grant account access. There is no user-created skill library. |
+| Whiteboard and 2D teaching | Shipped | Traces common maths symbols and sketches with a pen, reveals longer handwriting-style text and keeps the working visible for review. A live Claude prompt returned the correct steps and check for 2x + 3 = 11. | Verify voice timing during long lessons and legibility on small screens. |
+| Guided navigation | Shipped | Shows a stationary pointer, a target outline and one instruction. Checks the screen after clicks, scrolling or Enter. Can correct a wrong turn, pause and resume a saved task. | Verify a live Instagram inbox and a long task interrupted by a restart. The stationary arrow is intentional. |
+| Moving content | Partial | Annotations follow movement in the focused window. The board stays fixed. | Track individual panes independently, including horizontal scrolling and dragged content. |
+| Online visuals | Partial | Explicit requests can use eligible Wikimedia Commons thumbnails with a sketch fallback. | Improve retrieval reliability and add broader photo cards. |
+| Interactive 3D | Missing | Sketches are two-dimensional. | Let people rotate a model and select a part to ask about it. |
+| Speech and languages | Partial | Local Whisper transcription, Windows speech, microphone test, optional wake retry and a choice of spoken languages including Hindi and Hinglish. | Localize the English UI, improve voice selection and test quiet speech, false wakes and mixed languages with real speakers. |
+| Dictation and drafting | Partial | Ctrl + Win dictates into a text field. Spooky can draft in the foreground app and checks the target. | Support custom vocabulary and safely revise the previous draft in place when the user says “make it shorter”. |
+| Quick actions and computer control | Shipped | Opens apps, links and settings, controls media and volume, and can drive the foreground desktop with consent. Mouse movement or Esc returns control. The 10-step loop limit applies to computer control, separate from guided navigation. | Exercise permission expiry, takeover and recovery with real applications. |
+| Research and results | Partial | Up to three simultaneous web research jobs, progress cards, cancellation, encrypted recovery and local Markdown or CSV results. | Add longer-running jobs with editable plans, attachments, preview and follow-up messages. |
+| Chat and lesson history | Partial | Keeps up to 40 local facts. Reloads up to 10 recent exchanges for 24 hours after the last saved conversation. The tray shows recent files and recovery options. | Add a conversation window, a thread per job, history search, document viewing and drawing replay. |
+| Background browser | Missing | Foreground control can operate a visible browser. Web research has no access to private browser sessions. | Add a browser extension with separate task tabs, handoff and permissioned uploads. |
+| Connected apps | Missing | Can explain a visible Gmail, Sheets or Drive screen and export local files. | Add direct app access, account selection and permissioned writes. Start with an approved table export to Google Sheets. |
+| Routines and proactive work | Missing | Follow-up suggestions respond to the current question. | Add repeat schedules, pause and run history, and optional suggestions based on connected apps with plans to review. |
+| First run and controls | Partial | Replayable six-step tour, tray controls, answer settings, keyboard shortcuts and a status overlay. | A single expandable place for conversations, job cards, documents and settings would make ongoing work easier to find. |
+| Install and update | Shipped | Windows installer, signed update manifest, checks at startup and every four hours, manual checks, optional idle upgrade and restart. | The EXE lacks a Windows publisher certificate. More visible download and installation progress would help. |
+
+## Product choices
+
+- Spooky uses a personal Anthropic key. There is no Spooky subscription. API usage can cost money. Speech recognition runs locally by default. Questions and screenshots of all monitors go to Anthropic and guidance can send more screenshots.
+- The [public release](https://github.com/tiwarishivam-pixel/spooky-releases/releases/tag/v1.2.0) distributes the Windows installer and update manifest. The source repository is private. Public source distribution and macOS support are separate goals.
+- HeyClicky advertises connections to over 100 apps on paid plans. HeyClicky's [November release notes](https://www.heyclicky.com/changelog) list 18 interface languages, 117 dictation languages and more than 130 spoken languages. Spooky offers automatic detection and 21 manual language choices for speech recognition. Voice output depends on installed Windows voices.
 
 ## Where to close the gap first
 
@@ -27,8 +46,6 @@ These priorities reflect how often the gap can interrupt an ordinary task. They 
 3. **Revise an existing draft.** Ask Spooky to shorten the reply it just inserted. Verify the same field and unchanged text before replacing anything. If the user edits the field or switches apps, offer an editable copy.
 4. **Connect research to the destination.** Export a previewed table to a user-selected Google Sheet with explicit consent. Keep local CSV available. Add schedules after users can see each job's status, cancel it and avoid duplicate writes.
 5. **Enrich explanations.** Try a labeled interactive model with rotation, keyboard navigation and a 2D fallback. Measure this separately from ordinary screen targeting.
-
-The [Windows introduction and subsequent release notes](https://www.heyclicky.com/changelog) describe a browser extension, interactive models and chat. Some later improvements are marked Mac only. The comparison excludes Mac-only controls. The [product page](https://www.heyclicky.com/) describes connections and routines by plan. No live benchmark of the two products has been run.
 
 ## Try this build
 
