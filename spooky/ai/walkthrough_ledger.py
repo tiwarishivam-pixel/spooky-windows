@@ -49,8 +49,7 @@ class WalkthroughStep:
     instruction: str
     # The [POINT] label of the control to click; empty for type and look steps.
     target_label: str = ""
-    # "click" (click the target), "type" (type, then press Enter or click on),
-    # or "look" (nothing to do; Spooky is showing something).
+    # Click a target, type a value, press Enter, scroll or observe.
     kind: str = "click"
     # What should appear once the step is done ("a menu opens").
     expect: str = ""
@@ -177,6 +176,8 @@ def _read_step_report(record_text: str) -> StepReport | None:
         kind = "click"
     step = None
     if instruction and not is_done:
+        if _needs_private_input(command_words(instruction)):
+            return StepReport(goal=_short_text(record.get("goal")), plan=(), step=None, is_done=False, pause=True)
         step = WalkthroughStep(
             instruction=instruction,
             target_label=_short_text(record.get("target")),
@@ -204,14 +205,26 @@ def recover_click_step(spoken_text: str, element_label: str | None) -> StepRepor
     return StepReport(goal="", plan=(), step=step, is_done=False)
 
 
+def _needs_private_input(words: str) -> bool:
+    return bool(re.search(
+        r"\b(?:sign in privately|log in privately|(?:type|enter|provide|paste|fill in|submit|input|use) "
+        r"(?:your |a |the )?(?:new |current )?"
+        r"(?:password|passcode|otp|pin|verification code|one[- ]time code|security code|login code|credit card|card number|cvv|api key|payment details))\b"
+        r"|(?:पासवर्ड|ओटीपी|पिन) (?:लिख|डाल|भर)", words
+    ))
+
+
 def recover_guided_step(spoken_text: str, element_label: str | None) -> StepReport | None:
     """A keyboard instruction can be valid without a pointer or a usable step record."""
     words = command_words(spoken_text)
+    if _needs_private_input(words):
+        return StepReport(goal="", plan=(), step=None, is_done=False, pause=True)
     if "?" in spoken_text or re.search(
         r"\b(?:don't|do not|never|password|otp|passcode|sign in|log in|payment|pay|mat|nahi)\b|मत |पासवर्ड", words
     ):
         return None
-    if re.search(r"\b(?:type|enter the text|likho)\b|टाइप|लिखो", words):
+    if re.search(r"^(?:(?:now|next|then|please|you can) )*(?:type|enter the text) .+|"
+                 r"\b(?:type .+ (?:and |then )?(?:hit|press) enter|likho)\b|टाइप|लिखो", words):
         kind = "type"
     elif re.search(r"\b(?:(?:hit|press) (?:the )?(?:enter|return)|enter dabao)\b|एंटर दबा", words):
         kind = "enter"

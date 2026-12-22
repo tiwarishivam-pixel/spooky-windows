@@ -15,13 +15,15 @@ Reply text and microphone test transcripts are off by default. Open **Answers, v
 
 ## Learn on screen
 
-Tap **Ctrl twice** or hold **Ctrl + Alt** and try one of these questions.
+Tap **Ctrl twice** or hold **Ctrl + Alt** and ask a question. Spooky uses the same request analysis for both. The examples below describe the 1.2.0 development build. The public 1.1.0 installer has the earlier whiteboard and walkthroughs.
 
-- **“Teach me to solve 2x + 3 = 11.”** Spooky can write each line of the solution on a small whiteboard as it explains the maths. The working stays visible for eight seconds after the explanation. A new question clears it.
+- **“Teach me to solve 2x + 3 = 11.”** A pen traces the working on a whiteboard as Spooky explains the maths. The working stays visible for eight seconds after the explanation. Try “Another example” within 90 seconds to continue.
+- **“Visualize a queue.”** Spooky draws a labelled sketch above the working. The board stays in place when you scroll. Say “Just tell me the answer” to skip the board.
+- **“Fetch an online diagram of the water cycle.”** The app asks Wikimedia Commons for a diagram of the topic you named. If no suitable public-domain or CC0 thumbnail loads, Spooky asks Claude to sketch it.
 - **“Explain this loop with an example.”** Spooky can mark the relevant lines of code and trace a sample input. These marks work even with transcripts off.
 - **“Show me message requests on Instagram.”** Spooky can guide you one click at a time, starting from your current screen. Follow the stationary pointer and blue outline. Spooky checks the next screen after you act and looks for the destination, including an empty inbox.
 
-While **Guiding** is visible, clicks and screen changes can trigger fresh screenshots of all displays and additional API charges. Press **Esc** or say “stop” to pause before switching to private content or signing in. Ask “continue” to resume. To get instructions without a walkthrough, ask “Just tell me the steps.”
+Follow the instruction next to **Esc to pause**. You click, type, press Enter or scroll. During guidance, your actions and screen changes can trigger fresh screenshots of all displays and additional API charges. Press **Esc** or say “stop” to pause before switching to private content or signing in. Ask “continue” to resume. To get instructions without a walkthrough, ask “Just tell me the steps.”
 
 ## Automatic updates
 
@@ -36,6 +38,7 @@ Open **Answers, voice and shortcuts** in the tray to turn off suggestions or pic
 ## Data and control
 
 - Questions, context and screenshots of **all monitors** go directly to Anthropic. Close private content before asking. Guided steps and approved computer actions can capture further screenshots. Stop computer control by moving the mouse or pressing Esc.
+- Only an explicit request for an online diagram sends a short topic from your question to Wikimedia Commons. Keep private details out of the topic. The lookup excludes screenshots and conversation history. A matching thumbnail goes to Anthropic for that answer.
 - Windows DPAPI protects the saved key for your user. **Change** replaces it after verification. **Remove** forgets the local copy. Revoke a key at Anthropic to disable it everywhere. Remove it before uninstalling, as uninstall retains local app data.
 - Preferences, memory, recent conversation, walkthrough progress and speech models live in `%LOCALAPPDATA%\SpookyWindows`. Task recovery data can include screenshots and is encrypted with DPAPI. Background research results are saved in `Documents\Spooky`.
 - The default app transcribes microphone audio locally. Source developers can explicitly configure cloud transcription or speech in their private `.env`. These optional providers have their own costs and data policies.

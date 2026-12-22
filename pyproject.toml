@@ -1,7 +1,7 @@
 [project]
 name = "spooky-windows"
 version = "1.2.0"
-description = "Spooky helps you learn Windows apps with spoken answers, optional captions, pointing and guided steps."
+description = "Spooky teaches with a whiteboard, spoken explanations and step-by-step screen guidance on Windows."
 requires-python = ">=3.12"
 license = { text = "MIT" }
 

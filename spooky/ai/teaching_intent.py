@@ -27,7 +27,8 @@ _ANSWER_ONLY = re.compile(
 _APP_TASK = re.compile(
     r"\b(?:how (?:do i|can i|to)|help me|teach me to|show me how to|learn to|want to) "
     r"(?:find|open|use|enable|disable|change|install|set up|turn|navigate|access|create|save|"
-    r"export|import|upload|download|share|edit|configure|connect|get to|reach|fix)\b"
+    r"export|import|upload|download|share|edit|print|configure|connect|get to|reach|fix)\b"
+    r"|\b(?:find|locate|show me|take me to) .+ (?:in|on) (?:my |the )?[\w-]+$"
     r"|\b(?:show|find|where|locate|access|see|check)\b.*\b(?:requests?|settings?|inbox|"
     r"menu|button|tab|folder|panel|option|messages?)\b"
     r"|\b(?:requests?|settings?|inbox|menu|button|tab|folder|panel|option|messages?)\b.*"
@@ -55,6 +56,13 @@ _CONCEPT = re.compile(
     r"what happens (?:when|if)|help me (?:grasp|picture)|make sense of|walk me through the logic|"
     r"demonstrate|trace|dry run|samjha do|equation|algorithm|proof|formula|math problem)\b"
 )
+# A mathematical result can be a 'find' request even though there is no UI target.
+_MATH_TASK = re.compile(
+    r"\b(?:find|calculate|derive|compute|work out) (?:the )?"
+    r"(?:area|perimeter|volume|radius|diameter|height|slope|mean|median|mode|"
+    r"derivative|integral|roots?|value|probability|time complexity) of\b"
+    r"|\b(?:find|solve for) [xyz]\b.*="
+)
 _FOLLOW_UP = re.compile(
     r"(?:and )?(?:why|how so|show me|one more|again|go on|continue|go deeper|what next|"
     r"(?:show me |give me )?(?:another|one more) (?:one|example)|make it simpler|"
@@ -77,7 +85,9 @@ def teaching_intent(question: str, previous: TeachingIntent = TeachingIntent.GEN
         return TeachingIntent.GENERAL
     if previous in (TeachingIntent.LESSON, TeachingIntent.GUIDANCE) and _FOLLOW_UP.fullmatch(words):
         return previous
-    if re.search(r"\b(?:how (?:do i|to) (?:draw|plot|insert)|where (?:is|are)|find the) .+ (?:in|on) \w+", words):
+    if _MATH_TASK.search(words):
+        return TeachingIntent.LESSON
+    if re.search(r"\b(?:how (?:do i|can i|to) (?:draw|plot|insert|create)|where (?:is|are)|find the) .+ (?:in|on) \w+", words):
         return TeachingIntent.GUIDANCE
     if _MISSING.search(words):
         return TeachingIntent.GUIDANCE

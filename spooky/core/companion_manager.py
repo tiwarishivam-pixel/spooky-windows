@@ -1528,8 +1528,7 @@ class CompanionManager(QObject):
                 piece_drawing_commands = [
                     command for command in drawing_script.drawing_commands
                     if intent != TeachingIntent.ANSWER_ONLY and (command.shape != "reference" or reference)
-                    and not ((is_walkthrough_step or is_walkthrough_start)
-                             and command.shape in ("work", "sketch", "reference"))
+                    and not (is_walkthrough_step and command.shape in ("work", "sketch", "reference"))
                 ]
                 if intent == TeachingIntent.ANSWER_ONLY:
                     answer_so_far.pointing = None
@@ -1624,6 +1623,8 @@ class CompanionManager(QObject):
             _, step_report = extract_step_report(full_response_text)
             pointing = answer_so_far.pointing
             if not is_walkthrough_step and (answer_so_far.has_board or intent in (TeachingIntent.LESSON, TeachingIntent.ANSWER_ONLY)):
+                # Allow Claude to recognize a conceptual question on the initial turn.
+                # A displayed lesson must never start monitoring subsequent clicks.
                 step_report = None
             elif step_report is None and (is_walkthrough_start or is_walkthrough_step):
                 label = pointing.element_label if pointing and pointing.coordinate_in_screenshot_pixels is not None else None

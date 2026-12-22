@@ -639,3 +639,16 @@ def test_reference_is_only_sent_on_the_explicit_turn(simulated_desktop, monkeypa
     desktop.manager._handle_typed_question("Explain evaporation")
     assert len(desktop.requests[1]["labeled_images"]) == 1 and fetch.call_count == 1
     assert all("<draw>" not in piece for piece in desktop.speech)
+
+
+def test_claude_can_identify_a_lesson_in_an_ambiguous_app_request(simulated_desktop):
+    desktop = simulated_desktop
+    manager = desktop.manager
+    desktop.replies.append(
+        '<draw>{"shape":"work","text":"Mean = sum / count"}</draw> Start with the sum. [POINT:none] '
+        '<step>{"instruction":"Open the menu"}</step><write>no</write>'
+    )
+    manager._handle_typed_question("How do I use averages?")
+    assert manager.drawing_board.planned_drawings[0].text == "Mean = sum / count"
+    assert not manager.walkthrough_controller.is_active
+    manager._insert_text_into_front_app.assert_not_called()

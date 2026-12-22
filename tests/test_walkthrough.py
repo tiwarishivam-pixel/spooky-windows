@@ -371,3 +371,28 @@ def test_enter_and_scroll_steps_check_the_screen(walkthrough):
     controller.move_target(0, -45)
     controller.move_target(0, -45)
     assert len(recorder.step_requests) == before + 1
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("How do I find the area of a circle?", TeachingIntent.LESSON),
+    ("Help me find the value of x", TeachingIntent.LESSON),
+    ("Find the diameter of a binary tree", TeachingIntent.LESSON),
+    ("Find x when 2x + 3 = 11", TeachingIntent.LESSON),
+    ("How do I find the export button?", TeachingIntent.GUIDANCE),
+    ("Locate drafts in Gmail", TeachingIntent.GUIDANCE),
+    ("How can I plot a graph in Excel?", TeachingIntent.GUIDANCE),
+    ("How can I print this document?", TeachingIntent.GUIDANCE),
+])
+def test_distinguish_math_results_from_app_controls(question, expected):
+    assert teaching_intent(question) == expected
+
+
+def test_recover_only_actual_instructions_and_pause_for_private_input():
+    from spooky.ai.walkthrough_ledger import recover_guided_step
+    assert recover_guided_step("That is the type of account you have.", None) is None
+    assert recover_guided_step("Now type budget and press Enter.", None).step.kind == "type"
+    assert recover_guided_step("Enter your verification code.", None).pause
+    _, report = extract_step_report(step_record(instruction="Type your password", kind="type"))
+    assert report.pause and not report.step
+    _, report = extract_step_report(step_record(instruction="Click the password settings", kind="click"))
+    assert report.step.kind == "click" and not report.pause
